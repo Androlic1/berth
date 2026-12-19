@@ -426,7 +426,10 @@ owes and holds. The last run: 72 deposits, 72 credited; 12 drop payments credite
 collections refused; 5 overpayments returned, 9 amounts forwarded, 6 shares credited, 4 charges refused at the
 limit; nothing lost or doubled, books equal to the stroop. A heavier run,
 `LOAD_PAYERS=24 LOAD_WAVES=8 npm run load`, puts 240 deposits through; reporting them takes the attesters about
-twenty minutes, which is the throughput limit described below.
+twenty minutes, which is the throughput limit described below. Its last run: 240 deposits, 240 credited; 24 drop
+payments credited with no attester and 14 late collections refused; 16 overpayments returned, 20 amounts
+forwarded, 12 shares credited, 4 charges refused at the limit; an attester restarted afterwards found all 240
+already reported and sent nothing; books equal to the stroop.
 
 The first runs of this test found two faults, both fixed. Accounts and invoices were numbered by one counter each,
 so two merchants creating an invoice in the same ledger collided and one transaction failed; now every account
