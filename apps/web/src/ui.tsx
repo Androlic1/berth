@@ -42,8 +42,12 @@ export function explain(error: unknown): string {
     };
     return known[error.errorName] ?? `The contract refused: ${error.errorName}.`;
   }
-  const text = error instanceof Error ? error.message : String(error);
-  return text.length > 220 ? `${text.slice(0, 220)}…` : text;
+  const raw = error instanceof Error ? error.message : String(error);
+  // A sentence starts with a capital, a name such as xBull keeps its own spelling.
+  const named = /^[a-z]+[A-Z]/.test(raw);
+  const text = named ? raw : raw.charAt(0).toUpperCase() + raw.slice(1);
+  if (text.length > 220) return `${text.slice(0, 220)}…`;
+  return /[.!?…:]$/.test(text) || text === '' ? text : `${text}.`;
 }
 
 // ---- actions and toasts ----------------------------------------------------

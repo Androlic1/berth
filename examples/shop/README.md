@@ -1,8 +1,8 @@
 # A web shop: Berth as checkout for Stellar
 
 `server.mjs` is a small shop. Every order gets its own Berth invoice, and
-with it its own deposit address. The buyer pays that address from any
-wallet with an ordinary transfer: no memo, no contract call. The order is
+with it its own deposit address. The buyer pays that address with an
+ordinary transfer from a wallet: no memo, no contract call. The order is
 confirmed when the shop receives a signed notice that the contract settled
 the invoice.
 

@@ -4,12 +4,12 @@ One Stellar contract that gives every customer and every invoice its own deposit
 
 ![The Berth sandbox: an invoice with a deposit address of its own, on Stellar testnet](docs/img/sandbox.webp)
 
-A 100-second walk through it, recorded from the app running on testnet: [docs/demo.mp4](docs/demo.mp4). Twenty
+A 105-second walk through it, recorded from the app running on testnet: [docs/demo.mp4](docs/demo.mp4). Twenty
 seconds of it, an invoice being created and paid:
 
 ![An invoice is created, paid with a plain transfer and settled](docs/img/paying.webp)
 
-A payer sends a plain token transfer from any wallet to a `W...` address. No memo to forget, no contract call, no
+A payer sends one plain token transfer to a `W...` address. No memo to forget, no contract call, no
 account to create per customer. The money lands in one contract, is credited to the right account or invoice, and
 the contract's books can be checked against the ledger by anyone, without a key.
 
@@ -19,9 +19,10 @@ every month, and programs or AI agents that pay for an API per call inside a bud
 
 On top of that one mechanism it does what a payments product needs:
 
-- **Two kinds of address for every id.** A `W...` address works from every wallet and exchange and is confirmed
-  by attesters. A drop address is a contract address of its own: what is sent there is credited by the contract
-  itself, exactly as much as arrived, with no attester and nobody to trust.
+- **Two kinds of address for every id.** A `W...` address takes a plain transfer from any wallet or exchange that can send to
+  a muxed address, and is confirmed by attesters. A drop address is an ordinary contract address of its own: what
+  is sent there is credited by the contract itself, exactly as much as arrived, with no attester and nobody to
+  trust. It also serves a wallet that cannot read a `W...` address yet.
 - **Several attesters must agree** before a deposit to a `W...` address is credited, and the contract never
   credits more than it holds. One attester that lies gets nowhere. The demo shows it trying.
 - **Anyone can audit the books** against the ledger, from a public web page or one command, with no key.
@@ -235,7 +236,7 @@ holds is the token's own record of its balance. No function can raise the first 
 Accounts
 
 - Open an account (anyone for themselves, or only the operator, as configured), hand it to a new owner
-- A deposit address per account, payable by plain transfer from any wallet, exchange or contract
+- A deposit address per account, payable by plain transfer from a wallet, exchange or contract that can send to a muxed address
 - Withdraw to any address, including another muxed address such as an exchange deposit address
 - Move balances between accounts inside the contract without touching the token
 - Allowances with an expiry, for a service that spends on an owner's behalf; they end for good when the account
@@ -316,7 +317,7 @@ const { value: invoice } = await berth.createInvoice({
 });
 console.log(invoice.address); // W..., unique to this invoice
 
-// The payer needs nothing from Berth. Any wallet's transfer does this:
+// The payer needs nothing from Berth. A plain transfer does this:
 await payToAddress({
   network: TESTNET,
   signer: customerKey,
@@ -400,7 +401,7 @@ scripts             bindings generation, load test, browser walkthrough
 
 ```
 cargo test          77 contract tests, including a randomised solvency invariant
-npm test            71 tests of the SDK, the attester, the audit, the notifier and the command line
+npm test            72 tests of the SDK, the attester, the audit, the notifier and the command line
 npm run demo        the whole flow against testnet
 npm run load        a load test against testnet, about ten minutes (see below)
 npm run web:e2e     the browser sandbox driven by Playwright (see the script for setup)
@@ -478,6 +479,7 @@ ledger; now it simulates and sends it again.
     `9372eefb210e3ade621d6e873e48f0b37811683a9aec73942cd3af89104481c7`. Its package, `@stellar/freighter-api`, is
     marked as superseded by `@stellar/varial-sdk`; it still receives fixes and works, and moving is left for
     later. Before asking for a signature the wallet once showed a warning about the fee that did not apply.
+    That payment was made before the page offered a choice of wallets; Freighter was not tried again since.
   - Albedo 1.3.0 pays a `W...` address (`1b8d9a59e66cc6b41ee1085cf78dd84cb7512631ec753848196147a604d0aa68`) and
     a drop address, and collects (`fa60f4635d15b395d437282ef0a8953c6fb23972aaeba2535bda2f01c23ceafb`,
     `0a82745b94ac58dda8aa548d1ff98003f5181381d65020c2bf1dbc27f07d065f`). In its own preview it shows a `W...`
@@ -489,8 +491,13 @@ ledger; now it simulates and sends it again.
     address by itself and says why. That is one more use of a drop address: it works with a wallet that has not
     caught up with muxed contract addresses.
   - Albedo and xBull sign in a window of their own, which a browser opens only straight after a click. So with
-    them the payer collects a drop payment with a second click, and a blocked window is reported as such. The
-    xBull extension and other wallets were not tried.
+    them the payer collects a drop payment with a second click. A blocked window is reported as such, and so
+    is a window closed without an answer; the buttons return in both cases. The xBull extension and other
+    wallets were not tried.
+- One invoice open in several places. The payment page locks its buttons while a payment of the invoice is on
+  its way, and tabs of one browser tell each other through the browser's storage, so a second tab waits. Two
+  different browsers or devices cannot warn each other. If both pay, the contract credits the invoice once and
+  holds the second amount apart until the merchant returns it.
 - This version must be deployed fresh. Stored accounts gained a field since earlier versions, so upgrading an
   older deployment in place is not supported.
 - The contract and the code around it were reviewed four times by independent passes that tried to break them.

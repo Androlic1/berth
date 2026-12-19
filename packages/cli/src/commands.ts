@@ -125,6 +125,45 @@ Common flags
 
 const BOOLEAN = new Set(['json', 'closed', 'open', 'help', 'no-fund', 'no-drops', 'rescan', 'exact']);
 const REPEATED = new Set(['attester', 'share']);
+/** Every flag that takes a value. A flag in neither list is a typing mistake and is refused. */
+const VALUED = new Set([
+  'amount',
+  'as',
+  'attester',
+  'contract',
+  'decimals',
+  'dir',
+  'drop-wasm',
+  'event',
+  'every',
+  'expires-in',
+  'fee-account',
+  'fee-bps',
+  'forward',
+  'from-ledger',
+  'interval',
+  'ledgers',
+  'limit',
+  'maturity',
+  'max-total',
+  'memo',
+  'merchant',
+  'network',
+  'owner',
+  'rescan-every',
+  'rpc-url',
+  'secret',
+  'share',
+  'state',
+  'threshold',
+  'to',
+  'token',
+  'types',
+  'url',
+  'wasm',
+  'wasm-hash',
+]);
+export const KNOWN_FLAGS: ReadonlySet<string> = new Set([...BOOLEAN, ...VALUED]);
 const SWITCH: Record<string, boolean | undefined> = { true: true, false: false };
 
 export function parse(argv: string[]): { words: string[]; flags: Flags } {
@@ -137,6 +176,7 @@ export function parse(argv: string[]): { words: string[]; flags: Flags } {
       continue;
     }
     const [name, inline] = arg.slice(2).split(/=(.*)/s) as [string, string | undefined];
+    if (!KNOWN_FLAGS.has(name)) throw new UsageError(`unknown option --${name}, see "berth help"`);
     if (BOOLEAN.has(name)) {
       // A switch is on by being there. Written with a value it says so itself,
       // and "--exact=false" must not turn the switch on.

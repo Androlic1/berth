@@ -1,5 +1,5 @@
 // A web shop in one file: every order gets its own Berth invoice, the buyer
-// pays its deposit address from any wallet, and the order is confirmed by a
+// pays its deposit address with a plain transfer, and the order is confirmed by a
 // signed notice, never by anything the browser says.
 //
 // Every order has two addresses. A payment to the W... address is confirmed

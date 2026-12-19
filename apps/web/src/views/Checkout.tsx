@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { InvoiceStatus, invoiceLabel, toUnits } from '@berth/sdk';
+import { clearPaying, claimPaying, payingElsewhere, usePayingElsewhere } from '../paying';
 import type { ViewProps } from '../App';
 import { XLM, type Snapshot } from '../sandbox';
 import {
@@ -206,18 +207,32 @@ function PayPage({ sandbox, snap, invoice }: ViewProps & { invoice: Row }) {
     const timer = setTimeout(() => setSent(undefined), 30_000);
     return () => clearTimeout(timer);
   }, [sent, mark]);
-  const onItsWay = sent !== undefined || waiting.length > 0;
-  const send = (key: string, done: string, work: () => Promise<string | void>) =>
-    run(
+  // Another tab of this browser may be paying the same invoice.
+  const elsewhere = usePayingElsewhere(sandbox.contractId, invoice.id);
+  const onItsWay = sent !== undefined || waiting.length > 0 || elsewhere;
+  const send = (key: string, done: string, work: () => Promise<string | void>) => {
+    // Asked again at the click: the other tab may have started a moment ago.
+    if (payingElsewhere(sandbox.contractId, invoice.id)) return Promise.resolve();
+    return run(
       `${lock}-${key}`,
       done,
       async () => {
-        const hash = await work();
-        setSent(mark);
-        return hash;
+        const started = await claimPaying(sandbox.contractId, invoice.id);
+        if (started === undefined) {
+          throw new Error('this invoice is being paid from another tab of this browser');
+        }
+        try {
+          const hash = await work();
+          setSent(mark);
+          return hash;
+        } catch (error) {
+          clearPaying(sandbox.contractId, invoice.id, started);
+          throw error;
+        }
       },
       lock,
     );
+  };
   const pay = (key: string, amount: bigint, done: string) =>
     send(key, done, () => sandbox.pay('customer', invoice.address, amount, token));
   const percent =
@@ -275,7 +290,7 @@ function PayPage({ sandbox, snap, invoice }: ViewProps & { invoice: Row }) {
       <div className="pay-body">
         <Qr text={invoice.address} />
         <div className="pay-how">
-          <span className="eyebrow">Send {name} to this address from any wallet</span>
+          <span className="eyebrow">Send {name} to this address</span>
           <DepositAddress address={invoice.address} full />
           {tokenNote(token) && (
             <p className="hint">{tokenNote(token)} A wallet needs a trustline to it before it can pay.</p>
@@ -341,8 +356,10 @@ function PayPage({ sandbox, snap, invoice }: ViewProps & { invoice: Row }) {
             </Button>
             {onItsWay && (
               <span className="hint">
-                A payment is on its way. The buttons return when it is credited, so the same invoice is not
-                paid twice by accident.
+                {elsewhere && waiting.length === 0 && sent === undefined
+                  ? 'This invoice is being paid from another tab of this browser. '
+                  : 'A payment is on its way. '}
+                The buttons return when it is credited, so the same invoice is not paid twice by accident.
               </span>
             )}
           </>

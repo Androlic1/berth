@@ -7,7 +7,7 @@ const FEATURES = [
   {
     mark: 'W',
     title: 'An address for every customer and every invoice',
-    text: 'The id sits inside the address. Payers send a plain transfer from any wallet. No memo to forget, no contract call, nothing stored until money arrives.',
+    text: 'The id sits inside the address. Payers send one plain transfer. No memo to forget, no contract call, nothing stored until money arrives.',
   },
   {
     mark: '0',
@@ -149,7 +149,7 @@ export function Welcome(props: { steps: SetupStep[] | null; error: string | null
 
         <div className="flow" aria-label="How a payment travels">
           <div className="flow-node">
-            <small>any wallet</small>
+            <small>the payer’s wallet</small>
             <strong>plain transfer</strong>
           </div>
           <div className="flow-line" aria-hidden>
@@ -191,7 +191,7 @@ export function Welcome(props: { steps: SetupStep[] | null; error: string | null
       <h2 className="section-title">Two ways in, for every id</h2>
       <section className="two-ways">
         <article className="way">
-          <small>W address · works from any wallet</small>
+          <small>W address · one plain transfer</small>
           <h3>Pay like you pay a person</h3>
           <p>
             The token moves the money and writes the id into its event. Attesters read the ledger and report

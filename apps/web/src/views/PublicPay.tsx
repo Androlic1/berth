@@ -29,6 +29,7 @@ import {
   useCountdown,
   useTokenNames,
 } from '../ui';
+import { claimPaying, clearPaying, payingElsewhere, usePayingElsewhere } from '../paying';
 import {
   WALLETS,
   collectWithWallet,
@@ -338,6 +339,7 @@ function InvoicePage(props: {
           // the button asks only for the rest.
           amount={due > atDrop ? due - atDrop : due}
           payable={open && due > atDrop}
+          inFlight={waiting.length > 0}
           contractId={props.contractId}
           refresh={props.refresh}
           settled={`${invoice.status}:${invoice.received}:${atDrop}`}
@@ -395,7 +397,7 @@ function AccountPage(props: {
           <div className="pay-amount">
             {props.id === 0n ? 'House account' : `Account ${props.id.toString()}`}
           </div>
-          <span className="pay-sub">any amount, any time, from any wallet</span>
+          <span className="pay-sub">any amount, any time</span>
         </div>
       </div>
       <div className="form-row form-tight form-pair pub-amount">
@@ -445,6 +447,8 @@ function HowToPay(props: {
   payable?: boolean;
   /** The invoice has closed: what is collected now is a late payment. */
   late?: boolean;
+  /** A payment of this invoice is on the ledger and not credited yet. */
+  inFlight?: boolean;
   contractId: string;
   refresh: () => Promise<void>;
   /** Changes when the page sees the payment arrive. */
@@ -470,7 +474,11 @@ function HowToPay(props: {
     const timer = setTimeout(() => setSent(null), 120_000);
     return () => clearTimeout(timer);
   }, [sent, props.settled]);
-  const locked = busy !== null || sent !== null;
+  // Another tab of this browser may be paying the same id; an account takes
+  // any number of deposits, an invoice should be paid once.
+  const elsewhere = usePayingElsewhere(props.contractId, props.id) && isInvoiceId(props.id);
+  const waits = elsewhere || props.inFlight === true;
+  const locked = busy !== null || sent !== null || waits;
   const [result, setResult] = useState<{ ok: boolean; text: string; hash?: string } | null>(null);
   // A sandbox made in this browser can pay its own contract's addresses.
   const sandbox = useMemo(() => {
@@ -515,9 +523,18 @@ function HowToPay(props: {
   const pay = async (how: 'wallet' | 'sandbox') => {
     if (locked || !props.amount) return;
     if (how === 'wallet' && !wallet) return;
+    // Asked again at the click: the other tab may have started a moment ago.
+    if (isInvoiceId(props.id) && payingElsewhere(props.contractId, props.id)) return;
     setBusy(how);
     setResult(null);
+    let started: string | undefined;
+    let wasSent = false;
     try {
+      started = await claimPaying(props.contractId, props.id);
+      if (started === undefined) {
+        setResult({ ok: false, text: 'This invoice is being paid from another tab of this browser.' });
+        return;
+      }
       const hash =
         how === 'wallet'
           ? await payWithWallet(wallet!, {
@@ -527,6 +544,7 @@ function HowToPay(props: {
               amount: props.amount,
             })
           : await sandbox!.pay('customer', target, props.amount, props.token);
+      wasSent = true;
       setSent(props.settled);
       if (via === 'drop' && how === 'wallet' && wallet!.wallet.kind === 'web') {
         // A web wallet signs in a window of its own, and a browser opens
@@ -568,6 +586,7 @@ function HowToPay(props: {
       }
       await props.refresh();
     } catch (error) {
+      if (!wasSent && started !== undefined) clearPaying(props.contractId, props.id, started);
       setResult({ ok: false, text: explain(error) });
     } finally {
       setBusy(null);
@@ -607,8 +626,8 @@ function HowToPay(props: {
             disabled={locked}
             onClick={() => setChosen('w')}
           >
-            <strong>Any wallet</strong>
-            <span>W address · attesters confirm</span>
+            <strong>W address</strong>
+            <span>plain transfer · attesters confirm</span>
           </button>
           <button
             type="button"
@@ -726,7 +745,7 @@ function HowToPay(props: {
                       key={choice.id}
                       type="button"
                       className="btn btn-plain wallet-choice"
-                      disabled={!here || busy !== null || sent !== null}
+                      disabled={!here || locked}
                       aria-busy={busy === `connect-${choice.id}`}
                       title={here ? choice.needs : `${choice.name} is not installed in this browser`}
                       onClick={() => void connect(choice)}
@@ -753,8 +772,16 @@ function HowToPay(props: {
             {wallet && via === 'w' && !wallet.wallet.muxed && (
               <span className="hint">
                 {wallet.wallet.name} cannot read a W address yet: its transaction decoder is older than the
-                protocol that introduced them. Choose “No attester” above; a drop address is an ordinary
+                protocol that introduced them. Choose “No attester” above: a drop address is an ordinary
                 contract address and {wallet.wallet.name} pays it.
+              </span>
+            )}
+            {waits && busy === null && sent === null && (
+              <span className="hint">
+                {elsewhere
+                  ? 'This invoice is being paid from another tab of this browser. '
+                  : 'A payment of this invoice is on the ledger and waiting to be credited. '}
+                The buttons return once it is, so the invoice is not paid twice by accident.
               </span>
             )}
             {!wallet && (

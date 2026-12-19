@@ -534,21 +534,48 @@ export async function buildPayment(options: {
 }): Promise<string> {
   const { network } = options;
   const server = rpcServer(network);
-  const source = await server.getAccount(options.from);
-  const call = new Contract(options.token).call(
-    'transfer',
-    new Address(options.from).toScVal(),
-    new Address(options.to).toScVal(),
-    nativeToScVal(options.amount, { type: 'i128' }),
-  );
-  const tx = new TransactionBuilder(source, {
-    fee: '1000000',
-    networkPassphrase: network.networkPassphrase,
-  })
-    .addOperation(call)
-    .setTimeout(120)
-    .build();
-  return (await server.prepareTransaction(tx)).toXDR();
+  try {
+    const source = await server.getAccount(options.from);
+    const call = new Contract(options.token).call(
+      'transfer',
+      new Address(options.from).toScVal(),
+      new Address(options.to).toScVal(),
+      nativeToScVal(options.amount, { type: 'i128' }),
+    );
+    const tx = new TransactionBuilder(source, {
+      fee: '1000000',
+      networkPassphrase: network.networkPassphrase,
+    })
+      .addOperation(call)
+      .setTimeout(120)
+      .build();
+    return (await server.prepareTransaction(tx)).toXDR();
+  } catch (error) {
+    throw transferRefused(error, network);
+  }
+}
+
+/**
+ * Why a transfer could not be prepared, in words a payer can act on. The
+ * token contract answers with a bare number; these are the ones a payer
+ * meets, as the Stellar asset contract numbers them.
+ */
+function transferRefused(error: unknown, network: Network): Error {
+  const text = error instanceof Error ? error.message : String(error);
+  if (/account not found/i.test(text)) {
+    return new Error(
+      `the paying account does not exist on ${network.name} yet: it has never held XLM. Fund it and try again`,
+    );
+  }
+  const code = /Error\(Contract, #(\d+)\)/.exec(text)?.[1];
+  const known: Record<string, string> = {
+    '8': 'the token refused the amount: it is negative',
+    '10': 'the paying account does not hold enough of this token',
+    '13': 'the paying account has no trustline to this asset. Add the trustline, get some of the asset and try again',
+  };
+  if (code && known[code]) return new Error(known[code]);
+  if (code) return new Error(`the token refused the transfer (its error ${code})`);
+  return error instanceof Error ? error : new Error(text);
 }
 
 /**

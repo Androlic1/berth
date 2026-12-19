@@ -37,6 +37,12 @@ export type WalletId = 'freighter' | 'xbull' | 'albedo';
 
 /** Wallets answer a refusal in their own shapes; this finds the sentence in any of them. */
 function reason(error: unknown, fallback: string): Error {
+  // What xBull's code says when its window goes away without an answer.
+  if (/no elements in sequence/i.test(String((error as { message?: unknown } | null)?.message ?? error))) {
+    return new Error(
+      `${closedText('xBull')} If xBull asked you to set up a wallet first, do that at wallet.xbull.app.`,
+    );
+  }
   if (error instanceof Error && error.message) return error;
   if (typeof error === 'string' && error) return new Error(error);
   const message = (error as { message?: unknown; error?: { message?: unknown } } | null | undefined) ?? {};
@@ -51,12 +57,15 @@ function reason(error: unknown, fallback: string): Error {
  */
 async function inItsWindow<T>(name: string, work: () => Promise<T>): Promise<T> {
   const open = window.open;
-  let refused: (error: Error) => void = () => {};
-  const blocked = new Promise<never>((_, reject) => (refused = reject));
+  let fail: (error: Error) => void = () => {};
+  const failed = new Promise<never>((_, reject) => (fail = reject));
+  // When the wallet answers first, nobody waits for this one any more.
+  failed.catch(() => {});
+  let opened: Window | null = null;
   window.open = function (this: Window, ...args: Parameters<typeof window.open>) {
-    const opened = open.apply(this, args);
+    opened = open.apply(this, args);
     if (!opened) {
-      refused(
+      fail(
         new Error(
           `The browser blocked ${name}'s window. Allow pop-ups for this page and press the button again.`,
         ),
@@ -64,12 +73,24 @@ async function inItsWindow<T>(name: string, work: () => Promise<T>): Promise<T> 
     }
     return opened;
   };
+  // A window closed without an answer tells the wallet's code nothing either.
+  // A wallet that did answer closes its window too, a moment after: so the
+  // close is believed only when no answer follows it.
+  const watch = setInterval(() => {
+    if (!opened?.closed) return;
+    clearInterval(watch);
+    setTimeout(() => fail(new Error(closedText(name))), 1500);
+  }, 300);
   try {
-    return await Promise.race([work(), blocked]);
+    return await Promise.race([work(), failed]);
   } finally {
     window.open = open;
+    clearInterval(watch);
   }
 }
+
+const closedText = (name: string) =>
+  `${name}'s window was closed before it answered, so nothing was done. Press the button again to retry.`;
 
 const freighter: Wallet = {
   id: 'freighter',

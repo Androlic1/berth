@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { TESTNET, depositAddress, dropAddress, invoiceId, nativeToken } from '@berth/sdk';
-import { duration, parse, run, span } from '../src/commands.js';
+import { KNOWN_FLAGS, duration, parse, run, span } from '../src/commands.js';
 import { Context, UsageError } from '../src/context.js';
 
 const CONTRACT = 'CAYC22GGAUHLMKWWJCOI2UQYW66GQWGLQBLK2UN47KJRTXMXM22PRYSV';
@@ -152,4 +152,20 @@ test('shares may be given more than once and are checked before anything is sent
   await refused(['charge', '2', 'x', '1'], /usage/);
   await refused(['notify', 'once', '--url', 'ftp://x', '--secret', 's'], /http/);
   await refused(['notify', 'once', '--url', 'https://x'], /--secret/);
+});
+
+test('a flag nobody reads is refused, and every flag the code reads is known', () => {
+  assert.throws(() => parse(['address', '1', '--jsno=true']), /unknown option --jsno/);
+  assert.throws(() => parse(['address', '1', '--nonsense', 'abc']), /unknown option --nonsense/);
+  // Every flag a command reads, found in the source the three ways it is read.
+  const dir = new URL('../src/', import.meta.url);
+  const read = new Set<string>();
+  for (const file of readdirSync(dir)) {
+    const source = readFileSync(new URL(file, dir), 'utf8');
+    for (const match of source.matchAll(/flags\.([a-z][a-zA-Z]*)\b/g)) read.add(match[1]!);
+    for (const match of source.matchAll(/flags\['([a-z-]+)'\]/g)) read.add(match[1]!);
+    for (const match of source.matchAll(/\.number\('([a-z-]+)'/g)) read.add(match[1]!);
+  }
+  assert.ok(read.size > 30, `found only ${read.size} flags in the source`);
+  for (const flag of read) assert.ok(KNOWN_FLAGS.has(flag), `--${flag} is read but not known to the parser`);
 });
