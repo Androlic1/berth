@@ -125,6 +125,7 @@ Common flags
 
 const BOOLEAN = new Set(['json', 'closed', 'open', 'help', 'no-fund', 'no-drops', 'rescan', 'exact']);
 const REPEATED = new Set(['attester', 'share']);
+const SWITCH: Record<string, boolean | undefined> = { true: true, false: false };
 
 export function parse(argv: string[]): { words: string[]; flags: Flags } {
   const words: string[] = [];
@@ -137,7 +138,12 @@ export function parse(argv: string[]): { words: string[]; flags: Flags } {
     }
     const [name, inline] = arg.slice(2).split(/=(.*)/s) as [string, string | undefined];
     if (BOOLEAN.has(name)) {
-      flags[name] = true;
+      // A switch is on by being there. Written with a value it says so itself,
+      // and "--exact=false" must not turn the switch on.
+      const on = inline === undefined ? true : SWITCH[inline.toLowerCase()];
+      if (on === undefined) throw new UsageError(`--${name} takes no value, or true or false`);
+      if (on) flags[name] = true;
+      else delete flags[name];
       continue;
     }
     const value = inline ?? argv[++i];

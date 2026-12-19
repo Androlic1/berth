@@ -9,6 +9,7 @@
 // Takes about seven minutes, most of it waiting for ledgers to close.
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 const PORT = 4173;
@@ -19,7 +20,7 @@ const url = process.env.BERTH_WEB_URL ?? `http://localhost:${PORT}/`;
 let server;
 if (!process.env.BERTH_WEB_URL) {
   // Started as a node process of its own, so that stopping it stops the server.
-  const vite = new URL('../node_modules/vite/bin/vite.js', import.meta.url).pathname;
+  const vite = fileURLToPath(new URL('../node_modules/vite/bin/vite.js', import.meta.url));
   server = spawn(process.execPath, [vite, 'preview', '--port', String(PORT), '--strictPort'], {
     cwd: new URL('../apps/web', import.meta.url),
     stdio: 'ignore',
@@ -194,6 +195,9 @@ try {
   const dropPage = await context.newPage();
   await dropPage.goto(new URL(await page.locator('.open-page').getAttribute('href'), url).href);
   await dropPage.reload();
+  // Wallets that need nothing installed are offered at once.
+  await dropPage.getByRole('button', { name: 'xBull' }).waitFor();
+  await dropPage.getByRole('button', { name: 'Albedo' }).waitFor();
   await dropPage.getByRole('tab', { name: /No attester/ }).click();
   await dropPage.getByText('credited by the contract itself, exactly as much as arrived').waitFor();
   const dropShown = await dropPage.locator('.pay-how .address').getAttribute('title');

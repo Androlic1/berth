@@ -1,64 +1,216 @@
 import { getNetworkDetails, isConnected, requestAccess, signTransaction } from '@stellar/freighter-api';
+import albedo from '@albedo-link/intent';
+import { xBullWalletConnect } from '@creit.tech/xbull-wallet-connect';
 import { buildCollect, buildPayment, submitSigned, type Network } from '@berth/sdk';
 
-/** True when the Freighter extension answers in this browser. */
-export async function hasFreighter(): Promise<boolean> {
+/**
+ * A wallet the payment page can ask to sign. The page builds the transaction
+ * and the wallet shows and signs it; no key ever comes here.
+ */
+export interface Wallet {
+  id: WalletId;
+  name: string;
+  /**
+   * An extension answers inside the browser. A web wallet opens in a window
+   * of its own, which a browser only allows straight after a click.
+   */
+  kind: 'extension' | 'web';
+  /** One line for the list: what the payer needs to have. */
+  needs: string;
+  /** Where to get it. */
+  url: string;
+  /**
+   * Whether it can sign a transfer to a `W...` address. A wallet whose
+   * transaction decoder is older than Protocol 30 cannot read one; it can
+   * still pay a drop address, which is an ordinary contract address.
+   */
+  muxed: boolean;
+  /** True when this browser can use the wallet now. */
+  available(): Promise<boolean>;
+  /** Asks for the address that will pay. Checks the network where the wallet tells it. */
+  connect(network: Network): Promise<string>;
+  /** Asks for a signature and returns the signed transaction. */
+  sign(network: Network, address: string, xdr: string): Promise<string>;
+}
+
+export type WalletId = 'freighter' | 'xbull' | 'albedo';
+
+/** Wallets answer a refusal in their own shapes; this finds the sentence in any of them. */
+function reason(error: unknown, fallback: string): Error {
+  if (error instanceof Error && error.message) return error;
+  if (typeof error === 'string' && error) return new Error(error);
+  const message = (error as { message?: unknown; error?: { message?: unknown } } | null | undefined) ?? {};
+  const text = typeof message.message === 'string' ? message.message : message.error?.message;
+  return new Error(typeof text === 'string' && text ? text : fallback);
+}
+
+/**
+ * Runs a step of a web wallet, which opens a window of its own. A browser
+ * that blocks that window tells the wallet's code nothing, and the page would
+ * wait for an answer that cannot come; this notices the refusal and says so.
+ */
+async function inItsWindow<T>(name: string, work: () => Promise<T>): Promise<T> {
+  const open = window.open;
+  let refused: (error: Error) => void = () => {};
+  const blocked = new Promise<never>((_, reject) => (refused = reject));
+  window.open = function (this: Window, ...args: Parameters<typeof window.open>) {
+    const opened = open.apply(this, args);
+    if (!opened) {
+      refused(
+        new Error(
+          `The browser blocked ${name}'s window. Allow pop-ups for this page and press the button again.`,
+        ),
+      );
+    }
+    return opened;
+  };
   try {
-    return (await isConnected()).isConnected === true;
-  } catch {
-    return false;
+    return await Promise.race([work(), blocked]);
+  } finally {
+    window.open = open;
   }
 }
 
-/** Asks Freighter for its address and checks that it is on the right network. */
-async function connect(network: Network): Promise<string> {
-  const access = await requestAccess();
-  if (access.error || !access.address) {
-    throw new Error(access.error?.message ?? 'Freighter did not share an address.');
-  }
-  const details = await getNetworkDetails();
-  if (details.error) throw new Error(details.error.message);
-  if (details.networkPassphrase !== network.networkPassphrase) {
-    throw new Error(`Freighter is on ${details.network}. Switch it to ${network.name} and try again.`);
-  }
-  return access.address;
+const freighter: Wallet = {
+  id: 'freighter',
+  name: 'Freighter',
+  kind: 'extension',
+  needs: 'browser extension, now called Varial',
+  url: 'https://www.freighter.app/',
+  muxed: true,
+  async available() {
+    try {
+      return (await isConnected()).isConnected === true;
+    } catch {
+      return false;
+    }
+  },
+  async connect(network) {
+    const access = await requestAccess();
+    if (access.error || !access.address) {
+      throw new Error(access.error?.message ?? 'Freighter did not share an address.');
+    }
+    const details = await getNetworkDetails();
+    if (details.error) throw new Error(details.error.message);
+    if (details.networkPassphrase !== network.networkPassphrase) {
+      throw new Error(`Freighter is on ${details.network}. Switch it to ${network.name} and try again.`);
+    }
+    return access.address;
+  },
+  async sign(network, address, xdr) {
+    const signed = await signTransaction(xdr, { networkPassphrase: network.networkPassphrase, address });
+    if (signed.error || !signed.signedTxXdr) {
+      throw new Error(signed.error?.message ?? 'Freighter did not sign the transaction.');
+    }
+    return signed.signedTxXdr;
+  },
+};
+
+const xbull: Wallet = {
+  id: 'xbull',
+  name: 'xBull',
+  kind: 'web',
+  needs: 'extension or web wallet, opens in a window',
+  url: 'https://xbull.app/',
+  muxed: false,
+  available: () => Promise.resolve(true),
+  async connect() {
+    const bridge = new xBullWalletConnect();
+    try {
+      return await inItsWindow('xBull', () => bridge.connect());
+    } catch (error) {
+      throw reason(error, 'xBull did not share an address.');
+    } finally {
+      bridge.closeConnections();
+    }
+  },
+  async sign(network, address, xdr) {
+    const bridge = new xBullWalletConnect();
+    try {
+      return await inItsWindow('xBull', () =>
+        bridge.sign({ xdr, publicKey: address, network: network.networkPassphrase }),
+      );
+    } catch (error) {
+      throw reason(error, 'xBull did not sign the transaction.');
+    } finally {
+      bridge.closeConnections();
+    }
+  },
+};
+
+const albedoWallet: Wallet = {
+  id: 'albedo',
+  name: 'Albedo',
+  kind: 'web',
+  needs: 'nothing to install, opens in a window',
+  url: 'https://albedo.link/',
+  muxed: true,
+  available: () => Promise.resolve(true),
+  async connect() {
+    try {
+      return (await inItsWindow('Albedo', () => albedo.publicKey({}))).pubkey;
+    } catch (error) {
+      throw reason(error, 'Albedo did not share an address.');
+    }
+  },
+  async sign(network, address, xdr) {
+    try {
+      const signed = await inItsWindow('Albedo', () =>
+        albedo.tx({
+          xdr,
+          pubkey: address,
+          network: network.name === 'mainnet' ? 'public' : 'testnet',
+          submit: false,
+        }),
+      );
+      return signed.signed_envelope_xdr;
+    } catch (error) {
+      throw reason(error, 'Albedo did not sign the transaction.');
+    }
+  },
+};
+
+/** In the order the page offers them. */
+export const WALLETS: readonly Wallet[] = [freighter, xbull, albedoWallet];
+
+/** The wallets this browser can use now. */
+export async function usableWallets(): Promise<Wallet[]> {
+  const found = await Promise.all(WALLETS.map((wallet) => wallet.available().catch(() => false)));
+  return WALLETS.filter((_, index) => found[index]);
 }
 
-async function signAndSend(network: Network, address: string, xdr: string, what: string): Promise<string> {
-  const signed = await signTransaction(xdr, { networkPassphrase: network.networkPassphrase, address });
-  if (signed.error || !signed.signedTxXdr) {
-    throw new Error(signed.error?.message ?? `Freighter did not sign the ${what}.`);
-  }
-  return submitSigned(network, signed.signedTxXdr);
+/** A wallet and the address it agreed to pay from. */
+export interface Connected {
+  wallet: Wallet;
+  address: string;
+}
+
+export async function connectWallet(wallet: Wallet, network: Network): Promise<Connected> {
+  const address = await wallet.connect(network);
+  if (!/^G[A-Z2-7]{55}$/.test(address)) throw new Error(`${wallet.name} did not share a Stellar address.`);
+  return { wallet, address };
 }
 
 /**
- * Pays `amount` of `token` to a deposit address from the Freighter wallet.
- * The wallet shows the transfer and signs it; the key never comes here.
- * Returns the transaction hash.
+ * Pays `amount` of `token` to a deposit address from a connected wallet.
+ * The wallet shows the transfer and signs it. Returns the transaction hash.
  */
-export async function payWithFreighter(options: {
-  network: Network;
-  token: string;
-  to: string;
-  amount: bigint;
-}): Promise<string> {
-  const address = await connect(options.network);
-  const xdr = await buildPayment({ ...options, from: address });
-  return signAndSend(options.network, address, xdr, 'payment');
+export async function payWithWallet(
+  from: Connected,
+  options: { network: Network; token: string; to: string; amount: bigint },
+): Promise<string> {
+  const xdr = await buildPayment({ ...options, from: from.address });
+  return submitSigned(options.network, await from.wallet.sign(options.network, from.address, xdr));
 }
 
 /**
- * Collects what waits at the drop address of `id`, with the Freighter
- * wallet paying for the transaction. Returns the transaction hash.
+ * Collects what waits at the drop address of `id`, with a connected wallet
+ * paying for the transaction. Returns the transaction hash.
  */
-export async function collectWithFreighter(options: {
-  network: Network;
-  contractId: string;
-  id: bigint;
-  token: string;
-}): Promise<string> {
-  const address = await connect(options.network);
-  const xdr = await buildCollect({ ...options, from: address });
-  return signAndSend(options.network, address, xdr, 'collection');
+export async function collectWithWallet(
+  from: Connected,
+  options: { network: Network; contractId: string; id: bigint; token: string },
+): Promise<string> {
+  const xdr = await buildCollect({ ...options, from: from.address });
+  return submitSigned(options.network, await from.wallet.sign(options.network, from.address, xdr));
 }

@@ -34,6 +34,11 @@ test('arguments split into words and flags', () => {
   // Flags that take no value, each one a command reads.
   for (const flag of ['json', 'closed', 'open', 'no-fund', 'no-drops', 'rescan', 'exact']) {
     assert.equal(parse(['deploy', `--${flag}`]).flags[flag], true, flag);
+    // Written with a value, the switch says what it is; "false" leaves it off.
+    assert.equal(parse(['deploy', `--${flag}=true`]).flags[flag], true, flag);
+    assert.equal(parse(['deploy', `--${flag}=false`]).flags[flag], undefined, flag);
+    assert.equal(parse(['deploy', `--${flag}`, `--${flag}=false`]).flags[flag], undefined, flag);
+    assert.throws(() => parse(['deploy', `--${flag}=maybe`]), /takes no value, or true or false/, flag);
   }
 });
 
@@ -64,6 +69,9 @@ test('amounts must be positive decimals', () => {
   assert.throws(() => c.amount('1.00000001'), UsageError);
   assert.throws(() => c.amount('9'.repeat(40)), /too large/);
   assert.equal(context({ decimals: '2' }).c.amount('1.5'), 150n);
+  // A bad --decimals is named as such; the amount beside it is fine.
+  assert.throws(() => context({ decimals: 'abc' }).c.amount('1.5'), /--decimals must be a whole number/);
+  assert.throws(() => context({ decimals: '19' }).c.amount('1.5'), /--decimals must be a whole number/);
 });
 
 test('tokens resolve from names', () => {

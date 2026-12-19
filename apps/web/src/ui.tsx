@@ -59,8 +59,11 @@ interface Actions {
   /** Keys of the actions that are running now. */
   busy: Set<string>;
   /** Runs an action, shows its outcome and refreshes the page's data. */
-  run: (key: string, done: string, work: () => Promise<string | void>) => Promise<void>;
+  run: (key: string, done: string, work: () => Promise<string | void>, lock?: string) => Promise<void>;
 }
+
+/** How a lock is kept among the busy keys. Buttons that share a lock wait for each other. */
+const locked = (lock: string) => `lock:${lock}`;
 
 const ActionsContext = createContext<Actions>({ busy: new Set(), run: async () => {} });
 export const useActions = () => useContext(ActionsContext);
@@ -82,22 +85,29 @@ export function ActionsProvider(props: { refresh: () => void; children: ReactNod
   }, []);
 
   const run = useCallback<Actions['run']>(
-    async (key, done, work) => {
+    async (key, done, work, lock) => {
       // The button is disabled on the next render, which is too late for a
       // double click: both clicks arrive before it. This is checked at once.
-      if (running.current.has(key)) return;
-      running.current.add(key);
-      setBusy((set) => new Set(set).add(key));
+      // A lock does the same for different buttons that must not run together,
+      // such as two ways to pay one invoice.
+      const keys = lock ? [key, locked(lock)] : [key];
+      if (keys.some((k) => running.current.has(k))) return;
+      for (const k of keys) running.current.add(k);
+      setBusy((set) => {
+        const next = new Set(set);
+        for (const k of keys) next.add(k);
+        return next;
+      });
       try {
         const hash = await work();
         push({ kind: 'ok', text: done, hash: hash || undefined });
       } catch (error) {
         push({ kind: 'error', text: explain(error) });
       } finally {
-        running.current.delete(key);
+        for (const k of keys) running.current.delete(k);
         setBusy((set) => {
           const next = new Set(set);
-          next.delete(key);
+          for (const k of keys) next.delete(k);
           return next;
         });
         refresh();
@@ -128,6 +138,8 @@ export function ActionsProvider(props: { refresh: () => void; children: ReactNod
 export function Button(props: {
   /** Identifies the action; the button shows progress while it runs. */
   action?: string;
+  /** Buttons with the same lock are all disabled while one of them runs. */
+  lock?: string;
   onClick: () => void;
   children: ReactNode;
   kind?: 'primary' | 'plain' | 'danger' | 'ghost';
@@ -137,11 +149,12 @@ export function Button(props: {
 }) {
   const { busy } = useActions();
   const running = props.action !== undefined && busy.has(props.action);
+  const waits = props.lock !== undefined && busy.has(locked(props.lock));
   return (
     <button
       type="button"
       className={`btn btn-${props.kind ?? 'plain'}${props.small ? ' btn-small' : ''}`}
-      disabled={props.disabled || running}
+      disabled={props.disabled || running || waits}
       onClick={props.onClick}
       title={props.title}
       aria-busy={running}

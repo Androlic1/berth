@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { InvoiceStatus, invoiceLabel, toUnits } from '@berth/sdk';
 import type { ViewProps } from '../App';
 import { XLM, type Snapshot } from '../sandbox';
@@ -193,8 +193,33 @@ function PayPage({ sandbox, snap, invoice }: ViewProps & { invoice: Row }) {
   const waiting = mine.filter((d) => d.verdict === 'unreported' || d.verdict === 'pending');
   const stage =
     invoice.status === InvoiceStatus.Paid ? 3 : waiting.length > 0 ? 1 : invoice.received > 0n ? 2 : 0;
+  // Every way to pay this invoice shares one lock, so a second payment cannot
+  // start beside the first. The lock then holds until the page has read the
+  // result, and while a payment is still on its way to being credited: until
+  // then the amount due is the old one and paying again would pay twice.
+  const lock = `pay-${invoice.number}`;
+  const mark = `${invoice.status}/${invoice.received}/${invoice.escrow}/${mine.length}`;
+  const [sent, setSent] = useState<string>();
+  useEffect(() => {
+    if (sent === undefined) return;
+    if (sent !== mark) return setSent(undefined);
+    const timer = setTimeout(() => setSent(undefined), 30_000);
+    return () => clearTimeout(timer);
+  }, [sent, mark]);
+  const onItsWay = sent !== undefined || waiting.length > 0;
+  const send = (key: string, done: string, work: () => Promise<string | void>) =>
+    run(
+      `${lock}-${key}`,
+      done,
+      async () => {
+        const hash = await work();
+        setSent(mark);
+        return hash;
+      },
+      lock,
+    );
   const pay = (key: string, amount: bigint, done: string) =>
-    run(`pay-${invoice.number}-${key}`, done, () => sandbox.pay('customer', invoice.address, amount, token));
+    send(key, done, () => sandbox.pay('customer', invoice.address, amount, token));
   const percent =
     invoice.amount === 0n ? 0 : Math.min(100, Number((invoice.received * 100n) / invoice.amount));
   const command = `stellar contract invoke --network testnet --source YOUR_KEY --id ${token} -- transfer --from YOUR_ADDRESS --to ${invoice.address} --amount ${due || invoice.amount}`;
@@ -277,15 +302,19 @@ function PayPage({ sandbox, snap, invoice }: ViewProps & { invoice: Row }) {
             <Button
               kind="primary"
               action={`pay-${invoice.number}-full`}
+              lock={lock}
+              disabled={onItsWay}
               onClick={() => pay('full', due, 'Payment sent')}
             >
               Pay {show(due)}
             </Button>
             <Button
               action={`pay-${invoice.number}-drop`}
+              lock={lock}
+              disabled={onItsWay}
               title="A plain transfer to the invoice's drop address, collected right away. No attester sees it."
               onClick={() =>
-                run(`pay-${invoice.number}-drop`, 'Paid and credited with no attester', () =>
+                send('drop', 'Paid and credited with no attester', () =>
                   sandbox.payDrop('customer', invoice.id, due, token),
                 )
               }
@@ -295,6 +324,8 @@ function PayPage({ sandbox, snap, invoice }: ViewProps & { invoice: Row }) {
             {due > 1n && (
               <Button
                 action={`pay-${invoice.number}-half`}
+                lock={lock}
+                disabled={onItsWay}
                 onClick={() => pay('half', due / 2n, 'Part payment sent')}
               >
                 Pay half
@@ -302,15 +333,25 @@ function PayPage({ sandbox, snap, invoice }: ViewProps & { invoice: Row }) {
             )}
             <Button
               action={`pay-${invoice.number}-over`}
+              lock={lock}
+              disabled={onItsWay}
               onClick={() => pay('over', due + ONE, 'Overpayment sent')}
             >
               Overpay by {show(ONE)}
             </Button>
+            {onItsWay && (
+              <span className="hint">
+                A payment is on its way. The buttons return when it is credited, so the same invoice is not
+                paid twice by accident.
+              </span>
+            )}
           </>
         )}
         {!open && (
           <Button
             action={`pay-${invoice.number}-late`}
+            lock={lock}
+            disabled={onItsWay}
             onClick={() => pay('late', 2n * ONE, 'Late payment sent')}
           >
             Send {show(2n * ONE)} anyway

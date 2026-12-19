@@ -1135,3 +1135,35 @@ td,
 .pub-card .pay-body + .pay-actions {
   margin-top: 16px;
 }
+
+/* Wallet chooser on the public payment page. */
+.wallet-pick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  flex-basis: 100%;
+}
+.wallet-pick .who {
+  flex-basis: 100%;
+}
+.wallet-choice {
+  min-width: 104px;
+  justify-content: center;
+}
+.wallet-on {
+  display: inline-flex;
+  gap: 10px;
+  align-items: baseline;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.wallet-on .link {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+}
+.pay-actions > .hint {
+  flex-basis: 100%;
+}

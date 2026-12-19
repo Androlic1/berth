@@ -11,8 +11,10 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@albedo-link/intent": "^0.12.0",
     "@berth/attester": "0.1.0",
     "@berth/sdk": "0.1.0",
+    "@creit.tech/xbull-wallet-connect": "^0.4.0",
     "@fontsource-variable/jetbrains-mono": "^5.3.1",
     "@fontsource-variable/oxanium": "^5.3.1",
     "@fontsource-variable/space-grotesk": "^5.3.1",

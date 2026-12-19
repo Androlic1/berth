@@ -29,7 +29,15 @@ import {
   useCountdown,
   useTokenNames,
 } from '../ui';
-import { collectWithFreighter, hasFreighter, payWithFreighter } from '../wallet';
+import {
+  WALLETS,
+  collectWithWallet,
+  connectWallet,
+  payWithWallet,
+  usableWallets,
+  type Connected,
+  type Wallet,
+} from '../wallet';
 
 interface State {
   invoice?: Invoice;
@@ -443,7 +451,11 @@ function HowToPay(props: {
   settled: string;
   note: string;
 }) {
-  const [freighter, setFreighter] = useState(false);
+  // The wallets this browser can use, and the one the payer connected.
+  // Web wallets need nothing installed, so they are there from the start;
+  // extensions join once they answer.
+  const [usable, setUsable] = useState<Wallet[]>(() => WALLETS.filter((w) => w.kind === 'web'));
+  const [wallet, setWallet] = useState<Connected | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   // Which of the two addresses the payer uses.
   const [chosen, setChosen] = useState<'w' | 'drop'>('w');
@@ -469,15 +481,15 @@ function HowToPay(props: {
 
   useEffect(() => {
     let live = true;
-    void hasFreighter().then((yes) => live && setFreighter(yes));
+    void usableWallets().then((found) => live && setUsable(found));
     return () => {
       live = false;
     };
   }, []);
 
-  const collectWith = (how: 'freighter' | 'sandbox') =>
-    how === 'freighter'
-      ? collectWithFreighter({
+  const collectWith = (how: 'wallet' | 'sandbox') =>
+    how === 'wallet'
+      ? collectWithWallet(wallet!, {
           network: NETWORK,
           contractId: props.contractId,
           id: props.id,
@@ -485,14 +497,30 @@ function HowToPay(props: {
         })
       : sandbox!.collect('customer', props.id, props.token);
 
-  const pay = async (how: 'freighter' | 'sandbox') => {
+  const connect = async (choice: Wallet) => {
+    if (busy !== null) return;
+    setBusy(`connect-${choice.id}`);
+    setResult(null);
+    try {
+      setWallet(await connectWallet(choice, NETWORK));
+      // A wallet that cannot read a W address pays the drop address instead.
+      if (!choice.muxed && props.drop) setChosen('drop');
+    } catch (error) {
+      setResult({ ok: false, text: explain(error) });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const pay = async (how: 'wallet' | 'sandbox') => {
     if (locked || !props.amount) return;
+    if (how === 'wallet' && !wallet) return;
     setBusy(how);
     setResult(null);
     try {
       const hash =
-        how === 'freighter'
-          ? await payWithFreighter({
+        how === 'wallet'
+          ? await payWithWallet(wallet!, {
               network: NETWORK,
               token: props.token,
               to: target,
@@ -500,7 +528,16 @@ function HowToPay(props: {
             })
           : await sandbox!.pay('customer', target, props.amount, props.token);
       setSent(props.settled);
-      if (via === 'drop') {
+      if (via === 'drop' && how === 'wallet' && wallet!.wallet.kind === 'web') {
+        // A web wallet signs in a window of its own, and a browser opens
+        // one only straight after a click. The payer collects with a
+        // second click; until then the money waits at the drop address.
+        setResult({
+          ok: true,
+          text: `Payment sent to the drop address. Press "Collect with ${wallet!.wallet.name}" above to bring it in; no attester is involved.`,
+          hash,
+        });
+      } else if (via === 'drop') {
         setResult({
           ok: true,
           text: 'Payment sent to the drop address. Collecting it now; no attester is involved.',
@@ -537,7 +574,7 @@ function HowToPay(props: {
     }
   };
 
-  const collect = async (how: 'freighter' | 'sandbox') => {
+  const collect = async (how: 'wallet' | 'sandbox') => {
     if (busy !== null) return;
     setBusy(`collect-${how}`);
     setResult(null);
@@ -593,7 +630,7 @@ function HowToPay(props: {
             bring it in; whoever does gets nothing for it and chooses nothing.
             {props.late &&
               ' This invoice has closed, so the contract will hold it as a late payment for the merchant to refund or accept.'}
-            {!sandbox && !freighter && (
+            {!sandbox && !wallet && (
               <>
                 {' '}
                 From a terminal:{' '}
@@ -617,16 +654,16 @@ function HowToPay(props: {
                 Collect
               </button>
             )}
-            {freighter && (
+            {wallet && (
               <button
                 type="button"
                 className="btn btn-plain btn-small"
                 disabled={busy !== null}
-                aria-busy={busy === 'collect-freighter'}
-                onClick={() => void collect('freighter')}
+                aria-busy={busy === 'collect-wallet'}
+                onClick={() => void collect('wallet')}
               >
-                {busy === 'collect-freighter' && <span className="spinner" aria-hidden />}
-                Collect with Freighter
+                {busy === 'collect-wallet' && <span className="spinner" aria-hidden />}
+                Collect with {wallet.wallet.name}
               </button>
             )}
           </span>
@@ -653,16 +690,54 @@ function HowToPay(props: {
             </div>
           </div>
           <div className="pay-actions">
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={!freighter || !props.amount || locked}
-              aria-busy={busy === 'freighter'}
-              onClick={() => void pay('freighter')}
-            >
-              {busy === 'freighter' && <span className="spinner" aria-hidden />}
-              Pay {props.amount ? money(props.amount, props.token) : ''} with Freighter
-            </button>
+            {wallet ? (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={!props.amount || locked || (via === 'w' && !wallet.wallet.muxed)}
+                  aria-busy={busy === 'wallet'}
+                  onClick={() => void pay('wallet')}
+                >
+                  {busy === 'wallet' && <span className="spinner" aria-hidden />}
+                  Pay {props.amount ? money(props.amount, props.token) : ''} with {wallet.wallet.name}
+                </button>
+                <span className="wallet-on">
+                  <span className="mono" title={wallet.address}>
+                    {wallet.address.slice(0, 4)}…{wallet.address.slice(-4)}
+                  </span>
+                  <button type="button" className="link" disabled={locked} onClick={() => setWallet(null)}>
+                    change wallet
+                  </button>
+                </span>
+              </>
+            ) : (
+              <div className="wallet-pick" role="group" aria-label="Pay with a wallet">
+                <span className="who">pay with a wallet</span>
+                {WALLETS.map((choice) => {
+                  const here = usable.includes(choice);
+                  // An extension that is not installed is left out, except
+                  // the first, which stays as the one to install. So is a
+                  // wallet that can only pay a drop address where there is none.
+                  if (!here && choice !== WALLETS[0]) return null;
+                  if (!choice.muxed && !props.drop) return null;
+                  return (
+                    <button
+                      key={choice.id}
+                      type="button"
+                      className="btn btn-plain wallet-choice"
+                      disabled={!here || busy !== null || sent !== null}
+                      aria-busy={busy === `connect-${choice.id}`}
+                      title={here ? choice.needs : `${choice.name} is not installed in this browser`}
+                      onClick={() => void connect(choice)}
+                    >
+                      {busy === `connect-${choice.id}` && <span className="spinner" aria-hidden />}
+                      {choice.name}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
             {sandbox && (
               <button
                 type="button"
@@ -675,12 +750,19 @@ function HowToPay(props: {
                 Pay from the sandbox customer wallet
               </button>
             )}
-            {!freighter && (
+            {wallet && via === 'w' && !wallet.wallet.muxed && (
               <span className="hint">
-                Freighter (now called Varial) is not installed in this browser.{' '}
+                {wallet.wallet.name} cannot read a W address yet: its transaction decoder is older than the
+                protocol that introduced them. Choose “No attester” above; a drop address is an ordinary
+                contract address and {wallet.wallet.name} pays it.
+              </span>
+            )}
+            {!wallet && (
+              <span className="hint">
+                Choosing a wallet only asks it for an address; nothing is paid until the next button.{' '}
                 {via === 'drop'
-                  ? 'Any wallet that can send to a contract address works: copy the address or scan the code.'
-                  : 'Any wallet that can send to a W address works: copy the address or scan the code.'}
+                  ? 'Any other wallet that can send to a contract address works too: copy the address or scan the code.'
+                  : 'Any other wallet that can send to a W address works too: copy the address or scan the code.'}
               </span>
             )}
           </div>

@@ -156,15 +156,18 @@ export class Context {
 
   get decimals(): number {
     const value = Number(str(this.flags.decimals) ?? 7);
-    if (!Number.isInteger(value) || value < 0 || value > 18) throw new UsageError('bad --decimals');
+    if (!Number.isInteger(value) || value < 0 || value > 18)
+      throw new UsageError('--decimals must be a whole number from 0 to 18');
     return value;
   }
 
   amount(value: string | undefined): bigint {
     if (value === undefined) throw new UsageError('an amount is missing');
+    // Read first: a bad --decimals is its own mistake, not a bad amount.
+    const decimals = this.decimals;
     let units: bigint;
     try {
-      units = toUnits(value, this.decimals);
+      units = toUnits(value, decimals);
     } catch (error) {
       if (String((error as Error).message).startsWith('too large')) {
         throw new UsageError(`the amount is too large: ${value}`);

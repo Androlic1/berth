@@ -76,8 +76,8 @@ The same app has two pages that need no sandbox and work for any Berth contract 
 public ledger:
 
 - `#/pay/<W address>` is the page a payer gets: what is due, a QR code for the `W...` address or the drop
-  address, a button for the Freighter wallet, live progress, and a receipt in which every payment is checked
-  against the ledger.
+  address, a choice of wallets to pay with (Freighter, xBull, Albedo), live progress, and a receipt in which
+  every payment is checked against the ledger.
 - `#/audit/<contract id>` runs the audit in the visitor's browser and shows the verdict.
 
 | The page a payer gets                                                  | The audit anyone can run                                   |
@@ -472,12 +472,25 @@ ledger; now it simulates and sends it again.
   treat a repeated `berth-delivery` id as already handled.
 - No request to the RPC waits longer than thirty seconds. A read is asked again; a write whose answer never came
   is reported and not sent again, because it may have been applied.
-- The wallet button on the payment page uses `@stellar/freighter-api`. It was tried with the real extension, which
-  is now called Varial, on testnet: transaction
-  `9372eefb210e3ade621d6e873e48f0b37811683a9aec73942cd3af89104481c7`. The package is marked as superseded by
-  `@stellar/varial-sdk`; it still receives fixes and works, and moving to the new one is left for later. Before
-  asking for a signature the wallet once showed a warning about the fee that did not apply; the payment went
-  through.
+- Wallets on the payment page. The page builds the transaction and the wallet only signs it, so what a wallet
+  can pay depends on what it can read. Tried on testnet on 19 December 2026:
+  - Freighter (the extension, now called Varial) pays a `W...` address: transaction
+    `9372eefb210e3ade621d6e873e48f0b37811683a9aec73942cd3af89104481c7`. Its package, `@stellar/freighter-api`, is
+    marked as superseded by `@stellar/varial-sdk`; it still receives fixes and works, and moving is left for
+    later. Before asking for a signature the wallet once showed a warning about the fee that did not apply.
+  - Albedo 1.3.0 pays a `W...` address (`1b8d9a59e66cc6b41ee1085cf78dd84cb7512631ec753848196147a604d0aa68`) and
+    a drop address, and collects (`fa60f4635d15b395d437282ef0a8953c6fb23972aaeba2535bda2f01c23ceafb`,
+    `0a82745b94ac58dda8aa548d1ff98003f5181381d65020c2bf1dbc27f07d065f`). In its own preview it shows a `W...`
+    address as "unsupported address"; it signs the transfer all the same.
+  - xBull's web wallet 1.40.0 cannot read a `W...` address: its transaction decoder is older than Protocol 30
+    and stops at the new address type. It pays a drop address, which is an ordinary contract address, and
+    collects (`f6ea15e52f9025d481254932b69bc646139f70805b7dfc378ea2122444481c5c`,
+    `692c4df87a2d17e252eb1262027cb32c8b5961ef839a06eaec0cca37b549e148`). The page moves xBull to the drop
+    address by itself and says why. That is one more use of a drop address: it works with a wallet that has not
+    caught up with muxed contract addresses.
+  - Albedo and xBull sign in a window of their own, which a browser opens only straight after a click. So with
+    them the payer collects a drop payment with a second click, and a blocked window is reported as such. The
+    xBull extension and other wallets were not tried.
 - This version must be deployed fresh. Stored accounts gained a field since earlier versions, so upgrading an
   older deployment in place is not supported.
 - The contract and the code around it were reviewed four times by independent passes that tried to break them.
