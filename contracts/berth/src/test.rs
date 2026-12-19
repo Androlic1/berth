@@ -1358,6 +1358,7 @@ fn the_books_always_balance() {
     assert!(run.invoices > 20);
     assert!(run.forged_accepted > 0 && run.forged_refused > 0);
     assert!(run.charges > 5);
+    assert!(run.collected > 5);
 }
 
 /// The same check from many other starting points. Slow, so it runs only
@@ -1376,6 +1377,7 @@ fn the_books_always_balance_from_many_seeds() {
 
 struct Run {
     charges: u32,
+    collected: u32,
     invoices: usize,
     forged_accepted: u32,
     forged_refused: u32,
@@ -1393,12 +1395,15 @@ fn books_balance(start: u64) -> Run {
         1,
     );
     let token = f.token.clone();
+    let drop_code = f.env.deployer().upload_contract_wasm(DROP_WASM);
+    f.berth.set_drop_code(&drop_code);
     let mut accounts = std::vec::Vec::new();
     for _ in 0..4 {
         accounts.push(f.open().0);
     }
     let mut invoices: std::vec::Vec<u64> = std::vec::Vec::new();
     let mut pending: std::vec::Vec<Claim> = std::vec::Vec::new();
+    let mut collected = 0u32;
     let outside = Address::generate(&f.env);
 
     let (mut forged_accepted, mut forged_refused) = (0u32, 0u32);
@@ -1417,7 +1422,7 @@ fn books_balance(start: u64) -> Run {
         let a = accounts[next(4) as usize];
         let b = accounts[next(4) as usize];
         let amount = 1 + next(900) as i128;
-        match next(19) {
+        match next(21) {
             11 => {
                 // A dishonest attester claims a payment that never
                 // happened. It may be accepted only while the contract
@@ -1562,6 +1567,34 @@ fn books_balance(start: u64) -> Run {
                     pending.push(claim);
                 }
             }
+            19 => {
+                // A plain transfer to the drop address of an account or an
+                // invoice, now and then of nothing at all. Nothing is credited
+                // until someone collects.
+                let id = match next(5) {
+                    0 | 1 if !invoices.is_empty() => invoices[next(invoices.len() as u64) as usize],
+                    // An id that names nothing: the house account gets it.
+                    2 => 5_000 + next(3),
+                    _ => a,
+                };
+                f.drop_in(id, amount);
+            }
+            20 => {
+                let id = match next(5) {
+                    0 | 1 if !invoices.is_empty() => invoices[next(invoices.len() as u64) as usize],
+                    // An id that names nothing: the house account gets it.
+                    2 => 5_000 + next(3),
+                    _ => a,
+                };
+                let waiting = f.berth.collectable(&id, &token);
+                match f.berth.try_collect(&id, &token) {
+                    Ok(Ok(got)) => {
+                        assert_eq!(got, waiting, "step {step}");
+                        collected += 1;
+                    }
+                    _ => assert_eq!(waiting, 0, "step {step}"),
+                }
+            }
             _ => {
                 f.env.ledger().with_mut(|l| {
                     l.sequence_number += 2;
@@ -1592,6 +1625,7 @@ fn books_balance(start: u64) -> Run {
         forged_accepted,
         forged_refused,
         charges,
+        collected,
     }
 }
 
@@ -2358,4 +2392,267 @@ fn every_direct_deposit_says_so_whatever_it_pays_for() {
         f.berth.invoice(&invoice).unwrap().status,
         InvoiceStatus::Paid
     );
+}
+
+// ---- drop addresses ------------------------------------------------------
+
+/// The built `berth-drop` contract, vendored so the tests need no build step.
+const DROP_WASM: &[u8] = include_bytes!("../../drop/wasm/berth_drop.wasm");
+
+impl<'a> Fixture<'a> {
+    /// A fixture with no attester at all and drop addresses turned on.
+    fn with_drops() -> Self {
+        let f = Fixture::new(config(1), 1);
+        let hash = f.env.deployer().upload_contract_wasm(DROP_WASM);
+        f.berth.set_drop_code(&hash);
+        f
+    }
+
+    /// Sends tokens to the drop address of `id` with a plain transfer.
+    fn drop_in(&self, id: u64, amount: i128) -> Address {
+        let payer = Address::generate(&self.env);
+        self.fund(&payer, amount);
+        let drop = self.berth.drop_address(&id);
+        TokenClient::new(&self.env, &self.token).transfer(&payer, &drop, &amount);
+        payer
+    }
+}
+
+#[test]
+fn a_transfer_to_a_drop_address_is_credited_with_no_attester() {
+    let f = Fixture::with_drops();
+    let (id, _) = f.open();
+    f.drop_in(id, 700);
+    // The money sits at the drop address; the contract holds nothing yet.
+    assert_eq!(f.berth.collectable(&id, &f.token), 700);
+    assert_eq!(f.held(), 0);
+    assert_eq!(f.berth.balance(&id, &f.token), 0);
+
+    assert_eq!(f.berth.collect(&id, &f.token), 700);
+    // The contract says so, which lets a reader of the ledger tell this
+    // transfer from one that still needs an attester.
+    assert!(std::format!("{:?}", f.env.events().all()).contains("deposited"));
+    assert_eq!(f.berth.balance(&id, &f.token), 700);
+    assert_eq!(f.berth.liabilities(&f.token), 700);
+    assert_eq!(f.held(), 700);
+    assert_eq!(f.berth.collectable(&id, &f.token), 0);
+}
+
+#[test]
+fn a_drop_is_collected_again_and_again_and_never_twice_for_one_payment() {
+    let f = Fixture::with_drops();
+    let (id, _) = f.open();
+    f.drop_in(id, 100);
+    f.berth.collect(&id, &f.token);
+    // Nothing new arrived: there is nothing to collect, and nothing changes.
+    assert_eq!(
+        f.berth.try_collect(&id, &f.token),
+        Err(Ok(Error::NothingToCollect))
+    );
+    assert_eq!(f.berth.balance(&id, &f.token), 100);
+    // A second and third payment to the same address, collected together.
+    f.drop_in(id, 30);
+    f.drop_in(id, 12);
+    assert_eq!(f.berth.collect(&id, &f.token), 42);
+    assert_eq!(f.berth.balance(&id, &f.token), 142);
+    assert_eq!(f.berth.liabilities(&f.token), f.held());
+}
+
+#[test]
+fn each_id_has_a_drop_of_its_own() {
+    let f = Fixture::with_drops();
+    let (a, _) = f.open();
+    let (b, _) = f.open();
+    assert_ne!(f.berth.drop_address(&a), f.berth.drop_address(&b));
+    assert_ne!(f.berth.drop_address(&a), f.berth.address);
+    f.drop_in(a, 5);
+    f.drop_in(b, 9);
+    f.berth.collect(&b, &f.token);
+    assert_eq!(f.berth.balance(&a, &f.token), 0);
+    assert_eq!(f.berth.balance(&b, &f.token), 9);
+    f.berth.collect(&a, &f.token);
+    assert_eq!(f.berth.balance(&a, &f.token), 5);
+}
+
+#[test]
+fn an_invoice_is_paid_through_its_drop_and_the_fee_and_rule_apply() {
+    let mut f = Fixture::with_drops();
+    let (merchant, _) = f.open();
+    let (partner, _) = f.open();
+    f.berth.set_config(&Config {
+        fee_bps: 100,
+        ..config(1)
+    });
+    let mut shares = Vec::new(&f.env);
+    shares.push_back(Share {
+        to: partner,
+        bps: 2_000,
+    });
+    f.berth.set_rule(
+        &merchant,
+        &Rule {
+            shares,
+            forward: None,
+        },
+    );
+    let invoice = f
+        .berth
+        .create_invoice(&merchant, &f.token, &10_000, &0, &f.memo(), &false);
+    f.drop_in(invoice, 4_000);
+    f.berth.collect(&invoice, &f.token);
+    assert_eq!(
+        f.berth.invoice(&invoice).unwrap().status,
+        InvoiceStatus::Open
+    );
+    f.drop_in(invoice, 6_500);
+    f.berth.collect(&invoice, &f.token);
+    let inv = f.berth.invoice(&invoice).unwrap();
+    assert_eq!(inv.status, InvoiceStatus::Paid);
+    // 1% fee, then 20% of the rest to the partner. The 500 too many stay
+    // with the invoice for the merchant to refund.
+    assert_eq!(f.berth.balance(&HOUSE_ACCOUNT, &f.token), 100);
+    assert_eq!(f.berth.balance(&partner, &f.token), 1_980);
+    assert_eq!(f.berth.balance(&merchant, &f.token), 7_920);
+    assert_eq!(inv.escrow, 500);
+    assert_eq!(f.berth.liabilities(&f.token), f.held());
+    let _ = &mut f;
+}
+
+#[test]
+fn money_at_the_drop_of_an_id_that_names_nothing_goes_to_the_house_account() {
+    let f = Fixture::with_drops();
+    let (id, owner) = f.open();
+    // An account nobody has opened. Were the money to wait for the id, the
+    // next stranger to open an account could take it, so it goes where an
+    // attested deposit to an unknown id goes.
+    f.drop_in(77, 50);
+    assert_eq!(f.berth.collect(&77, &f.token), 50);
+    assert_eq!(f.berth.balance(&HOUSE_ACCOUNT, &f.token), 50);
+    assert_eq!(f.berth.collectable(&77, &f.token), 0);
+    // Ids no account or invoice can ever have.
+    for never in [1u64 << 31, 1 << 40, INVOICE_FLAG, u64::MAX] {
+        f.drop_in(never, 3);
+        assert_eq!(f.berth.collect(&never, &f.token), 3);
+    }
+    assert_eq!(f.berth.balance(&HOUSE_ACCOUNT, &f.token), 62);
+    // An invoice in another token will never take this one.
+    let other = new_token(&f.env);
+    let invoice = f
+        .berth
+        .create_invoice(&id, &other, &10, &0, &f.memo(), &false);
+    f.drop_in(invoice, 10);
+    assert_eq!(f.berth.collect(&invoice, &f.token), 10);
+    assert_eq!(f.berth.balance(&HOUSE_ACCOUNT, &f.token), 72);
+    assert_eq!(f.berth.invoice(&invoice).unwrap().received, 0);
+    assert_eq!(f.berth.collectable(&invoice, &f.token), 0);
+    // An invoice number nobody has issued yet. The invoice issued later
+    // under that number starts empty.
+    let next = invoice + 1;
+    f.drop_in(next, 25);
+    assert_eq!(f.berth.collect(&next, &f.token), 25);
+    assert_eq!(f.berth.balance(&HOUSE_ACCOUNT, &f.token), 97);
+    assert_eq!(
+        f.berth
+            .create_invoice(&id, &f.token, &25, &0, &f.memo(), &false),
+        next
+    );
+    assert_eq!(f.berth.invoice(&next).unwrap().received, 0);
+    // The admin sends the stray money on, here to the account it was for.
+    f.berth.transfer(&HOUSE_ACCOUNT, &id, &f.token, &97);
+    assert_eq!(f.berth.balance(&id, &f.token), 97);
+    assert_eq!(f.berth.liabilities(&f.token), f.held());
+    let _ = owner;
+}
+
+#[test]
+fn collecting_stops_while_the_contract_is_paused() {
+    let f = Fixture::with_drops();
+    let (id, _) = f.open();
+    f.drop_in(id, 8);
+    f.berth.set_paused(&true);
+    assert_eq!(f.berth.try_collect(&id, &f.token), Err(Ok(Error::Paused)));
+    assert_eq!(f.berth.collectable(&id, &f.token), 8);
+    f.berth.set_paused(&false);
+    assert_eq!(f.berth.collect(&id, &f.token), 8);
+    assert_eq!(f.berth.balance(&id, &f.token), 8);
+}
+
+#[test]
+fn an_exact_invoice_keeps_what_a_drop_overpaid_for_the_merchant_to_refund() {
+    let f = Fixture::with_drops();
+    let (merchant, owner) = f.open();
+    let invoice = f
+        .berth
+        .create_invoice(&merchant, &f.token, &1_000, &0, &f.memo(), &true);
+    // The contract does not learn who paid a drop, so it cannot send the
+    // extra back by itself. Nothing is lost: it waits in the invoice.
+    let payer = f.drop_in(invoice, 1_300);
+    assert_eq!(f.berth.collect(&invoice, &f.token), 1_300);
+    let state = f.berth.invoice(&invoice).unwrap();
+    assert_eq!(state.status, InvoiceStatus::Paid);
+    assert_eq!(state.escrow, 300);
+    assert_eq!(f.berth.balance(&merchant, &f.token), 1_000);
+    assert_eq!(f.berth.liabilities(&f.token), 1_300);
+    // A second payment after it settled waits there too.
+    f.drop_in(invoice, 50);
+    assert_eq!(f.berth.collect(&invoice, &f.token), 50);
+    assert_eq!(f.berth.invoice(&invoice).unwrap().escrow, 350);
+    // The merchant sends it back to whoever paid.
+    f.berth.refund_invoice(&invoice, &payer, &350);
+    assert_eq!(f.berth.invoice(&invoice).unwrap().escrow, 0);
+    assert_eq!(TokenClient::new(&f.env, &f.token).balance(&payer), 350);
+    assert_eq!(f.berth.liabilities(&f.token), 1_000);
+    let _ = owner;
+}
+
+#[test]
+fn drops_are_off_until_the_admin_names_their_code_and_it_is_named_once() {
+    let f = Fixture::new(config(1), 1);
+    let (id, _) = f.open();
+    let payer = Address::generate(&f.env);
+    f.fund(&payer, 10);
+    TokenClient::new(&f.env, &f.token).transfer(&payer, f.berth.drop_address(&id), &10);
+    assert_eq!(
+        f.berth.try_collect(&id, &f.token),
+        Err(Ok(Error::DropsNotEnabled))
+    );
+    let hash = f.env.deployer().upload_contract_wasm(DROP_WASM);
+    f.berth.set_drop_code(&hash);
+    assert_eq!(
+        f.berth.try_set_drop_code(&hash),
+        Err(Ok(Error::DropsAlreadyEnabled))
+    );
+    // What was sent before drops were on is not lost.
+    assert_eq!(f.berth.collect(&id, &f.token), 10);
+}
+
+#[test]
+fn only_the_berth_that_made_a_drop_can_empty_it() {
+    let f = Fixture::with_drops();
+    let (id, _) = f.open();
+    f.drop_in(id, 10);
+    f.berth.collect(&id, &f.token);
+    f.drop_in(id, 25);
+    // A stranger calls the drop directly. Without the owner's authorisation
+    // it refuses, and the money is still there for `collect`.
+    let drop = f.berth.drop_address(&id);
+    f.env.set_auths(&[]);
+    let stolen = f.env.try_invoke_contract::<i128, soroban_sdk::Error>(
+        &drop,
+        &soroban_sdk::symbol_short!("sweep"),
+        soroban_sdk::vec![&f.env, f.token.to_val()],
+    );
+    assert!(stolen.is_err());
+    assert_eq!(f.berth.collectable(&id, &f.token), 25);
+    assert_eq!(f.berth.collect(&id, &f.token), 25);
+    assert_eq!(f.berth.balance(&id, &f.token), 35);
+}
+
+#[test]
+fn the_contract_remembers_the_ledger_it_was_deployed_in() {
+    let f = Fixture::new(config(1), 1);
+    assert_eq!(f.berth.since(), 1_000);
+    f.env.ledger().with_mut(|l| l.sequence_number += 50);
+    f.open();
+    assert_eq!(f.berth.since(), 1_000);
 }

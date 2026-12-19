@@ -1,0 +1,526 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Night Market — a Berth checkout example</title>
+    <style>
+      :root {
+        --bg: #07080d;
+        --panel: #0e1018;
+        --line: #1e2233;
+        --text: #e8ecf6;
+        --dim: #8f97ad;
+        --cyan: #22e6ff;
+        --magenta: #ff3df0;
+        --green: #3dffa2;
+        --amber: #ffc14d;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background:
+          radial-gradient(60rem 30rem at 85% -10%, rgba(255, 61, 240, 0.13), transparent 60%),
+          radial-gradient(50rem 28rem at 0% 0%, rgba(34, 230, 255, 0.12), transparent 60%), var(--bg);
+        color: var(--text);
+        font:
+          16px/1.5 system-ui,
+          -apple-system,
+          'Segoe UI',
+          Roboto,
+          sans-serif;
+      }
+      main {
+        max-width: 1040px;
+        margin: 0 auto;
+        padding: 28px 16px 56px;
+      }
+      header {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
+        margin-bottom: 28px;
+      }
+      h1 {
+        margin: 0;
+        font-size: clamp(1.5rem, 5vw, 2.2rem);
+        letter-spacing: 0.02em;
+        text-shadow:
+          0 0 18px rgba(34, 230, 255, 0.55),
+          0 0 42px rgba(255, 61, 240, 0.35);
+      }
+      h1 span {
+        color: var(--cyan);
+      }
+      .tag {
+        color: var(--dim);
+        font-size: 0.85rem;
+        border: 1px solid var(--line);
+        border-radius: 999px;
+        padding: 3px 12px;
+      }
+      .intro {
+        color: var(--dim);
+        max-width: 60ch;
+        margin: 0 0 24px;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+        gap: 16px;
+      }
+      .card,
+      .order {
+        background: linear-gradient(180deg, rgba(255, 255, 255, 0.03), transparent 40%), var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 16px;
+      }
+      .card {
+        padding: 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        transition:
+          border-color 0.15s,
+          box-shadow 0.15s,
+          transform 0.15s;
+      }
+      .card:hover {
+        border-color: rgba(34, 230, 255, 0.6);
+        box-shadow: 0 0 26px rgba(34, 230, 255, 0.16);
+        transform: translateY(-2px);
+      }
+      .art {
+        height: 96px;
+        border-radius: 10px;
+        border: 1px solid var(--line);
+        background:
+          linear-gradient(
+              transparent 47%,
+              rgba(34, 230, 255, 0.5) 48%,
+              rgba(34, 230, 255, 0.5) 52%,
+              transparent 53%
+            )
+            0 0 / 100% 24px,
+          linear-gradient(135deg, rgba(34, 230, 255, 0.16), rgba(255, 61, 240, 0.2));
+        position: relative;
+        overflow: hidden;
+      }
+      .art::after {
+        content: '';
+        position: absolute;
+        width: 44px;
+        height: 44px;
+        border-radius: 50%;
+        right: 18px;
+        top: 14px;
+        background: var(--magenta);
+        box-shadow: 0 0 26px var(--magenta);
+        opacity: 0.85;
+      }
+      .card:nth-child(2n) .art::after {
+        background: var(--cyan);
+        box-shadow: 0 0 26px var(--cyan);
+        left: 18px;
+        right: auto;
+      }
+      .card h2 {
+        margin: 4px 0 0;
+        font-size: 1.05rem;
+      }
+      .card p {
+        margin: 0;
+        color: var(--dim);
+        font-size: 0.9rem;
+        flex: 1;
+      }
+      .row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        margin-top: 6px;
+      }
+      .price {
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+      }
+      .price small {
+        color: var(--dim);
+        font-weight: 500;
+      }
+      button {
+        font: inherit;
+        font-weight: 600;
+        color: var(--bg);
+        background: var(--cyan);
+        border: 0;
+        border-radius: 999px;
+        padding: 8px 18px;
+        cursor: pointer;
+        box-shadow: 0 0 16px rgba(34, 230, 255, 0.45);
+        transition:
+          box-shadow 0.15s,
+          opacity 0.15s;
+      }
+      button:hover,
+      button:focus-visible {
+        outline: none;
+        box-shadow:
+          0 0 24px rgba(34, 230, 255, 0.8),
+          0 0 44px rgba(255, 61, 240, 0.3);
+      }
+      button:disabled {
+        opacity: 0.45;
+        cursor: wait;
+      }
+      button.quiet {
+        background: transparent;
+        color: var(--dim);
+        border: 1px solid var(--line);
+        box-shadow: none;
+        font-weight: 500;
+        padding: 6px 14px;
+      }
+      .order {
+        margin-top: 28px;
+        padding: 20px;
+        border-color: rgba(255, 61, 240, 0.45);
+        box-shadow: 0 0 34px rgba(255, 61, 240, 0.12);
+      }
+      [hidden] {
+        display: none !important;
+      }
+      .order h2 {
+        margin: 0 0 4px;
+        font-size: 1.15rem;
+      }
+      .order .sub {
+        color: var(--dim);
+        font-size: 0.9rem;
+        margin: 0 0 16px;
+      }
+      .due {
+        font-size: clamp(1.8rem, 8vw, 2.6rem);
+        font-weight: 800;
+        font-variant-numeric: tabular-nums;
+        line-height: 1.1;
+      }
+      .due small {
+        font-size: 0.45em;
+        color: var(--dim);
+        font-weight: 600;
+      }
+      .status {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        margin: 14px 0;
+        padding: 6px 14px;
+        border-radius: 999px;
+        border: 1px solid currentColor;
+        font-weight: 600;
+        font-size: 0.95rem;
+        color: var(--amber);
+      }
+      .status::before {
+        content: '';
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        background: currentColor;
+        box-shadow: 0 0 10px currentColor;
+      }
+      .status.pending::before {
+        animation: pulse 1.2s ease-in-out infinite;
+      }
+      .status.paid {
+        color: var(--green);
+        box-shadow: 0 0 22px rgba(61, 255, 162, 0.3);
+      }
+      .status.expired,
+      .status.cancelled {
+        color: var(--dim);
+      }
+      @keyframes pulse {
+        50% {
+          opacity: 0.25;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .status.pending::before {
+          animation: none;
+        }
+        .card {
+          transition: none;
+        }
+      }
+      dl {
+        display: grid;
+        grid-template-columns: max-content 1fr;
+        gap: 6px 14px;
+        margin: 16px 0 0;
+        font-size: 0.88rem;
+      }
+      dt {
+        color: var(--dim);
+      }
+      dd {
+        margin: 0;
+        min-width: 0;
+        overflow-wrap: anywhere;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      }
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 12px;
+      }
+      .note {
+        color: var(--dim);
+        font-size: 0.85rem;
+        margin: 14px 0 0;
+      }
+      .error {
+        color: #ff7a8a;
+        margin: 16px 0 0;
+      }
+      footer {
+        margin-top: 36px;
+        color: var(--dim);
+        font-size: 0.82rem;
+      }
+      a {
+        color: var(--cyan);
+      }
+      @media (max-width: 420px) {
+        .grid {
+          grid-template-columns: 1fr;
+        }
+        .art {
+          height: 72px;
+        }
+        .order {
+          padding: 16px;
+        }
+        dl {
+          grid-template-columns: 1fr;
+          gap: 2px;
+        }
+        dd {
+          margin-bottom: 8px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>Night <span>Market</span></h1>
+        <span class="tag">Stellar testnet · test XLM only</span>
+      </header>
+      <p class="intro">
+        Pick something. The shop makes an invoice with its own deposit address, you pay it from any wallet,
+        and this page turns green when the contract says the money arrived.
+      </p>
+
+      <section class="grid" id="products" aria-label="Products"></section>
+      <p class="error" id="error" role="alert" hidden></p>
+
+      <section class="order" id="order" aria-live="polite" hidden>
+        <h2 id="order-name"></h2>
+        <p class="sub">Order <span id="order-id"></span></p>
+        <div class="due"><span id="order-price"></span> <small>XLM</small></div>
+        <div class="status pending" id="order-status"></div>
+        <div class="actions" id="order-actions">
+          <!-- berth-button.js turns this link into the pay button. -->
+          <a id="order-pay">Pay with Stellar</a>
+          <button class="quiet" id="order-copy" type="button">Copy address</button>
+        </div>
+        <p class="note" id="order-note"></p>
+        <dl>
+          <dt>Pay to</dt>
+          <dd id="order-address"></dd>
+          <dt id="order-drop-label" hidden>Or, with no attester</dt>
+          <dd id="order-drop" hidden></dd>
+          <dt>Invoice</dt>
+          <dd id="order-invoice"></dd>
+          <dt id="order-tx-label" hidden>Settled in</dt>
+          <dd id="order-tx" hidden></dd>
+        </dl>
+        <p class="note"><button class="quiet" id="order-close" type="button">Back to the shop</button></p>
+      </section>
+
+      <footer>
+        An example from the Berth repository. The order is confirmed by a signed notice from the contract's
+        events, not by this page.
+      </footer>
+    </main>
+
+    <script src="/embed/berth-button.js"></script>
+    <script>
+      const $ = (id) => document.getElementById(id);
+      let timer;
+      let afterPaid = 0;
+
+      function fail(message) {
+        $('error').textContent = message;
+        $('error').hidden = !message;
+      }
+
+      async function api(path, options) {
+        const response = await fetch(path, options);
+        const body = await response.json();
+        if (!response.ok) throw new Error(body.error ?? `HTTP ${response.status}`);
+        return body;
+      }
+
+      async function showProducts() {
+        const products = await api('/products');
+        for (const product of products) {
+          const card = document.createElement('article');
+          card.className = 'card';
+          const art = document.createElement('div');
+          art.className = 'art';
+          const name = document.createElement('h2');
+          name.textContent = product.name;
+          const blurb = document.createElement('p');
+          blurb.textContent = product.blurb;
+          const row = document.createElement('div');
+          row.className = 'row';
+          const price = document.createElement('span');
+          price.className = 'price';
+          price.textContent = `${product.price} `;
+          price.appendChild(Object.assign(document.createElement('small'), { textContent: 'XLM' }));
+          const buy = document.createElement('button');
+          buy.type = 'button';
+          buy.textContent = 'Buy';
+          buy.addEventListener('click', () => order(product.id, buy));
+          row.append(price, buy);
+          card.append(art, name, blurb, row);
+          $('products').appendChild(card);
+        }
+      }
+
+      async function order(product, button) {
+        fail('');
+        button.disabled = true;
+        button.textContent = 'Creating…';
+        try {
+          // The shop signs a transaction for the invoice, which takes a ledger: about five seconds.
+          const made = await api('/orders', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ product }),
+          });
+          location.hash = made.id;
+          show(made);
+          $('order').scrollIntoView({ behavior: 'smooth', block: 'start' });
+        } catch (error) {
+          fail(`Could not create the order: ${error.message}`);
+        } finally {
+          button.disabled = false;
+          button.textContent = 'Buy';
+        }
+      }
+
+      const WORDS = {
+        pending: 'Waiting for payment',
+        paid: 'Paid — order confirmed',
+        expired: 'Expired — not paid in time',
+        cancelled: 'Cancelled',
+      };
+
+      function show(o) {
+        $('order').hidden = false;
+        $('order-name').textContent = o.name;
+        $('order-id').textContent = o.id;
+        $('order-price').textContent = o.price;
+        $('order-address').textContent = o.address;
+        $('order-drop').hidden = $('order-drop-label').hidden = !o.dropAddress;
+        $('order-drop').textContent = o.dropAddress ?? '';
+        $('order-invoice').textContent = o.invoice;
+        $('order-status').textContent = WORDS[o.status] ?? o.status;
+        $('order-status').className = `status ${o.status}`;
+        $('order-actions').hidden = o.status !== 'pending';
+        const pay = $('order-pay');
+        if (pay.getAttribute('data-berth-pay') !== o.address) {
+          pay.setAttribute('data-berth-pay', o.address);
+          pay.setAttribute('data-berth-page', o.payPage);
+          BerthButton.scan($('order'));
+        }
+        $('order-tx').hidden = $('order-tx-label').hidden = !o.txHash;
+        $('order-tx').textContent = o.txHash ?? '';
+        const minutes = Math.max(0, Math.ceil((new Date(o.expiresAt) - Date.now()) / 60_000));
+        // The contract cannot see who paid a drop address, so it holds what
+        // is extra or late there instead of sending it back.
+        const held = o.held
+          ? ` ${o.held} XLM that came through the drop address, late or above the price, is held by the contract. It cannot see who sent it, so the shop refunds it by hand: write to the shop and name order ${o.id}.`
+          : '';
+        let note = '';
+        if (o.status === 'pending') {
+          note = `Pay exactly ${o.price} XLM within ${minutes} min. Anything above that, or paid later, goes back to the wallet it came from.`;
+          if (o.dropAddress)
+            note +=
+              ' The drop address cannot see the sender: what is extra or late there is held for the shop to refund.';
+        } else if (o.status === 'paid') {
+          note =
+            (o.returned
+              ? `You paid ${o.returned} XLM too much. It went back to your wallet.`
+              : 'Thank you.') + held;
+        } else {
+          note =
+            (o.returned
+              ? `A payment of ${o.returned} XLM arrived too late and went back to its sender.`
+              : '') + held;
+        }
+        $('order-note').textContent = note;
+        clearTimeout(timer);
+        // Keep asking while the answer can still change. A closed order is
+        // asked a while longer, for the notice about money that went back
+        // or is held.
+        if (o.status === 'pending') afterPaid = 0;
+        else if (!o.returned && !o.held) afterPaid += 1;
+        else return;
+        if (afterPaid <= 12) timer = setTimeout(() => watch(o.id), 2500);
+      }
+
+      async function watch(id) {
+        try {
+          show(await api(`/orders/${encodeURIComponent(id)}`));
+        } catch (error) {
+          if (/no such order/.test(error.message)) return close();
+          // The shop did not answer. Ask again.
+          timer = setTimeout(() => watch(id), 5000);
+        }
+      }
+
+      function close() {
+        clearTimeout(timer);
+        $('order').hidden = true;
+        history.replaceState(null, '', location.pathname);
+      }
+
+      $('order-close').addEventListener('click', close);
+      $('order-copy').addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText($('order-address').textContent);
+          $('order-copy').textContent = 'Copied';
+        } catch {
+          $('order-copy').textContent = 'Select the address below';
+        }
+        setTimeout(() => ($('order-copy').textContent = 'Copy address'), 2000);
+      });
+
+      showProducts().catch((error) => fail(`The shop is not answering: ${error.message}`));
+      // A reload keeps the order: its id is in the address.
+      if (location.hash.length > 1) watch(location.hash.slice(1));
+    </script>
+  </body>
+</html>

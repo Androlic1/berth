@@ -37,6 +37,9 @@ const fail = (code: number) => new BerthError(code, errorName(code));
 class FakeBerth {
   contractId = BERTH;
   network = { rpcUrl: 'http://rpc' };
+  async since() {
+    return 1;
+  }
   receipts = new Map<string, Receipt>();
   owed = 0n;
   held = 0n;

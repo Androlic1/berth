@@ -33,8 +33,8 @@ mod types;
 mod test;
 
 use soroban_sdk::{
-    contract, contractimpl, token, xdr::ToXdr, Address, BytesN, ContractExecutable, Env,
-    MuxedAddress, String, Vec,
+    contract, contractimpl, symbol_short, token, vec, xdr::ToXdr, Address, BytesN,
+    ContractExecutable, Env, MuxedAddress, String, Vec,
 };
 
 pub use errors::Error;
@@ -50,6 +50,9 @@ mod source {
     pub const FEE: u32 = 4;
     pub const SPLIT: u32 = 5;
     pub const SUBSCRIPTION: u32 = 6;
+    /// Collected from the drop of the account or invoice: proven by the
+    /// balance itself, with no attester.
+    pub const PROVEN: u32 = 8;
     pub const RETURNED: u32 = 7;
 }
 
@@ -90,6 +93,7 @@ impl Berth {
         storage::set_admin(&env, &admin);
         storage::set_attesters(&env, &attesters);
         storage::set_config(&env, &config);
+        storage::set_since(&env, env.ledger().sequence());
         Ok(())
     }
 
@@ -185,6 +189,65 @@ impl Berth {
             source::DIRECT,
             &Payer::Wallet(from),
         );
+        Ok(received)
+    }
+
+    /// The drop address of an account or invoice: a contract address of
+    /// its own, known before anything exists there. A plain transfer to it
+    /// needs no attester. The token holds the money at that address until
+    /// `collect` brings it in.
+    pub fn drop_address(env: Env, id: u64) -> Address {
+        env.deployer()
+            .with_current_contract(drop_salt(&env, id))
+            .deployed_address()
+    }
+
+    /// What is waiting at the drop address of `id` in `token`.
+    pub fn collectable(env: Env, id: u64, token: Address) -> i128 {
+        token::TokenClient::new(&env, &token).balance(&Self::drop_address(env.clone(), id))
+    }
+
+    /// Brings in what was sent to the drop address of `to` and credits it,
+    /// exactly as much as arrived. Anyone may call it and nobody has to be
+    /// trusted: the money can only go to this contract, and only for the
+    /// id its address was derived from. Returns the amount credited.
+    ///
+    /// A drop address behaves like the W address of the same id with the
+    /// attesters taken out. What the id names is decided when the money is
+    /// collected. Money for an id that names nothing then, or in a token an
+    /// invoice is not denominated in, is credited to the house account and
+    /// published as `unmatched`, where the admin can send it on.
+    ///
+    /// The first collection for an id creates its drop, which the caller
+    /// pays for.
+    pub fn collect(env: Env, to: u64, token: Address) -> Result<i128, Error> {
+        live(&env)?;
+        let code = storage::drop_code(&env).ok_or(Error::DropsNotEnabled)?;
+        let deployer = env.deployer().with_current_contract(drop_salt(&env, to));
+        let drop = deployer.deployed_address();
+        let client = token::TokenClient::new(&env, &token);
+        if client.balance(&drop) <= 0 {
+            return Err(Error::NothingToCollect);
+        }
+        let this = env.current_contract_address();
+        if !storage::has_drop(&env, to) {
+            deployer.deploy_contract(ContractExecutable::Wasm(code), (this.clone(),));
+            storage::set_drop(&env, to);
+        }
+        let before = client.balance(&this);
+        let _: i128 =
+            env.invoke_contract(&drop, &symbol_short!("sweep"), vec![&env, token.to_val()]);
+        let received = client.balance(&this) - before;
+        positive(received)?;
+        storage::set_liabilities(&env, &token, storage::liabilities(&env, &token) + received);
+        Deposited {
+            to,
+            token: token.clone(),
+            amount: received,
+            from: drop,
+        }
+        .publish(&env);
+        credit(&env, to, &token, received, source::PROVEN, &Payer::Unknown);
         Ok(received)
     }
 
@@ -820,6 +883,23 @@ impl Berth {
         Ok(())
     }
 
+    /// Turns drop addresses on by naming the code every drop runs: the
+    /// hash of the uploaded `berth-drop` contract. Signed by the admin.
+    /// It can be set once; drops already paid into must keep working.
+    pub fn set_drop_code(env: Env, wasm_hash: BytesN<32>) -> Result<(), Error> {
+        storage::admin(&env).require_auth();
+        if storage::drop_code(&env).is_some() {
+            return Err(Error::DropsAlreadyEnabled);
+        }
+        storage::set_drop_code(&env, &wasm_hash);
+        Ok(())
+    }
+
+    /// The code hash drops run, if drop addresses are on.
+    pub fn drop_code(env: Env) -> Option<BytesN<32>> {
+        storage::drop_code(&env)
+    }
+
     /// Stops or resumes everything except administration. Signed by the
     /// admin.
     pub fn set_paused(env: Env, paused: bool) {
@@ -854,6 +934,12 @@ impl Berth {
     }
 
     // ---- views ---------------------------------------------------------
+
+    /// The ledger this contract was deployed in. Nothing about it happened
+    /// earlier, so a reader of its history starts here.
+    pub fn since(env: Env) -> u32 {
+        storage::since(&env)
+    }
 
     pub fn admin(env: Env) -> Address {
         storage::bump_instance(&env);
@@ -981,6 +1067,14 @@ impl Berth {
 }
 
 // ---- helpers -----------------------------------------------------------
+
+/// The salt a drop is created with: the id, big endian, in the last eight
+/// bytes. With this contract's address it fixes the drop's address.
+fn drop_salt(env: &Env, id: u64) -> BytesN<32> {
+    let mut salt = [0u8; 32];
+    salt[24..].copy_from_slice(&id.to_be_bytes());
+    BytesN::from_array(env, &salt)
+}
 
 fn live(env: &Env) -> Result<(), Error> {
     storage::bump_instance(env);
@@ -1153,7 +1247,7 @@ fn credit(env: &Env, id: u64, token: &Address, amount: i128, src: u32, payer: &P
         .publish(env);
         // Money that came from outside is income. Money the owner moved
         // between accounts is not, or a rule would act on it twice.
-        if src == source::DIRECT || src == source::ATTESTED {
+        if src == source::DIRECT || src == source::ATTESTED || src == source::PROVEN {
             apply_rule(env, id, token, amount);
         }
         return;

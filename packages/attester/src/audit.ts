@@ -83,7 +83,7 @@ export async function audit(options: {
   const { berth } = options;
   const rpcUrl = berth.network.rpcUrl;
   const contractId = berth.contractId;
-  const startLedger = options.startLedger ?? 1;
+  const startLedger = options.startLedger ?? (await berth.since());
   const balanceOf =
     options.balanceOf ?? ((token: string, holder: string) => tokenBalance(berth.network, token, holder));
 

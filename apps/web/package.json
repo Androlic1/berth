@@ -13,6 +13,9 @@
   "dependencies": {
     "@berth/attester": "0.1.0",
     "@berth/sdk": "0.1.0",
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
+    "@fontsource-variable/oxanium": "^5.3.1",
+    "@fontsource-variable/space-grotesk": "^5.3.1",
     "@stellar/freighter-api": "^6.0.2",
     "@stellar/stellar-sdk": "^17.4.0",
     "buffer": "^6.0.3",

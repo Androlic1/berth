@@ -1,5 +1,5 @@
 import { Buffer } from 'buffer';
-import { Keypair, Operation, TransactionBuilder, hash as sdkHash, rpc } from '@stellar/stellar-sdk';
+import { Keypair, Operation, TransactionBuilder, hash as sdkHash, rpc, xdr } from '@stellar/stellar-sdk';
 import { basicNodeSigner } from '@stellar/stellar-sdk/contract';
 import { Client, type Config } from './bindings.js';
 import { rethrow } from './errors.js';
@@ -90,6 +90,53 @@ export async function uploadWasm(options: {
     wasmHash: Buffer.from(sdkHash(Buffer.from(options.wasm))).toString('hex'),
     hash: sent.hash,
   };
+}
+
+/**
+ * Turns drop addresses on for a deployment: puts the `berth-drop` code on
+ * the network and tells the contract its hash. Signed by the admin. It can
+ * be done once per deployment.
+ */
+export async function enableDrops(options: {
+  network: Network;
+  admin: Keypair;
+  contractId: string;
+  /** The built `berth_drop.wasm`. */
+  wasm: Uint8Array;
+}): Promise<{ wasmHash: string; hash: string }> {
+  const { network, admin } = options;
+  // The code is the same for every deployment, so it is usually there already.
+  let wasmHash = Buffer.from(sdkHash(Buffer.from(options.wasm))).toString('hex');
+  if (!(await codeExists(network, wasmHash))) {
+    ({ wasmHash } = await uploadWasm({ network, deployer: admin, wasm: options.wasm }));
+  }
+  try {
+    const client = new Client({
+      contractId: options.contractId,
+      rpcUrl: network.rpcUrl,
+      networkPassphrase: network.networkPassphrase,
+      publicKey: admin.publicKey(),
+      server: rpcServer(network),
+      ...basicNodeSigner(admin, network.networkPassphrase),
+    });
+    const tx = await client.set_drop_code({ wasm_hash: Buffer.from(wasmHash, 'hex') });
+    const sent = await tx.signAndSend();
+    return { wasmHash, hash: sent.sendTransactionResponse?.hash ?? '' };
+  } catch (error) {
+    rethrow(error);
+  }
+}
+
+/** True when contract code with this hash is on the network and not archived. */
+export async function codeExists(network: Network, wasmHash: string): Promise<boolean> {
+  const key = xdr.LedgerKey.contractCode(
+    new xdr.LedgerKeyContractCode({ hash: Buffer.from(wasmHash, 'hex') }),
+  );
+  const server = rpcServer(network);
+  const [found, latest] = await Promise.all([server.getLedgerEntries(key), server.getLatestLedger()]);
+  const entry = found.entries[0];
+  if (!entry) return false;
+  return entry.liveUntilLedgerSeq === undefined || entry.liveUntilLedgerSeq > latest.sequence;
 }
 
 /** The number of the most recent closed ledger. */

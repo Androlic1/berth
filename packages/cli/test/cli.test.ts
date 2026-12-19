@@ -3,7 +3,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { TESTNET, depositAddress, invoiceId, nativeToken } from '@berth/sdk';
+import { TESTNET, depositAddress, dropAddress, invoiceId, nativeToken } from '@berth/sdk';
 import { duration, parse, run, span } from '../src/commands.js';
 import { Context, UsageError } from '../src/context.js';
 
@@ -31,6 +31,10 @@ test('arguments split into words and flags', () => {
   assert.deepEqual(flags, { merchant: '1', amount: '2.5', json: true, memo: 'a b' });
   assert.deepEqual(parse(['deploy', '--attester', 'a', '--attester', 'b']).flags.attester, ['a', 'b']);
   assert.throws(() => parse(['pay', '--token']), UsageError);
+  // Flags that take no value, each one a command reads.
+  for (const flag of ['json', 'closed', 'open', 'no-fund', 'no-drops', 'rescan', 'exact']) {
+    assert.equal(parse(['deploy', `--${flag}`]).flags[flag], true, flag);
+  }
 });
 
 const TOKEN_CONTRACT = nativeToken(TESTNET);
@@ -90,9 +94,10 @@ test('offline commands work without a network', async () => {
   const { c, lines } = context();
   await run(['address', '5'], c);
   assert.equal(lines[0], depositAddress(CONTRACT, 5n));
+  assert.match(lines[1]!, new RegExp(`^drop ${dropAddress(CONTRACT, 5n, c.network.networkPassphrase)} `));
   await run(['decode', lines[0]!], c);
-  assert.match(lines[1]!, new RegExp(CONTRACT));
-  assert.match(lines[2]!, /account 5/);
+  assert.match(lines[2]!, new RegExp(CONTRACT));
+  assert.match(lines[3]!, /account 5/);
   await assert.rejects(run(['nonsense'], c), UsageError);
   await assert.rejects(run(['decode', 'hello'], c), UsageError);
 });

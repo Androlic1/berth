@@ -10,9 +10,14 @@ const FEATURES = [
     text: 'The id sits inside the address. Payers send a plain transfer from any wallet. No memo to forget, no contract call, nothing stored until money arrives.',
   },
   {
+    mark: '0',
+    title: 'Drop addresses: nobody to trust',
+    text: 'Every id also has a contract address of its own. A transfer to it is credited by the contract itself, exactly as much as arrived, with no attester at all.',
+  },
+  {
     mark: '2/3',
     title: 'Several attesters must agree',
-    text: 'A deposit is credited only when enough independent attesters report the same event. One that lies gets nowhere, and the contract never credits more than it holds.',
+    text: 'A deposit to a W address is credited only when enough independent attesters report the same event. One that lies gets nowhere, and the contract never credits more than it holds.',
   },
   {
     mark: '✓',
@@ -35,15 +40,41 @@ const FEATURES = [
     text: 'Overpaid or paid late? An exact invoice keeps what it asked for and returns the rest to the sender by itself. No support ticket.',
   },
   {
+    mark: '$',
+    title: 'XLM, USDC, any Stellar asset',
+    text: 'Balances, invoices, subscriptions and the audit work per token. The sandbox issues a test USDC so you can try it with a stablecoin.',
+  },
+  {
     mark: '→',
     title: 'Signed notices to your server',
     text: 'Paid, credited, charged: each event is posted with an HMAC signature and repeated with growing pauses until your server answers.',
   },
   {
     mark: '{ }',
-    title: 'One SDK, one CLI',
-    text: 'Typed client, attester, auditor and notifier as libraries, and a command for every action. A paid API for programs is forty lines.',
+    title: 'SDK, CLI, shop and paid-API examples',
+    text: 'Typed client, attester, auditor and notifier as libraries, a command for every action, a web shop with a pay button and an API that bills per call.',
   },
+];
+
+const NUMBERS = [
+  { value: '1', text: 'contract holds every balance, invoice and subscription' },
+  { value: '2', text: 'kinds of deposit address for every id: W and drop' },
+  { value: '0', text: 'keys needed to audit the books against the ledger' },
+  { value: '4·10⁹', text: 'invoice addresses per account, free until paid' },
+];
+
+const PERSONAS = [
+  {
+    who: 'Exchanges and custodians',
+    why: 'A deposit address per customer instead of a shared address and a memo.',
+  },
+  {
+    who: 'Shops and payment processors',
+    why: 'An invoice per order that settles, expires and refunds by itself.',
+  },
+  { who: 'Marketplaces', why: 'Income that is shared with partners in the transaction that credits it.' },
+  { who: 'Subscription services', why: 'Monthly charges inside a limit the customer signed once.' },
+  { who: 'APIs and AI agents', why: 'Pay per call inside a budget, with no key handed over.' },
 ];
 
 export function Welcome(props: { steps: SetupStep[] | null; error: string | null; onStart: () => void }) {
@@ -64,8 +95,12 @@ export function Welcome(props: { steps: SetupStep[] | null; error: string | null
 
       <section className="hero">
         <div className="hero-text">
-          <span className="eyebrow">Stellar · Protocol 30 muxed contract addresses</span>
-          <h1>One contract. A deposit address for every customer.</h1>
+          <span className="badge">
+            <i aria-hidden /> Live on Stellar testnet · Protocol 30
+          </span>
+          <h1>
+            One contract. <em>A deposit address</em> for every customer.
+          </h1>
           <p className="lead">
             Berth is payments infrastructure in a single Soroban contract: pooled balances, invoices,
             subscriptions and revenue sharing, credited by attesters that must agree and checked by an audit
@@ -82,9 +117,10 @@ export function Welcome(props: { steps: SetupStep[] | null; error: string | null
                 </a>
               </div>
               <p className="note">
-                Takes about half a minute. The page creates six test keys in this browser, funds them from the
-                testnet faucet and deploys its own copy of the contract. You then play merchant, customer,
-                partner, attester and operator. Nothing here touches real money.
+                Takes about half a minute. The page creates seven test keys in this browser, funds them from
+                the testnet faucet, deploys its own copy of the contract and issues a test USDC of its own.
+                You then play merchant, customer, partner, attester and operator. Nothing here touches real
+                money.
               </p>
               {props.error && <p className="error">Setup failed: {props.error} Try again.</p>}
             </>
@@ -143,6 +179,52 @@ export function Welcome(props: { steps: SetupStep[] | null; error: string | null
         </div>
       </section>
 
+      <section className="numbers" aria-label="Berth in four numbers">
+        {NUMBERS.map((n) => (
+          <div key={n.text} className="number">
+            <strong>{n.value}</strong>
+            <span>{n.text}</span>
+          </div>
+        ))}
+      </section>
+
+      <h2 className="section-title">Two ways in, for every id</h2>
+      <section className="two-ways">
+        <article className="way">
+          <small>W address · works from any wallet</small>
+          <h3>Pay like you pay a person</h3>
+          <p>
+            The token moves the money and writes the id into its event. Attesters read the ledger and report
+            it; the contract credits it when enough of them agree and it holds the money.
+          </p>
+          <code>
+            WAD3U5GPYL…BIVVU7HHWMCETMTZ<b>HAAAAAAAAAAAAG3VS</b>
+          </code>
+        </article>
+        <article className="way way-drop">
+          <small>Drop address · no attester</small>
+          <h3>Trust nobody at all</h3>
+          <p>
+            A contract address that belongs to one id. Whatever is sent there is brought in by anyone with one
+            call, and the contract credits exactly what the token moved. Nothing to forge, nobody to ask.
+          </p>
+          <code>
+            <b>C</b>BVCLHCCNZGRAG3OMVFIZSDOD3PCNKRLPH3TC5KHCXRCJ5BV7I52IDPP
+          </code>
+        </article>
+      </section>
+
+      <h2 className="section-title">Who it is for</h2>
+      <section className="who-for">
+        {PERSONAS.map((p) => (
+          <div key={p.who} className="persona">
+            <strong>{p.who}</strong>
+            <span>{p.why}</span>
+          </div>
+        ))}
+      </section>
+
+      <h2 className="section-title">How a W address is built</h2>
       <section className="anatomy" aria-label="How a deposit address is built">
         <div className="anatomy-row">
           <span className="anatomy-part anatomy-contract">
@@ -160,6 +242,7 @@ export function Welcome(props: { steps: SetupStep[] | null; error: string | null
         </p>
       </section>
 
+      <h2 className="section-title">What is in the box</h2>
       <section className="features">
         {FEATURES.map((f) => (
           <article key={f.title} className="feature">

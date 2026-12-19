@@ -3,7 +3,7 @@ import { PublicAudit } from './views/PublicAudit';
 import { PublicPay } from './views/PublicPay';
 import { Subscriptions } from './views/Subscriptions';
 import { ROLE_LABEL, Sandbox, type SetupStep, type Snapshot } from './sandbox';
-import { ActionsProvider, Chip, Copy, explain, short, xlm } from './ui';
+import { ActionsProvider, Chip, Copy, explain, money, short, tokenName, tokenNote } from './ui';
 import { Accounts } from './views/Accounts';
 import { Attesters } from './views/Attesters';
 import { Books } from './views/Books';
@@ -149,7 +149,8 @@ function Workspace(props: { sandbox: Sandbox; onReset: () => void }) {
     if (tab === 'books') markTour('books');
   }, [tab]);
 
-  const book = snap?.report.books[0];
+  // One line of the books for every token the sandbox offers.
+  const books = snap?.report.books.filter((b) => sandbox.tokens.includes(b.token)) ?? [];
   return (
     <ActionsProvider refresh={refresh}>
       <div className="shell">
@@ -180,18 +181,21 @@ function Workspace(props: { sandbox: Sandbox; onReset: () => void }) {
                 <span className="mono">{snap.ledger.toLocaleString('en-US')}</span>
               </span>
             )}
-            {snap && book && (
+            {snap && !snap.report.ok && (
               <span className="fact">
                 <em>books</em>
-                {snap.report.ok ? (
-                  <Chip tone="ok">
-                    holds {xlm(book.held)} · owes {xlm(book.owed)}
-                  </Chip>
-                ) : (
-                  <Chip tone="bad">the audit found a problem</Chip>
-                )}
+                <Chip tone="bad">the audit found a problem</Chip>
               </span>
             )}
+            {snap?.report.ok &&
+              books.map((book) => (
+                <span key={book.token} className="fact">
+                  <em>books · {tokenName(book.token)}</em>
+                  <Chip tone="ok">
+                    holds {money(book.held, book.token)} · owes {money(book.owed, book.token)}
+                  </Chip>
+                </span>
+              ))}
             {snap?.paused && <Chip tone="bad">paused</Chip>}
           </div>
         </header>
@@ -239,9 +243,14 @@ function Workspace(props: { sandbox: Sandbox; onReset: () => void }) {
                 {(['customer', 'merchant', 'partner'] as const).map((role) => (
                   <div key={role} className="wallet">
                     <span>{ROLE_LABEL[role]}</span>
-                    <span className="mono">{xlm(snap.wallets[role])}</span>
+                    <span className="mono wallet-amounts">
+                      {sandbox.tokens.map((token) => (
+                        <span key={token}>{money(snap.wallets[role][token] ?? 0n, token)}</span>
+                      ))}
+                    </span>
                   </div>
                 ))}
+                <p className="hint">{tokenNote(sandbox.usdc)}</p>
               </div>
             )}
             {snap && <Feed sandbox={sandbox} snap={snap} />}
@@ -255,7 +264,13 @@ function Workspace(props: { sandbox: Sandbox; onReset: () => void }) {
 export function Logo() {
   return (
     <svg className="logo" viewBox="0 0 32 32" aria-hidden>
-      <rect width="32" height="32" rx="7" />
+      <defs>
+        <linearGradient id="berth-logo" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#22e6ff" />
+          <stop offset="1" stopColor="#ff3ddb" />
+        </linearGradient>
+      </defs>
+      <rect x="0.7" y="0.7" width="30.6" height="30.6" rx="7" />
       <path d="M6 11h20M6 16h20M10 8v16M16 8v16M22 8v16" />
     </svg>
   );

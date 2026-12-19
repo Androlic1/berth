@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { ViewProps } from '../App';
 import { ROLES, ROLE_LABEL } from '../sandbox';
-import { Button, Copy, Field, Panel, useActions, xlm } from '../ui';
+import { Button, Copy, Field, Panel, money, short, tokenNote, useActions } from '../ui';
 
 export function Settings({ sandbox, snap, onReset }: ViewProps & { onReset: () => void }) {
   const { run } = useActions();
@@ -98,8 +98,8 @@ export function Settings({ sandbox, snap, onReset }: ViewProps & { onReset: () =
 
       <Panel title="Keys of this sandbox">
         <p className="hint">
-          Created in this browser and kept in its local storage. They hold test XLM only. Each one is an
-          ordinary Stellar account you can look up in an explorer.
+          Created in this browser and kept in its local storage. They hold test XLM and the sandbox’s own test
+          USDC only. Each one is an ordinary Stellar account you can look up in an explorer.
         </p>
         <div className="table-wrap">
           <table>
@@ -117,9 +117,66 @@ export function Settings({ sandbox, snap, onReset }: ViewProps & { onReset: () =
                       {sandbox.address(role)}
                     </a>
                   </td>
-                  <td className="mono num">{xlm(snap.wallets[role])}</td>
+                  <td className="mono num">
+                    {sandbox.tokens
+                      .filter((token) => snap.wallets[role][token] !== undefined)
+                      .map((token) => (
+                        <div key={token}>{money(snap.wallets[role][token]!, token)}</div>
+                      ))}
+                  </td>
                 </tr>
               ))}
+              <tr>
+                <td>Issuer of the test USDC</td>
+                <td>
+                  <a
+                    className="mono link"
+                    href={`https://stellar.expert/explorer/testnet/account/${sandbox.usdcAsset.issuer}`}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    {sandbox.usdcAsset.issuer}
+                  </a>
+                </td>
+                <td className="num">issues, holds none</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </Panel>
+
+      <Panel title="Test USDC">
+        <p className="hint">
+          {tokenNote(sandbox.usdc)} It is a classic asset with the code USDC, issued by a key of this sandbox,
+          so that invoices can be made in a stable asset. The operator, merchant, customer and partner wallets
+          have a trustline to it; the attesters do not need one.
+        </p>
+        <div className="table-wrap">
+          <table>
+            <tbody>
+              <tr>
+                <td>Token contract</td>
+                <td>
+                  <a
+                    className="mono link"
+                    href={`https://stellar.expert/explorer/testnet/contract/${sandbox.usdc}`}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    {sandbox.usdc}
+                  </a>
+                </td>
+                <td>
+                  <Copy text={sandbox.usdc} />
+                </td>
+              </tr>
+              <tr>
+                <td>Asset</td>
+                <td className="mono">USDC:{short(sandbox.usdcAsset.issuer, 6, 6)}</td>
+                <td>
+                  <Copy text={`USDC:${sandbox.usdcAsset.issuer}`} />
+                </td>
+              </tr>
             </tbody>
           </table>
         </div>

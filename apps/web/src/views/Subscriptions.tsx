@@ -1,7 +1,20 @@
 import { useEffect, useState } from 'react';
+import { toUnits } from '@berth/sdk';
 import type { ViewProps } from '../App';
 import { XLM, type Snapshot } from '../sandbox';
-import { Button, Chip, Field, Panel, clock, parseAmount, useActions, xlm } from '../ui';
+import {
+  Button,
+  Chip,
+  Field,
+  Panel,
+  TokenSelect,
+  clock,
+  money,
+  parseAmount,
+  tokenName,
+  tokenNote,
+  useActions,
+} from '../ui';
 import { who } from './Feed';
 
 type Row = Snapshot['subscriptions'][number];
@@ -12,6 +25,9 @@ const PERIODS = [
   { label: 'every day', seconds: 86_400 },
   { label: 'every 30 days', seconds: 2_592_000 },
 ];
+
+/** What the button puts into the paying account, in the chosen token. */
+const FUNDING = toUnits('20');
 
 function periodName(seconds: number): string {
   return PERIODS.find((p) => p.seconds === seconds)?.label.replace('every ', '') ?? `${seconds} s`;
@@ -32,6 +48,8 @@ export function Subscriptions({ sandbox, snap }: ViewProps) {
   const merchant = snap.accounts.find((a) => a.id !== 0n && sandbox.roleOf(a.owner) === 'merchant');
   const [from, setFrom] = useState('');
   const [limit, setLimit] = useState('3');
+  const [token, setToken] = useState(XLM);
+  const name = tokenName(token);
   const [period, setPeriod] = useState(120);
   const [total, setTotal] = useState('');
   const payer = mine.find((a) => a.id.toString() === from) ?? mine[0];
@@ -54,12 +72,18 @@ export function Subscriptions({ sandbox, snap }: ViewProps) {
               <select value={payer?.id.toString() ?? ''} onChange={(e) => setFrom(e.target.value)}>
                 {mine.map((a) => (
                   <option key={a.id.toString()} value={a.id.toString()}>
-                    account {a.id.toString()} · {xlm(a.balance)}
+                    account {a.id.toString()} · {money(a.balances[token] ?? 0n, token)}
                   </option>
                 ))}
               </select>
             </Field>
-            <Field label="At most, XLM">
+            <Field label="Token">
+              <TokenSelect tokens={sandbox.tokens} value={token} onChange={setToken} />
+            </Field>
+          </div>
+          {tokenNote(token) && <p className="hint">{tokenNote(token)}</p>}
+          <div className="form-row even">
+            <Field label={`At most, ${name}`}>
               <input
                 value={limit}
                 onChange={(e) => setLimit(e.target.value)}
@@ -67,8 +91,6 @@ export function Subscriptions({ sandbox, snap }: ViewProps) {
                 aria-invalid={!limitUnits}
               />
             </Field>
-          </div>
-          <div className="form-row even">
             <Field label="Per period">
               <select value={period} onChange={(e) => setPeriod(Number(e.target.value))}>
                 {PERIODS.map((p) => (
@@ -78,7 +100,9 @@ export function Subscriptions({ sandbox, snap }: ViewProps) {
                 ))}
               </select>
             </Field>
-            <Field label="In all, XLM" hint="empty for no cap">
+          </div>
+          <div className="form-row even">
+            <Field label={`In all, ${name}`} hint="empty for no cap">
               <input
                 value={total}
                 onChange={(e) => setTotal(e.target.value)}
@@ -99,7 +123,7 @@ export function Subscriptions({ sandbox, snap }: ViewProps) {
                     sandbox.as('customer').subscribe({
                       payer: payer!.id,
                       merchant: merchant!.id,
-                      token: XLM,
+                      token,
                       limit: limitUnits!,
                       periodSeconds: period,
                       maxTotal: totalUnits,
@@ -118,20 +142,20 @@ export function Subscriptions({ sandbox, snap }: ViewProps) {
                 onClick={() =>
                   run('subscribe-fund', 'Deposited and credited at once', async () => {
                     const sent = await sandbox.queue('customer', () =>
-                      sandbox.as('customer').deposit(payer.id, XLM, 200_000_000n),
+                      sandbox.as('customer').deposit(payer.id, token, FUNDING),
                     );
                     return sent.hash;
                   })
                 }
               >
-                Put 20 XLM in account {payer.id.toString()}
+                Put {money(FUNDING, token)} in account {payer.id.toString()}
               </Button>
             )}
           </div>
-          {payer && payer.balance === 0n && (
+          {payer && (payer.balances[token] ?? 0n) === 0n && (
             <p className="notice">
-              Account {payer.id.toString()} is empty. A subscription can be agreed now, but nothing can be
-              charged until the account holds money.
+              Account {payer.id.toString()} holds no {name}. A subscription can be agreed now, but nothing can
+              be charged until the account holds some.
             </p>
           )}
         </Panel>
@@ -165,6 +189,7 @@ function SubscriptionCard({ sandbox, snap, row }: ViewProps & { row: Row }) {
   const { run } = useActions();
   const now = useNow();
   const [amount, setAmount] = useState('1');
+  const show = (value: bigint) => money(value, row.token);
   const units = parseAmount(amount);
   const period = Number(row.period);
   const start = Number(row.period_start);
@@ -212,7 +237,7 @@ function SubscriptionCard({ sandbox, snap, row }: ViewProps & { row: Row }) {
     >
       <div className="meter-head">
         <span>
-          <strong className="mono">{xlm(used)}</strong> of {xlm(row.limit)} this period
+          <strong className="mono">{show(used)}</strong> of {show(row.limit)} this period
         </span>
         {live && (
           <span className="mono countdown" title="When the limit is whole again">
@@ -227,19 +252,19 @@ function SubscriptionCard({ sandbox, snap, row }: ViewProps & { row: Row }) {
         <div>
           <dt>limit</dt>
           <dd>
-            {xlm(row.limit)} per {periodName(period)}
+            {show(row.limit)} per {periodName(period)}
           </dd>
         </div>
         <div>
           <dt>charged in all</dt>
           <dd>
-            {xlm(row.charged_total)}
-            {row.max_total > 0n ? ` of at most ${xlm(row.max_total)}` : ''}
+            {show(row.charged_total)}
+            {row.max_total > 0n ? ` of at most ${show(row.max_total)}` : ''}
           </dd>
         </div>
         <div>
           <dt>chargeable now</dt>
-          <dd>{xlm(row.chargeable)}</dd>
+          <dd>{show(row.chargeable)}</dd>
         </div>
       </dl>
 
@@ -252,7 +277,7 @@ function SubscriptionCard({ sandbox, snap, row }: ViewProps & { row: Row }) {
               value={amount}
               onChange={(e) => setAmount(e.target.value)}
               inputMode="decimal"
-              aria-label="Amount to charge, XLM"
+              aria-label={`Amount to charge, ${tokenName(row.token)}`}
               aria-invalid={!units}
             />
             <Button
@@ -264,14 +289,15 @@ function SubscriptionCard({ sandbox, snap, row }: ViewProps & { row: Row }) {
             >
               Charge
             </Button>
+            <span className="who">{tokenName(row.token)}</span>
           </span>
           <Button
             small
             action={`${key}-over`}
             title="The contract refuses it. Nothing moves."
-            onClick={() => charge('over', row.limit + 10_000_000n, 'Charged')}
+            onClick={() => charge('over', row.limit + toUnits('1'), 'Charged')}
           >
-            Try to take {xlm(row.limit + 10_000_000n)}
+            Try to take {show(row.limit + toUnits('1'))}
           </Button>
         </div>
       )}

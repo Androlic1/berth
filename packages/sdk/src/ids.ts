@@ -1,5 +1,5 @@
 import { Buffer } from 'buffer';
-import { StrKey } from '@stellar/stellar-sdk';
+import { Address, StrKey, hash, xdr } from '@stellar/stellar-sdk';
 
 /** Invoice ids have the top bit set; account ids do not. */
 export const INVOICE_FLAG = 1n << 63n;
@@ -66,4 +66,33 @@ export function parseDepositAddress(address: string): { contractId: string; id: 
 
 export function isDepositAddress(address: string): boolean {
   return StrKey.isValidMuxedContract(address);
+}
+
+/**
+ * The drop address of an account or invoice: a contract address (`C...`) of
+ * its own that exists for every id from the start, though nothing is
+ * deployed there until the first collection. A plain token transfer to it
+ * needs no attester: the token holds the money at that address, and
+ * `collect` moves it into Berth and credits the id.
+ *
+ * It is the address of a contract created by the Berth contract with the id
+ * as salt, so anyone can work it out and nobody but that Berth can ever
+ * deploy there. The contract's `drop_address` returns the same value.
+ */
+export function dropAddress(contractId: string, id: bigint, networkPassphrase: string): string {
+  if (id < 0n || id > MAX_ID) throw new RangeError('id does not fit in 64 bits');
+  const salt = Buffer.alloc(32);
+  salt.writeBigUInt64BE(id, 24);
+  const preimage = xdr.HashIdPreimage.envelopeTypeContractId(
+    new xdr.HashIdPreimageContractId({
+      networkId: hash(Buffer.from(networkPassphrase)),
+      contractIdPreimage: xdr.ContractIdPreimage.contractIdPreimageFromAddress(
+        new xdr.ContractIdPreimageFromAddress({
+          address: new Address(contractId).toScAddress(),
+          salt,
+        }),
+      ),
+    }),
+  );
+  return StrKey.encodeContract(hash(preimage.toXDR()));
 }

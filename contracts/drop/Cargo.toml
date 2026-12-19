@@ -1,0 +1,17 @@
+[package]
+name = "berth-drop"
+description = "A deposit box with an address of its own. It hands what it holds to the Berth contract that made it, and to nobody else."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+doctest = false
+
+[dependencies]
+soroban-sdk = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }

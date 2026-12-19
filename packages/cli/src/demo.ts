@@ -7,6 +7,7 @@ import {
   InvoiceStatus,
   Berth,
   deployBerth,
+  enableDrops,
   fundWithFriendbot,
   payToAddress,
   toClaim,
@@ -58,6 +59,12 @@ export async function demo(c: Context): Promise<void> {
   const berth = new Berth({ contractId: deployed.contractId, network });
   say(`contract ${deployed.contractId}`);
   say(c.tx(deployed.hash));
+  await enableDrops({
+    network,
+    admin: keys.admin,
+    contractId: deployed.contractId,
+    wasm: readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'wasm', 'berth_drop.wasm')),
+  });
 
   const attesterA = new Attester({ berth: berth.as(keys['attester-a']) });
   const attesterB = new Attester({ berth: berth.as(keys['attester-b']) });
@@ -203,8 +210,37 @@ export async function demo(c: Context): Promise<void> {
     say(`the customer cancels, and the next charge is refused: ${error.errorName}`);
   }
 
+  step('A payment nobody has to vouch for: 7 XLM to an invoice through its drop address');
+  const proven = (await merchant.createInvoice({ merchant: account, token: xlm, amount: toUnits('7') }))
+    .value;
+  const drop = berth.dropAddress(proven.id);
+  say(`drop address, worked out without asking anyone:\n${drop}`);
+  if ((await berth.dropAddressOnLedger(proven.id)) !== drop) {
+    throw new Error('the contract derives a different drop address');
+  }
+  const dropPaid = await payToAddress({
+    network,
+    signer: keys.customer,
+    token: xlm,
+    to: drop,
+    amount: toUnits('7'),
+  });
+  say(c.tx(dropPaid));
+  say(`waiting at the drop: ${xlmOf(await berth.collectable(proven.id, xlm))}, no attester has been asked`);
+  // Anyone may collect. Here the partner does, who has nothing to do with the invoice.
+  const collected = await berth.as(keys.partner).collect(proven.id, xlm);
+  say(`collected by a bystander: ${xlmOf(collected.value)}`);
+  say(c.tx(collected.hash));
+  say(
+    `invoice ${InvoiceStatus[(await berth.invoice(proven.id))!.status]}, and the bystander got nothing for it`,
+  );
+
   step('One attester lies: it reports 1,000 XLM that never arrived');
-  const scan = await scanDeposits({ rpcUrl: network.rpcUrl, contractId: berth.contractId });
+  const scan = await scanDeposits({
+    rpcUrl: network.rpcUrl,
+    contractId: berth.contractId,
+    startLedger: await berth.since(),
+  });
   const real = scan.deposits[0]!;
   const lie = {
     ...toClaim(real),

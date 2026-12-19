@@ -266,4 +266,10 @@ pub enum DataKey {
     Rule(u64),
     SubscriptionCount(u64),
     Subscription(u64, u32),
+    /// The ledger the contract was deployed in.
+    Since,
+    /// The code hash every drop runs.
+    DropCode,
+    /// Whether the drop of this id has been created.
+    Drop(u64),
 }

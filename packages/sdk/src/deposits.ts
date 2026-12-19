@@ -220,8 +220,8 @@ export async function scanDeposits(options: ScanOptions): Promise<ScanResult> {
  * the contract published `deposited` for the same token. When the asset's
  * issuer deposits, the asset reports a mint instead of a transfer, and that
  * is cancelled the same way. Each such record
- * cancels exactly one transfer, the one with the same amount if there is
- * one. The contract publishes `deposited` for every `deposit`, whether it
+ * cancels exactly one transfer: the one from the address the record names,
+ * with the same amount, if there is one. The contract publishes `deposited` for every `deposit`, whether it
  * paid an account or an invoice; going by `credited` instead would miss
  * the invoices, and their transfers would be reported a second time.
  */
@@ -230,19 +230,23 @@ export function sortDeposits(
   contractId: string,
 ): { deposits: Deposit[]; direct: Deposit[] } {
   const all: Deposit[] = [];
-  const credits: { txHash: string; opIndex: number; token: string; amount: bigint }[] = [];
+  const credits: { txHash: string; opIndex: number; token: string; amount: bigint; from?: string }[] = [];
   for (const raw of events) {
     if (raw.contractId === contractId) {
       if (raw.inSuccessfulContractCall === false) continue;
       const topics = raw.topic.map((t) => scValToNative(xdr.ScVal.fromXDR(t, 'base64')) as unknown);
       if (topics[0] !== 'deposited') continue;
-      const data = scValToNative(xdr.ScVal.fromXDR(raw.value, 'base64')) as { amount?: unknown };
+      const data = scValToNative(xdr.ScVal.fromXDR(raw.value, 'base64')) as {
+        amount?: unknown;
+        from?: unknown;
+      };
       if (typeof data.amount !== 'bigint') continue;
       credits.push({
         txHash: raw.txHash,
         opIndex: raw.operationIndex ?? 0,
         token: String(topics[2]),
         amount: data.amount,
+        from: typeof data.from === 'string' ? data.from : undefined,
       });
       continue;
     }
@@ -260,7 +264,15 @@ export function sortDeposits(
         d.event.txHash === credit.txHash &&
         d.event.opIndex === credit.opIndex,
     );
-    const match = candidates.find((d) => d.amount === credit.amount) ?? candidates[0];
+    // The record names who the money came from: the depositor, or the drop
+    // a collection emptied. The transfer from that same address is the one
+    // it stands for, even when another transfer of the same amount sits
+    // beside it in the operation. A mint has no sender to compare.
+    const match =
+      candidates.find((d) => d.from === credit.from && d.amount === credit.amount) ??
+      candidates.find((d) => d.from === credit.from) ??
+      candidates.find((d) => d.amount === credit.amount) ??
+      candidates[0];
     if (match) direct.add(match);
   }
   return { deposits: all.filter((d) => !direct.has(d)), direct: all.filter((d) => direct.has(d)) };

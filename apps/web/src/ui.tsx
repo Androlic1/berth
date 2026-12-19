@@ -1,9 +1,10 @@
 import QRCode from 'qrcode';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { BerthError, fromUnits, toUnits } from '@berth/sdk';
+import { BerthError, toUnits } from '@berth/sdk';
 import { NETWORK } from './sandbox';
+import { learnTokens, tokenName } from './tokens';
 
-export const xlm = (units: bigint) => `${fromUnits(units)} XLM`;
+export { money, tokenName, tokenNote } from './tokens';
 
 export function short(text: string, head = 6, tail = 6): string {
   return text.length <= head + tail + 1 ? text : `${text.slice(0, head)}…${text.slice(-tail)}`;
@@ -181,11 +182,13 @@ export function Copy(props: { text: string; label?: string }) {
 }
 
 /** A deposit address with the part that carries the id set apart. */
-export function DepositAddress(props: { address: string; full?: boolean }) {
+export function DepositAddress(props: { address: string; full?: boolean; plain?: boolean }) {
   const { address } = props;
-  // The last 13 characters hold the 64-bit id and the checksum.
-  const head = address.slice(0, address.length - 16);
-  const tail = address.slice(address.length - 16);
+  // The last 13 characters of a W address hold the 64-bit id and the
+  // checksum. A plain address has no such part to point out.
+  const cut = props.plain ? 0 : 16;
+  const head = address.slice(0, address.length - cut);
+  const tail = address.slice(address.length - cut);
   return (
     <span className="address" title={address}>
       <span className="address-head">{props.full ? head : `${head.slice(0, 8)}…${head.slice(-6)}`}</span>
@@ -203,7 +206,7 @@ export function Qr(props: { text: string; size?: number }) {
       type: 'svg',
       margin: 1,
       errorCorrectionLevel: 'M',
-      color: { dark: '#0f2a3d', light: '#ffffff' },
+      color: { dark: '#04050d', light: '#ffffff' },
     }).then((out) => {
       if (live) setSvg(out);
     });
@@ -225,6 +228,45 @@ export function Qr(props: { text: string; size?: number }) {
 
 export function Chip(props: { tone: 'ok' | 'wait' | 'bad' | 'mute' | 'info'; children: ReactNode }) {
   return <span className={`chip chip-${props.tone}`}>{props.children}</span>;
+}
+
+/** The choice of token for an amount. */
+export function TokenSelect(props: {
+  tokens: string[];
+  value: string;
+  onChange: (token: string) => void;
+  label?: string;
+}) {
+  return (
+    <select
+      className="token-select"
+      value={props.value}
+      onChange={(e) => props.onChange(e.target.value)}
+      aria-label={props.label ?? 'Token'}
+    >
+      {props.tokens.map((token) => (
+        <option key={token} value={token}>
+          {tokenName(token)}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+/**
+ * Looks up the names of tokens the page does not know yet and draws again
+ * once they are known. Until then such a token shows as its address.
+ */
+export function useTokenNames(tokens: string[]): void {
+  const [, bump] = useState(0);
+  const wanted = [...new Set(tokens)].sort().join(' ');
+  useEffect(() => {
+    let live = true;
+    if (wanted) void learnTokens(wanted.split(' ')).then((learned) => live && learned && bump((n) => n + 1));
+    return () => {
+      live = false;
+    };
+  }, [wanted]);
 }
 
 export function Tx(props: { hash: string }) {

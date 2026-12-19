@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { InvoiceStatus, invoiceLabel } from '@berth/sdk';
+import { InvoiceStatus, invoiceLabel, toUnits } from '@berth/sdk';
 import type { ViewProps } from '../App';
 import { XLM, type Snapshot } from '../sandbox';
 import {
@@ -10,11 +10,14 @@ import {
   Field,
   Panel,
   Qr,
+  TokenSelect,
   clock,
+  money,
   parseAmount,
+  tokenName,
+  tokenNote,
   useActions,
   useCountdown,
-  xlm,
 } from '../ui';
 
 type Row = Snapshot['invoices'][number];
@@ -25,6 +28,9 @@ const EXPIRY = [
   { label: 'in 15 minutes', seconds: 900 },
   { label: 'in 1 hour', seconds: 3600 },
 ];
+
+/** One whole unit of a token. */
+const ONE = toUnits('1');
 
 function overdue(invoice: Row): boolean {
   return (
@@ -51,6 +57,7 @@ function StatusChip({ invoice }: { invoice: Row }) {
 export function Checkout({ sandbox, snap }: ViewProps) {
   const { run } = useActions();
   const [amount, setAmount] = useState('12.5');
+  const [token, setToken] = useState(XLM);
   const [memo, setMemo] = useState('Order 1001');
   const [expiry, setExpiry] = useState(900);
   const [exact, setExact] = useState(false);
@@ -65,7 +72,7 @@ export function Checkout({ sandbox, snap }: ViewProps) {
       const sent = await sandbox.queue('merchant', () =>
         sandbox.as('merchant').createInvoice({
           merchant: merchantAccount!.id,
-          token: XLM,
+          token,
           amount: units!,
           memo: memo.trim(),
           expiresAt: expiry ? BigInt(Math.floor(Date.now() / 1000) + expiry) : undefined,
@@ -80,14 +87,18 @@ export function Checkout({ sandbox, snap }: ViewProps) {
     <div className="grid-2">
       <div className="stack">
         <Panel title="New invoice" aside={<span className="who">as the merchant</span>}>
-          <div className="form-row">
-            <Field label="Amount, XLM">
+          <div className="form-row form-token">
+            <Field label="Amount">
               <input
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
                 inputMode="decimal"
+                aria-label={`Amount, ${tokenName(token)}`}
                 aria-invalid={!units}
               />
+            </Field>
+            <Field label="Token">
+              <TokenSelect tokens={sandbox.tokens} value={token} onChange={setToken} />
             </Field>
             <Field label="Expires">
               <select value={expiry} onChange={(e) => setExpiry(Number(e.target.value))}>
@@ -99,6 +110,7 @@ export function Checkout({ sandbox, snap }: ViewProps) {
               </select>
             </Field>
           </div>
+          {tokenNote(token) && <p className="hint">{tokenNote(token)}</p>}
           <Field label="Note for the merchant’s records">
             <input value={memo} onChange={(e) => setMemo(e.target.value)} maxLength={64} />
           </Field>
@@ -140,7 +152,7 @@ export function Checkout({ sandbox, snap }: ViewProps) {
                       {invoice.refund_excess ? ' · exact' : ''}
                     </span>
                   </span>
-                  <span className="mono">{xlm(invoice.amount)}</span>
+                  <span className="mono">{money(invoice.amount, invoice.token)}</span>
                   <StatusChip invoice={invoice} />
                 </button>
               </li>
@@ -170,6 +182,9 @@ function EmptyPay() {
 
 function PayPage({ sandbox, snap, invoice }: ViewProps & { invoice: Row }) {
   const { run } = useActions();
+  const { token } = invoice;
+  const name = tokenName(token);
+  const show = (units: bigint) => money(units, token);
   const left = useCountdown(invoice.expires_at);
   const due = invoice.amount > invoice.received ? invoice.amount - invoice.received : 0n;
   const open = invoice.status === InvoiceStatus.Open && !overdue(invoice);
@@ -179,10 +194,10 @@ function PayPage({ sandbox, snap, invoice }: ViewProps & { invoice: Row }) {
   const stage =
     invoice.status === InvoiceStatus.Paid ? 3 : waiting.length > 0 ? 1 : invoice.received > 0n ? 2 : 0;
   const pay = (key: string, amount: bigint, done: string) =>
-    run(`pay-${invoice.number}-${key}`, done, () => sandbox.pay('customer', invoice.address, amount));
+    run(`pay-${invoice.number}-${key}`, done, () => sandbox.pay('customer', invoice.address, amount, token));
   const percent =
     invoice.amount === 0n ? 0 : Math.min(100, Number((invoice.received * 100n) / invoice.amount));
-  const command = `stellar contract invoke --network testnet --source YOUR_KEY --id ${XLM} -- transfer --from YOUR_ADDRESS --to ${invoice.address} --amount ${due || invoice.amount}`;
+  const command = `stellar contract invoke --network testnet --source YOUR_KEY --id ${token} -- transfer --from YOUR_ADDRESS --to ${invoice.address} --amount ${due || invoice.amount}`;
 
   return (
     <Panel className="pay">
@@ -193,13 +208,13 @@ function PayPage({ sandbox, snap, invoice }: ViewProps & { invoice: Row }) {
             {invoice.memo ? ` · ${invoice.memo}` : ''}
           </span>
           <div className="pay-amount">
-            {xlm(invoice.status === InvoiceStatus.Paid ? invoice.amount : due || invoice.amount)}
+            {show(invoice.status === InvoiceStatus.Paid ? invoice.amount : due || invoice.amount)}
           </div>
           <span className="pay-sub">
             {invoice.status === InvoiceStatus.Paid
               ? 'paid in full'
               : invoice.received > 0n
-                ? `still due, ${xlm(invoice.received)} of ${xlm(invoice.amount)} received`
+                ? `still due, ${show(invoice.received)} of ${show(invoice.amount)} received`
                 : 'due'}
           </span>
         </div>
@@ -235,8 +250,11 @@ function PayPage({ sandbox, snap, invoice }: ViewProps & { invoice: Row }) {
       <div className="pay-body">
         <Qr text={invoice.address} />
         <div className="pay-how">
-          <span className="eyebrow">Send XLM to this address from any wallet</span>
+          <span className="eyebrow">Send {name} to this address from any wallet</span>
           <DepositAddress address={invoice.address} full />
+          {tokenNote(token) && (
+            <p className="hint">{tokenNote(token)} A wallet needs a trustline to it before it can pay.</p>
+          )}
           <p className="hint">
             A plain transfer. No memo to forget and no contract call: the address itself says which invoice is
             being paid.
@@ -261,7 +279,18 @@ function PayPage({ sandbox, snap, invoice }: ViewProps & { invoice: Row }) {
               action={`pay-${invoice.number}-full`}
               onClick={() => pay('full', due, 'Payment sent')}
             >
-              Pay {xlm(due)}
+              Pay {show(due)}
+            </Button>
+            <Button
+              action={`pay-${invoice.number}-drop`}
+              title="A plain transfer to the invoice's drop address, collected right away. No attester sees it."
+              onClick={() =>
+                run(`pay-${invoice.number}-drop`, 'Paid and credited with no attester', () =>
+                  sandbox.payDrop('customer', invoice.id, due, token),
+                )
+              }
+            >
+              Pay with no attester
             </Button>
             {due > 1n && (
               <Button
@@ -273,18 +302,18 @@ function PayPage({ sandbox, snap, invoice }: ViewProps & { invoice: Row }) {
             )}
             <Button
               action={`pay-${invoice.number}-over`}
-              onClick={() => pay('over', due + 10_000_000n, 'Overpayment sent')}
+              onClick={() => pay('over', due + ONE, 'Overpayment sent')}
             >
-              Overpay by 1 XLM
+              Overpay by {show(ONE)}
             </Button>
           </>
         )}
         {!open && (
           <Button
             action={`pay-${invoice.number}-late`}
-            onClick={() => pay('late', 20_000_000n, 'Late payment sent')}
+            onClick={() => pay('late', 2n * ONE, 'Late payment sent')}
           >
-            Send 2 XLM anyway
+            Send {show(2n * ONE)} anyway
           </Button>
         )}
       </div>
@@ -295,7 +324,7 @@ function PayPage({ sandbox, snap, invoice }: ViewProps & { invoice: Row }) {
           {invoice.escrow > 0n && closed && (
             <>
               <span className="hint">
-                {xlm(invoice.escrow)} arrived that the invoice did not ask for. It is held apart until the
+                {show(invoice.escrow)} arrived that the invoice did not ask for. It is held apart until the
                 merchant decides.
               </span>
               <Button
@@ -349,8 +378,8 @@ function PayPage({ sandbox, snap, invoice }: ViewProps & { invoice: Row }) {
 
       {invoice.refund_excess && (
         <p className="hint">
-          This invoice is exact: it keeps {xlm(invoice.amount)} and no more. Try “Overpay by 1 XLM” and watch
-          the customer’s wallet get the extra back in the same transaction that settles the invoice.
+          This invoice is exact: it keeps {show(invoice.amount)} and no more. Try “Overpay by {show(ONE)}” and
+          watch the customer’s wallet get the extra back in the same transaction that settles the invoice.
         </p>
       )}
 

@@ -28,6 +28,7 @@ import {
   TESTNET,
   Berth,
   deployBerth,
+  enableDrops,
   fundWithFriendbot,
   nativeToken,
   payToAddress,
@@ -117,6 +118,12 @@ const deployed = await deployBerth({
 });
 const berth = new Berth({ contractId: deployed.contractId, network });
 log('contract', deployed.contractId);
+await enableDrops({
+  network,
+  admin: keys.admin,
+  contractId: deployed.contractId,
+  wasm: readFileSync(new URL('../packages/cli/wasm/berth_drop.wasm', import.meta.url)),
+});
 
 let batchId;
 if (BATCH_WASM) {
@@ -295,6 +302,74 @@ if (quiet < 3) problem('the attesters did not settle');
 if (totals.some((t) => t.errors > 0)) problem('an attester round threw');
 if (totals.some((t) => t.refused > 0)) problem('an attester gave up on a real deposit');
 
+// ---- drop addresses: paid with no attester, collected by racing strangers --
+let dropTotal = 0n;
+{
+  // Two fresh invoices of 3 XLM and four accounts, two of them with a rule.
+  const fresh = [];
+  for (const m of merchants.slice(0, 2)) {
+    const made = (
+      await berth.as(keys[m]).createInvoice({ merchant: firstOf(m), token: xlm, amount: toUnits('3') })
+    ).value;
+    invoices.push({ ...made, amount: toUnits('3'), merchant: firstOf(m), owner: m });
+    fresh.push(made.id);
+  }
+  const targets = [...fresh, ...merchants.map(firstOf)];
+  for (const id of targets) {
+    if (berth.dropAddress(id) !== (await berth.dropAddressOnLedger(id)))
+      problem(`the drop address of ${id} is derived differently off the ledger`);
+  }
+  // Every payer sends to a drop in the same ledgers. Each invoice is sure
+  // to get two payments of 1.5 XLM; the rest goes wherever the dice say.
+  const sent = new Map(targets.map((id) => [id, 0n]));
+  const paid = await Promise.allSettled(
+    payers.map((p, i) => {
+      const id = i < 4 ? fresh[i % 2] : targets[rnd(targets.length)];
+      const amount = i < 4 ? toUnits('1.5') : amounts[rnd(amounts.length)];
+      return payToAddress({ network, signer: keys[p], token: xlm, to: berth.dropAddress(id), amount }).then(
+        () => sent.set(id, sent.get(id) + amount),
+      );
+    }),
+  );
+  for (const r of paid) if (r.status === 'rejected') log(`drop payment failed: ${r.reason.message}`);
+  for (const [id, amount] of sent) {
+    const waiting = await berth.collectable(id, xlm);
+    if (waiting !== amount) problem(`drop of ${id} holds ${waiting}, but ${amount} was sent to it`);
+  }
+  // Three keys that have nothing to do with the money collect every drop
+  // at once. Whoever wins, each drop must be credited once and in full.
+  const collectors = ['att3', 'p2', 'm4'];
+  const got = new Map(targets.map((id) => [id, 0n]));
+  let lost = 0;
+  await Promise.all(
+    collectors.map(async (name) => {
+      for (const id of targets) {
+        try {
+          const collected = await berth.as(keys[name]).collect(id, xlm);
+          got.set(id, got.get(id) + collected.value);
+        } catch (error) {
+          if (error.errorName !== 'NothingToCollect') problem(`collect of ${id} failed: ${error.message}`);
+          lost += 1;
+        }
+      }
+    }),
+  );
+  for (const [id, amount] of sent) {
+    if (got.get(id) !== amount) problem(`drop of ${id}: ${amount} sent, ${got.get(id)} credited`);
+    if ((await berth.collectable(id, xlm)) !== 0n) problem(`drop of ${id} was not emptied`);
+    dropTotal += amount;
+  }
+  for (const id of fresh) {
+    const state = await berth.invoice(id);
+    if (state.status !== InvoiceStatus.Paid)
+      problem(`invoice ${id} was paid through its drop but is not Paid`);
+  }
+  log(
+    `drops: ${paid.filter((r) => r.status === 'fulfilled').length} payments to ${targets.length} drop addresses, ` +
+      `${dropTotal} stroops credited with no attester, ${lost} late collects refused`,
+  );
+}
+
 // ---- subscriptions: four merchants charge one payer at the same time -----
 {
   const payer = berth.as(keys.p1);
@@ -351,8 +426,18 @@ log(
 if (again.credited + again.recorded > 0) problem('a restarted attester found unreported deposits');
 
 // ---- scanning in tiny pages gives the same answer -----------------------
-const whole = await scanDeposits({ rpcUrl: network.rpcUrl, contractId: berth.contractId });
-const paged = await scanDeposits({ rpcUrl: network.rpcUrl, contractId: berth.contractId, pageSize: 3 });
+const since = await berth.since();
+const whole = await scanDeposits({
+  rpcUrl: network.rpcUrl,
+  contractId: berth.contractId,
+  startLedger: since,
+});
+const paged = await scanDeposits({
+  rpcUrl: network.rpcUrl,
+  contractId: berth.contractId,
+  startLedger: since,
+  pageSize: 3,
+});
 const ref = (d) => `${d.event.txHash}:${d.event.opIndex}:${d.event.eventIndex}`;
 const line = (d) => `${ref(d)}:${d.id}:${d.amount}`;
 log(`scan: ${whole.deposits.length} deposits by default, ${paged.deposits.length} in pages of 3`);
@@ -394,7 +479,9 @@ for (const invoice of invoices) {
     problem(`invoice ${invoice.id} is covered but still open`);
   }
 }
-const returned = (await scanContractEvents({ rpcUrl: network.rpcUrl, contractId: berth.contractId })).decoded;
+const returned = (
+  await scanContractEvents({ rpcUrl: network.rpcUrl, contractId: berth.contractId, startLedger: since })
+).decoded;
 const count = (name) => returned.filter((e) => e.name === name).length;
 log(
   `rules and returns: ${count('invoice_returned')} overpayments returned, ${count('forwarded')} amounts forwarded, ` +
@@ -407,7 +494,7 @@ log(`invoices: ${JSON.stringify(statuses)}`);
 log(`balances ${balances} + escrow ${escrow} = ${balances + escrow}; owed ${owed}; held ${book.held}`);
 if (balances + escrow !== owed) problem('balances plus escrow differ from what the contract owes');
 if (book.held < owed) problem('the contract holds less than it owes');
-log(`${paidCount} transfers, ${paidTotal} stroops paid in`);
+log(`${paidCount} transfers, ${paidTotal} stroops paid in; ${dropTotal} more through drop addresses`);
 
 log(problems.length ? `FAILED with ${problems.length} problem(s)` : 'ALL CHECKS PASSED');
 process.exit(problems.length ? 1 : 0);

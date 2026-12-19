@@ -13,9 +13,23 @@ import {
 } from '@berth/sdk';
 import { Logo } from '../App';
 import { NETWORK, Sandbox, XLM } from '../sandbox';
-import { Chip, Copy, DepositAddress, Qr, clock, explain, parseAmount, short, useCountdown } from '../ui';
-import { fromUnits } from '@berth/sdk';
-import { hasFreighter, payWithFreighter } from '../wallet';
+import {
+  Chip,
+  Copy,
+  DepositAddress,
+  Qr,
+  TokenSelect,
+  clock,
+  explain,
+  money,
+  parseAmount,
+  short,
+  tokenName,
+  tokenNote,
+  useCountdown,
+  useTokenNames,
+} from '../ui';
+import { collectWithFreighter, hasFreighter, payWithFreighter } from '../wallet';
 
 interface State {
   invoice?: Invoice;
@@ -23,11 +37,28 @@ interface State {
   report: AuditReport;
   /** Sent back to payers by an exact invoice: amount and transaction. */
   returned: { amount: bigint; txHash: string }[];
+  /** The drop address of this id, when the deployment has drop addresses turned on. */
+  drop?: string;
+  /** What waits at the drop address, by token. Only tokens with something waiting. */
+  waiting: Record<string, bigint>;
+  /** Credited through the contract itself: collected from the drop address, or deposited directly. */
+  direct: Direct[];
   at: number;
 }
 
-const tokenName = (token: string) => (token === XLM ? 'XLM' : short(token, 4, 4));
-const money = (units: bigint, token: string) => `${fromUnits(units)} ${tokenName(token)}`;
+interface Direct {
+  amount: bigint;
+  token: string;
+  txHash: string;
+  /** True when it came through the drop address. */
+  drop: boolean;
+}
+
+/** The sandbox made in this browser, when the page shows one of its own contract's addresses. */
+function ownSandbox(contractId: string): Sandbox | null {
+  const own = Sandbox.load();
+  return own && own.contractId === contractId ? own : null;
+}
 
 /**
  * The page a payer gets: one deposit address, what is due, and whether the
@@ -63,6 +94,8 @@ function Pay({ address, contractId, id }: { address: string; contractId: string;
   const [state, setState] = useState<State | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const reading = useRef(false);
+  // Whether drop addresses are on never changes back, so it is asked until it is yes.
+  const drops = useRef(false);
 
   const refresh = useCallback(async () => {
     if (reading.current) return;
@@ -78,16 +111,29 @@ function Pay({ address, contractId, id }: { address: string; contractId: string;
       // payments are read again against the newer invoice.
       const same = (x: Awaited<ReturnType<typeof read>>, y: Awaited<ReturnType<typeof read>>) =>
         x[0]?.status === y[0]?.status && x[0]?.received === y[0]?.received;
+      if (!drops.current) drops.current = (await berth.dropCode()) !== undefined;
+      const drop = drops.current ? berth.dropAddress(id) : undefined;
       let before = await read();
       let [invoice, account] = before;
+      let waiting: State['waiting'] = {};
       let report: AuditReport;
       let events: Awaited<ReturnType<typeof scanContractEvents>>;
       for (let attempt = 0; ; attempt += 1) {
-        const token = before[0]?.token ?? XLM;
-        [report, events] = await Promise.all([
-          audit({ berth, tokens: [token] }),
-          scanContractEvents({ rpcUrl: NETWORK.rpcUrl, contractId }),
+        // An account can be paid in any token, so every token this page can
+        // name is checked; the audit adds the ones it finds deposits in.
+        const tokens = [...new Set([before[0]?.token ?? XLM, ...(ownSandbox(contractId)?.tokens ?? [])])];
+        // An invoice takes one token. An account takes any, so each is looked at.
+        const dropTokens = !drop ? [] : before[0] ? [before[0].token] : tokens;
+        let held: bigint[];
+        [report, events, held] = await Promise.all([
+          audit({ berth, tokens }),
+          scanContractEvents({ rpcUrl: NETWORK.rpcUrl, contractId, startLedger: await berth.since() }),
+          Promise.all(dropTokens.map((token) => berth.collectable(id, token).catch(() => 0n))),
         ]);
+        waiting = {};
+        dropTokens.forEach((token, i) => {
+          if (held[i]! > 0n) waiting[token] = held[i]!;
+        });
         const after = await read();
         [invoice, account] = after;
         if (same(before, after) || attempt >= 2) break;
@@ -96,7 +142,18 @@ function Pay({ address, contractId, id }: { address: string; contractId: string;
       const returned = events.decoded
         .filter((e) => e.name === 'invoice_returned' && e.topics[0] === id)
         .map((e) => ({ amount: (e.data as { amount: bigint }).amount, txHash: e.txHash }));
-      setState({ invoice, account, report, returned, at: Date.now() });
+      const direct = events.decoded
+        .filter((e) => e.name === 'deposited' && e.topics[0] === id)
+        .map((e) => {
+          const data = e.data as { amount: bigint; from: string };
+          return {
+            amount: data.amount,
+            token: String(e.topics[1]),
+            txHash: e.txHash,
+            drop: data.from === drop,
+          };
+        });
+      setState({ invoice, account, report, returned, drop, waiting, direct, at: Date.now() });
       setProblem(null);
     } catch (error) {
       setProblem(explain(error));
@@ -127,6 +184,7 @@ function Pay({ address, contractId, id }: { address: string; contractId: string;
   const payments = state.report.deposits.filter((d) => d.deposit.id === id);
   return (
     <PublicShell contractId={contractId}>
+      <TokenNames tokens={[...state.report.books.map((b) => b.token), state.invoice?.token ?? XLM]} />
       {isInvoiceId(id) ? (
         state.invoice ? (
           <InvoicePage
@@ -135,6 +193,9 @@ function Pay({ address, contractId, id }: { address: string; contractId: string;
             invoice={state.invoice}
             payments={payments}
             returned={state.returned}
+            drop={state.drop}
+            waiting={state.waiting}
+            direct={state.direct}
             contractId={contractId}
             refresh={refresh}
           />
@@ -152,7 +213,11 @@ function Pay({ address, contractId, id }: { address: string; contractId: string;
           address={address}
           id={id}
           exists={id === 0n || state.account !== undefined}
+          tokens={[...new Set([XLM, ...state.report.books.map((b) => b.token)])]}
           payments={payments}
+          drop={state.drop}
+          waiting={state.waiting}
+          direct={state.direct}
           contractId={contractId}
           refresh={refresh}
         />
@@ -164,12 +229,21 @@ function Pay({ address, contractId, id }: { address: string; contractId: string;
 
 type Payments = AuditReport['deposits'];
 
+/** Learns the names of the tokens on the page and draws the page again when they are known. */
+function TokenNames({ tokens }: { tokens: string[] }) {
+  useTokenNames(tokens);
+  return null;
+}
+
 function InvoicePage(props: {
   address: string;
   id: bigint;
   invoice: Invoice;
   payments: Payments;
   returned: State['returned'];
+  drop?: string;
+  waiting: State['waiting'];
+  direct: Direct[];
   contractId: string;
   refresh: () => Promise<void>;
 }) {
@@ -179,7 +253,8 @@ function InvoicePage(props: {
   const open = invoice.status === InvoiceStatus.Open;
   const due = invoice.amount > invoice.received ? invoice.amount - invoice.received : 0n;
   const waiting = payments.filter((d) => d.verdict === 'unreported' || d.verdict === 'pending');
-  const stage = paid ? 3 : waiting.length > 0 ? 1 : invoice.received > 0n ? 2 : 0;
+  const atDrop = props.waiting[invoice.token] ?? 0n;
+  const stage = paid ? 3 : waiting.length > 0 || atDrop > 0n ? 1 : invoice.received > 0n ? 2 : 0;
   const percent =
     invoice.amount === 0n ? 0 : Math.min(100, Number((invoice.received * 100n) / invoice.amount));
   return (
@@ -218,32 +293,46 @@ function InvoicePage(props: {
         <span style={{ width: `${percent}%` }} />
       </div>
       <ol className="stages">
-        {['Waiting for payment', 'Seen on the ledger', 'Confirmed by attesters', 'Settled'].map(
-          (label, index) => (
-            <li
-              key={label}
-              className={
-                index < stage || stage === 3
-                  ? 'stage stage-done'
-                  : index === stage
-                    ? 'stage stage-now'
-                    : 'stage'
-              }
-            >
-              {label}
-            </li>
-          ),
-        )}
+        {['Waiting for payment', 'Seen on the ledger', 'Confirmed', 'Settled'].map((label, index) => (
+          <li
+            key={label}
+            className={
+              index < stage || stage === 3
+                ? 'stage stage-done'
+                : index === stage
+                  ? 'stage stage-now'
+                  : 'stage'
+            }
+          >
+            {label}
+          </li>
+        ))}
       </ol>
 
-      {open && due > 0n && (
+      {!open && invoice.escrow > 0n && (
+        <p className="notice notice-wait">
+          <strong>{money(invoice.escrow, invoice.token)}</strong> arrived that this invoice did not ask for,
+          late or extra. The contract holds it apart from the merchant&rsquo;s balance until the merchant
+          refunds or accepts it.
+        </p>
+      )}
+      {/* Money can reach the drop address of a closed invoice too, and stays
+          there unseen until somebody collects it. */}
+      {((open && due > 0n) || atDrop > 0n) && (
         <HowToPay
           address={props.address}
+          id={props.id}
+          drop={props.drop}
+          atDrop={atDrop}
+          late={!open}
           token={invoice.token}
-          amount={due}
+          // What already waits at the drop counts towards what is due, so
+          // the button asks only for the rest.
+          amount={due > atDrop ? due - atDrop : due}
+          payable={open && due > atDrop}
           contractId={props.contractId}
           refresh={props.refresh}
-          settled={`${invoice.status}:${invoice.received}`}
+          settled={`${invoice.status}:${invoice.received}:${atDrop}`}
           note={
             invoice.refund_excess
               ? 'This invoice is exact. If you send more than is due, the extra comes back to your wallet by itself.'
@@ -251,7 +340,13 @@ function InvoicePage(props: {
           }
         />
       )}
-      <Receipt payments={payments} returned={props.returned} token={invoice.token} paid={paid} />
+      <Receipt
+        payments={payments}
+        direct={props.direct}
+        returned={props.returned}
+        token={invoice.token}
+        paid={paid}
+      />
     </div>
   );
 }
@@ -260,11 +355,18 @@ function AccountPage(props: {
   address: string;
   id: bigint;
   exists: boolean;
+  /** The tokens the page offers to pay in. */
+  tokens: string[];
   payments: Payments;
+  drop?: string;
+  waiting: State['waiting'];
+  direct: Direct[];
   contractId: string;
   refresh: () => Promise<void>;
 }) {
   const [amount, setAmount] = useState('10');
+  const [chosen, setChosen] = useState(XLM);
+  const token = props.tokens.includes(chosen) ? chosen : XLM;
   const units = parseAmount(amount);
   if (!props.exists) {
     return (
@@ -288,33 +390,53 @@ function AccountPage(props: {
           <span className="pay-sub">any amount, any time, from any wallet</span>
         </div>
       </div>
-      <label className="field pub-amount">
-        <span className="field-label">Amount to send, XLM</span>
-        <input
-          value={amount}
-          onChange={(e) => setAmount(e.target.value)}
-          inputMode="decimal"
-          aria-invalid={!units}
-        />
-      </label>
+      <div className="form-row form-tight form-pair pub-amount">
+        <label className="field">
+          <span className="field-label">Amount to send, {tokenName(token)}</span>
+          <input
+            value={amount}
+            onChange={(e) => setAmount(e.target.value)}
+            inputMode="decimal"
+            aria-invalid={!units}
+          />
+        </label>
+        {props.tokens.length > 1 && (
+          <label className="field">
+            <span className="field-label">Token</span>
+            <TokenSelect tokens={props.tokens} value={token} onChange={setChosen} />
+          </label>
+        )}
+      </div>
       <HowToPay
         address={props.address}
-        token={XLM}
+        id={props.id}
+        drop={props.drop}
+        atDrop={props.waiting[token] ?? 0n}
+        token={token}
         amount={units}
         contractId={props.contractId}
         refresh={props.refresh}
-        settled={String(props.payments.length)}
+        settled={`${props.payments.length}:${props.direct.length}:${props.waiting[token] ?? 0n}`}
         note="The address itself says which account is credited. There is no memo to forget."
       />
-      <Receipt payments={props.payments} returned={[]} token={XLM} paid={false} />
+      <Receipt payments={props.payments} direct={props.direct} returned={[]} token={token} paid={false} />
     </div>
   );
 }
 
 function HowToPay(props: {
   address: string;
+  id: bigint;
+  /** The drop address of the same id, when the deployment offers one. */
+  drop?: string;
+  /** What waits at the drop address in this token, not collected yet. */
+  atDrop: bigint;
   token: string;
   amount: bigint | undefined;
+  /** False when what waits at the drop address already covers what is due. */
+  payable?: boolean;
+  /** The invoice has closed: what is collected now is a late payment. */
+  late?: boolean;
   contractId: string;
   refresh: () => Promise<void>;
   /** Changes when the page sees the payment arrive. */
@@ -323,6 +445,10 @@ function HowToPay(props: {
 }) {
   const [freighter, setFreighter] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
+  // Which of the two addresses the payer uses.
+  const [chosen, setChosen] = useState<'w' | 'drop'>('w');
+  const via = props.drop ? chosen : 'w';
+  const target = via === 'drop' ? props.drop! : props.address;
   // A payment that was sent and has not shown up yet. Until it does, the
   // buttons stay locked, so nobody pays a second time while waiting.
   const [sent, setSent] = useState<string | null>(null);
@@ -336,9 +462,10 @@ function HowToPay(props: {
   const [result, setResult] = useState<{ ok: boolean; text: string; hash?: string } | null>(null);
   // A sandbox made in this browser can pay its own contract's addresses.
   const sandbox = useMemo(() => {
-    const own = Sandbox.load();
-    return own && own.contractId === props.contractId && props.token === XLM ? own : null;
+    const own = ownSandbox(props.contractId);
+    return own && own.tokens.includes(props.token) ? own : null;
   }, [props.contractId, props.token]);
+  const note = tokenNote(props.token);
 
   useEffect(() => {
     let live = true;
@@ -347,6 +474,16 @@ function HowToPay(props: {
       live = false;
     };
   }, []);
+
+  const collectWith = (how: 'freighter' | 'sandbox') =>
+    how === 'freighter'
+      ? collectWithFreighter({
+          network: NETWORK,
+          contractId: props.contractId,
+          id: props.id,
+          token: props.token,
+        })
+      : sandbox!.collect('customer', props.id, props.token);
 
   const pay = async (how: 'freighter' | 'sandbox') => {
     if (locked || !props.amount) return;
@@ -358,14 +495,59 @@ function HowToPay(props: {
           ? await payWithFreighter({
               network: NETWORK,
               token: props.token,
-              to: props.address,
+              to: target,
               amount: props.amount,
             })
-          : await sandbox!.pay('customer', props.address, props.amount);
+          : await sandbox!.pay('customer', target, props.amount, props.token);
       setSent(props.settled);
+      if (via === 'drop') {
+        setResult({
+          ok: true,
+          text: 'Payment sent to the drop address. Collecting it now; no attester is involved.',
+          hash,
+        });
+        // The same wallet brings it in. If that fails, the money still
+        // waits at the drop address and the button below collects it.
+        try {
+          await collectWith(how);
+          setResult({
+            ok: true,
+            text: 'Paid and collected. The contract credited exactly what arrived.',
+            hash,
+          });
+        } catch (error) {
+          setResult({
+            ok: true,
+            text: `Payment sent. It waits at the drop address until someone collects it (${explain(error)}).`,
+            hash,
+          });
+        }
+      } else {
+        setResult({
+          ok: true,
+          text: 'Payment sent. Attesters confirm it within a few ledgers; there is no need to pay again.',
+          hash,
+        });
+      }
+      await props.refresh();
+    } catch (error) {
+      setResult({ ok: false, text: explain(error) });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const collect = async (how: 'freighter' | 'sandbox') => {
+    if (busy !== null) return;
+    setBusy(`collect-${how}`);
+    setResult(null);
+    try {
+      const hash = await collectWith(how);
       setResult({
         ok: true,
-        text: 'Payment sent. Attesters confirm it within a few ledgers; there is no need to pay again.',
+        text: hash
+          ? 'Collected. The contract credited exactly what arrived.'
+          : 'Someone else collected it first.',
         hash,
       });
       await props.refresh();
@@ -378,44 +560,132 @@ function HowToPay(props: {
 
   return (
     <>
-      <div className="pay-body">
-        <Qr text={props.address} />
-        <div className="pay-how">
-          <span className="eyebrow">Send {tokenName(props.token)} to this address</span>
-          <DepositAddress address={props.address} full />
-          <p className="hint">{props.note}</p>
-        </div>
-      </div>
-      <div className="pay-actions">
-        <button
-          type="button"
-          className="btn btn-primary"
-          disabled={!freighter || !props.amount || locked}
-          aria-busy={busy === 'freighter'}
-          onClick={() => void pay('freighter')}
-        >
-          {busy === 'freighter' && <span className="spinner" aria-hidden />}
-          Pay {props.amount ? money(props.amount, props.token) : ''} with Freighter
-        </button>
-        {sandbox && (
+      {props.drop && props.payable !== false && (
+        <div className="via" role="tablist" aria-label="Which address to pay">
           <button
             type="button"
-            className="btn btn-plain"
-            disabled={!props.amount || locked}
-            aria-busy={busy === 'sandbox'}
-            onClick={() => void pay('sandbox')}
+            role="tab"
+            aria-selected={via === 'w'}
+            className={via === 'w' ? 'via-tab via-on' : 'via-tab'}
+            disabled={locked}
+            onClick={() => setChosen('w')}
           >
-            {busy === 'sandbox' && <span className="spinner" aria-hidden />}
-            Pay from the sandbox customer wallet
+            <strong>Any wallet</strong>
+            <span>W address · attesters confirm</span>
           </button>
-        )}
-        {!freighter && (
-          <span className="hint">
-            Freighter (now called Varial) is not installed in this browser. Any wallet that can send to a W
-            address works: copy the address or scan the code.
+          <button
+            type="button"
+            role="tab"
+            aria-selected={via === 'drop'}
+            className={via === 'drop' ? 'via-tab via-on' : 'via-tab'}
+            disabled={locked}
+            onClick={() => setChosen('drop')}
+          >
+            <strong>No attester</strong>
+            <span>drop address · nobody to trust</span>
+          </button>
+        </div>
+      )}
+      {props.atDrop > 0n && (
+        <div className="notice notice-wait drop-waiting">
+          <span>
+            <strong>{money(props.atDrop, props.token)}</strong> is waiting at the drop address. Anyone can
+            bring it in; whoever does gets nothing for it and chooses nothing.
+            {props.late &&
+              ' This invoice has closed, so the contract will hold it as a late payment for the merchant to refund or accept.'}
+            {!sandbox && !freighter && (
+              <>
+                {' '}
+                From a terminal:{' '}
+                <code>
+                  berth collect {isInvoiceId(props.id) ? invoiceLabel(props.id) : props.id.toString()}
+                </code>
+                .
+              </>
+            )}
           </span>
-        )}
-      </div>
+          <span className="drop-actions">
+            {sandbox && (
+              <button
+                type="button"
+                className="btn btn-primary btn-small"
+                disabled={busy !== null}
+                aria-busy={busy === 'collect-sandbox'}
+                onClick={() => void collect('sandbox')}
+              >
+                {busy === 'collect-sandbox' && <span className="spinner" aria-hidden />}
+                Collect
+              </button>
+            )}
+            {freighter && (
+              <button
+                type="button"
+                className="btn btn-plain btn-small"
+                disabled={busy !== null}
+                aria-busy={busy === 'collect-freighter'}
+                onClick={() => void collect('freighter')}
+              >
+                {busy === 'collect-freighter' && <span className="spinner" aria-hidden />}
+                Collect with Freighter
+              </button>
+            )}
+          </span>
+        </div>
+      )}
+      {props.payable !== false && (
+        <>
+          <div className="pay-body">
+            <Qr text={target} />
+            <div className="pay-how">
+              <span className="eyebrow">Send {tokenName(props.token)} to this address</span>
+              <DepositAddress address={target} full plain={via === 'drop'} />
+              <p className="hint">
+                {via === 'drop'
+                  ? 'This address belongs to this one id and to nothing else. A plain transfer to it is credited by the contract itself, exactly as much as arrived, once anyone collects it. No attester has to see it.'
+                  : props.note}
+              </p>
+              {note && (
+                <p className="hint">
+                  {note} The paying wallet needs a trustline to this asset and a balance of it before it can
+                  pay; without one the wallet refuses the transfer.
+                </p>
+              )}
+            </div>
+          </div>
+          <div className="pay-actions">
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={!freighter || !props.amount || locked}
+              aria-busy={busy === 'freighter'}
+              onClick={() => void pay('freighter')}
+            >
+              {busy === 'freighter' && <span className="spinner" aria-hidden />}
+              Pay {props.amount ? money(props.amount, props.token) : ''} with Freighter
+            </button>
+            {sandbox && (
+              <button
+                type="button"
+                className="btn btn-plain"
+                disabled={!props.amount || locked}
+                aria-busy={busy === 'sandbox'}
+                onClick={() => void pay('sandbox')}
+              >
+                {busy === 'sandbox' && <span className="spinner" aria-hidden />}
+                Pay from the sandbox customer wallet
+              </button>
+            )}
+            {!freighter && (
+              <span className="hint">
+                Freighter (now called Varial) is not installed in this browser.{' '}
+                {via === 'drop'
+                  ? 'Any wallet that can send to a contract address works: copy the address or scan the code.'
+                  : 'Any wallet that can send to a W address works: copy the address or scan the code.'}
+              </span>
+            )}
+          </div>
+        </>
+      )}
       {result && (
         <p className={result.ok ? 'notice notice-ok' : 'error'}>
           {result.text}{' '}
@@ -441,16 +711,18 @@ const VERDICT: Record<string, { tone: 'ok' | 'wait' | 'bad' | 'mute'; text: stri
 /** Every payment to this address, each checked against the ledger. */
 function Receipt({
   payments,
+  direct,
   returned,
   token,
   paid,
 }: {
   payments: Payments;
+  direct: Direct[];
   returned: State['returned'];
   token: string;
   paid: boolean;
 }) {
-  if (payments.length === 0) return null;
+  if (payments.length === 0 && direct.length === 0) return null;
   return (
     <div className="receipt">
       <div className="receipt-head">
@@ -462,7 +734,7 @@ function Receipt({
           const verdict = VERDICT[p.verdict] ?? { tone: 'mute' as const, text: p.verdict };
           return (
             <li key={`${p.deposit.event.txHash}-${p.deposit.event.eventIndex}`}>
-              <span className="mono">{money(p.deposit.amount, token)}</span>
+              <span className="mono">{money(p.deposit.amount, p.deposit.token)}</span>
               <Chip tone={verdict.tone}>{verdict.text}</Chip>
               <a
                 className="mono link"
@@ -476,6 +748,18 @@ function Receipt({
             </li>
           );
         })}
+        {direct.map((d, i) => (
+          <li key={`direct-${d.txHash}-${i}`}>
+            <span className="mono">{money(d.amount, d.token)}</span>
+            <Chip tone="ok">
+              {d.drop ? 'credited by the contract itself, no attester' : 'paid through the contract'}
+            </Chip>
+            <a className="mono link" href={NETWORK.explorerTx(d.txHash)} target="_blank" rel="noreferrer">
+              {d.txHash.slice(0, 10)}↗
+            </a>
+            <Copy text={d.txHash} label="copy hash" />
+          </li>
+        ))}
         {returned.map((r, i) => (
           <li key={`returned-${r.txHash}-${i}`}>
             <span className="mono">{money(r.amount, token)}</span>

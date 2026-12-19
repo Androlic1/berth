@@ -16,3 +16,10 @@ console.log('packages/sdk/src/bindings.ts updated');
 // The command line deploys from this copy, so nobody needs Rust to try it.
 copyFileSync('target/wasm32v1-none/release/berth.wasm', 'packages/cli/wasm/berth.wasm');
 console.log('packages/cli/wasm/berth.wasm updated');
+
+// The drop contract is deployed from a copy too, and the contract tests
+// load it from the first of these.
+for (const to of ['contracts/drop/wasm/berth_drop.wasm', 'packages/cli/wasm/berth_drop.wasm']) {
+  copyFileSync('target/wasm32v1-none/release/berth_drop.wasm', to);
+  console.log(`${to} updated`);
+}

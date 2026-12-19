@@ -70,6 +70,66 @@ payment into an invoice does not publish, so that transfer would have been repor
 asset's issuer deposits, the asset reports a mint instead of a transfer; the scanner sets that aside the same way. Those are returned separately as `direct` and never
 attested. The audit shows them as "through the contract".
 
+## Drop addresses: deposits nobody has to vouch for
+
+A `W...` address needs attesters because the token never tells Berth that it was paid. A drop address removes
+that need for payers who can send to a contract address, which every Soroban-aware wallet can.
+
+Every account and invoice id has a second address, an ordinary `C...` contract address. It is the address a
+contract deployed by Berth with the id as its salt would have, so anyone can work it out from the Berth contract
+id and the id, off the ledger (`dropAddress` in the SDK) or on it (`drop_address`). Nothing has to exist there for
+a token to accept a transfer to it: the token keeps a balance for an address whether or not a contract lives at
+it. Stellar asset contracts and SEP-41 tokens behave this way, and a test on testnet confirmed it before the
+design was built on it.
+
+`collect(id, token)` brings the money in. On the first call for an id Berth deploys a 1.4 kB contract,
+`berth-drop`, at that address, with itself as the owner. The drop has one function that matters:
+`sweep(token)` sends its whole balance of the token to its owner and can be called by the owner only. Berth calls
+it, measures how much its own balance grew, adds exactly that to its liabilities and credits the id.
+
+Nobody is trusted in this path:
+
+- The amount is what the token moved, measured by Berth in the same transaction. No claim is involved, so there
+  is nothing to forge.
+- The id is fixed by the address. A drop can only ever pay the Berth that derived it, for the id in its salt.
+- Anyone may call `collect`, and it does not matter who: the caller chooses nothing and gets nothing. A merchant's
+  server, the payer's wallet, a bot or a bystander all have the same effect. Two callers racing for one drop
+  credit it once; the loser gets `NothingToCollect`.
+- A drop that somebody else deployed first cannot exist: the address depends on Berth being the deployer.
+
+What it costs: one more transaction per payment (the collection), the rent of one tiny contract per id that is
+ever paid this way, and that the sender is not known to the contract. An exact invoice therefore cannot return an
+overpayment made through its drop by itself; the excess waits in the invoice's escrow for the merchant to
+refund.
+
+A drop address behaves like the `W...` address of the same id with the attesters taken out, and the rules for
+money that fits nothing are the same. What the id names is decided when the money is collected, not when it was
+sent. Money at the drop of an id that names no account and no invoice, or in a token the invoice is not
+denominated in, is credited to the house account and published as `unmatched`, where the admin can send it on.
+The alternative, letting it wait for the id to come to exist, would hand it to whoever opens the account with
+that number next. An invoice that closed before the collection treats the money as a late payment: it is held in
+the invoice's escrow for the merchant to refund or accept. So whoever shows a drop address should also collect
+from it, and both the payment page and the example shop do.
+
+The two kinds of address answer different needs and one deployment offers both. `W...` works from every wallet
+and exchange that can pay a muxed address and settles without a second transaction, at the price of attesters.
+A drop address needs no attester and no trust, at the price of a collection. A merchant who wants no attesters
+at all deploys with an empty attester list and uses drop addresses only.
+
+Drops are turned on once per deployment by the admin naming the code of the drop contract (`set_drop_code`);
+`berth deploy` does it, and `berth drops on` does it later for a deployment made without them. The code cannot
+be changed afterwards, so a drop address always means the same thing. That also makes a wrong hash permanent,
+short of an upgrade: the contract cannot check that the hash names code that is on the network. The tooling
+never sends a hash it has not computed from the code it uploaded or found there.
+
+A drop that has been collected from is a contract instance of its own and pays rent like any other. Every
+collection extends it, and the code it runs, by thirty days. The balance waiting at a drop is an entry of the
+token. Like every persistent entry on Stellar, either can be archived when nothing touches it for long, and is
+restored, not lost, by the next transaction that needs it; the sender of that transaction pays for the restore.
+
+A collection publishes `deposited` like a direct deposit does, with the drop as the sender, and `credited` with
+source 8. The scanner sets the drop's transfer aside as "through the contract", so attesters never report it.
+
 ## Where unmatched money goes
 
 An attested deposit whose id names no account or no invoice, or names an invoice in a different token, is credited to account
@@ -167,22 +227,24 @@ again from the oldest ledger it has and the gap is logged, since nothing can rec
 
 ## Storage
 
-| Key                                 | Kind       | Lifetime                                      |
-| ----------------------------------- | ---------- | --------------------------------------------- |
-| Admin, PendingAdmin, Paused, Config | instance   | extended to 30 days on every call             |
-| Attesters, NextAccount              | instance   | same                                          |
-| Account(id)                         | persistent | extended to 60 days when read or written      |
-| InvoiceCount(account)               | persistent | same                                          |
-| Balance(id, token)                  | persistent | same                                          |
-| Liabilities(token)                  | persistent | same                                          |
-| Receipt(event)                      | persistent | same                                          |
-| Rejected(claim hash)                | persistent | same                                          |
-| Invoice(id)                         | persistent | same                                          |
-| Allowance(id, spender, token)       | persistent | same, and it carries its own expiry ledger    |
-| Rule(account)                       | persistent | same                                          |
-| SubscriptionCount(account)          | persistent | same                                          |
-| Subscription(account, number)       | persistent | same                                          |
-| Approvals(claim hash)               | temporary  | one day; a claim that stalls is reported anew |
+| Key                                 | Kind       | Lifetime                                           |
+| ----------------------------------- | ---------- | -------------------------------------------------- |
+| Admin, PendingAdmin, Paused, Config | instance   | extended to 30 days on every call                  |
+| Attesters, NextAccount              | instance   | same                                               |
+| Account(id)                         | persistent | extended to 60 days when read or written           |
+| InvoiceCount(account)               | persistent | same                                               |
+| Balance(id, token)                  | persistent | same                                               |
+| Liabilities(token)                  | persistent | same                                               |
+| Receipt(event)                      | persistent | same                                               |
+| Rejected(claim hash)                | persistent | same                                               |
+| Invoice(id)                         | persistent | same                                               |
+| Allowance(id, spender, token)       | persistent | same, and it carries its own expiry ledger         |
+| Rule(account)                       | persistent | same                                               |
+| SubscriptionCount(account)          | persistent | same                                               |
+| Subscription(account, number)       | persistent | same                                               |
+| Since, DropCode                     | instance   | written once: the deployment ledger, the drop code |
+| Drop(id)                            | persistent | same; set when the drop of an id is deployed       |
+| Approvals(claim hash)               | temporary  | one day; a claim that stalls is reported anew      |
 
 Persistent entries that expire are archived, not deleted, and can be restored. An operator of a long-lived
 deployment should extend receipts of old events, or accept that a restore is needed before such an event could be
@@ -223,12 +285,15 @@ first.
 | 28   | SubscriptionEnded    | Cancelled, expired, or the paying account changed owner                |
 | 29   | LimitExceeded        | The charge is above what is left of the period limit or the total      |
 | 30   | NotParty             | The caller owns neither the paying nor the merchant account            |
+| 31   | DropsNotEnabled      | The admin has not named the drop code yet                              |
+| 32   | NothingToCollect     | Nothing is waiting at this drop address                                |
+| 33   | DropsAlreadyEnabled  | The drop code is set and cannot be changed                             |
 
 ## Events
 
 Every state change publishes a typed event; the first topic is its name in snake case: `account_opened`,
-`owner_changed`, `deposited` (every call of `deposit`), `credited` (with a source: 0 direct, 1 attested, 2 transfer, 3 invoice, 4 fee, 5 share by a rule,
-6 subscription charge, 7 returned by an exact invoice), `unmatched`,
+`owner_changed`, `deposited` (every call of `deposit` or `collect`), `credited` (with a source: 0 direct, 1 attested, 2 transfer, 3 invoice, 4 fee, 5 share by a rule,
+6 subscription charge, 7 returned by an exact invoice, 8 collected from a drop address), `unmatched`,
 `attested`, `receipt_pending`, `receipt_credited`, `receipt_rejected`, `claim_reinstated`, `withdrawn`,
 `transferred`, `approved`, `invoice_created`, `invoice_payment`, `invoice_paid`, `invoice_closed`,
 `invoice_refunded`, `invoice_swept`, `invoice_returned`, `rule_set`, `rule_cleared`, `forwarded`,
@@ -260,6 +325,10 @@ Independent of the attesters and of any key:
    difference by the deposits not yet credited.
 
 Step 2 is limited by how far back the RPC keeps events.
+
+The contract records the ledger it was deployed in and returns it from `since`. Nothing about a deployment can be
+older, so the attester, the audit, the notifier and the web pages start reading there instead of at the oldest
+ledger the RPC keeps. On testnet that took an audit from about eight seconds to about one.
 
 ## Allowances
 
@@ -300,6 +369,19 @@ issuer, which the asset reports as a mint, was still offered to the attesters, t
 RPC that returns the same cursor, and several races in the paid-API example's own counting. Those are fixed. It
 also noted that `Account`, `Allowance` and `Subscription` gained a field, so this version must be deployed fresh:
 entries stored by an older deployment would not decode after `upgrade`.
+
+A fourth pass was aimed at drop addresses. It could not break the contract: a hostile token that tried to
+re-enter `collect` and to pull money out of the drop and out of Berth got nowhere, a token that lies about
+balances hurt only itself, a fee-on-transfer token stayed solvent, racing collectors were credited once, and the
+drop address computed off-chain matched the contract's for every id tried. What it found was around the
+contract. Money at the drop of an account that did not exist yet waited for the id, so with open registration
+whoever opened that account next could take it; it now goes to the house account, as it does for a `W...`
+address. The tools assumed every deployment had drop addresses and failed on older ones. The payment page hid
+money waiting at the drop of a closed invoice and asked for the full amount when part was already waiting. The
+shop promised a refund the contract cannot make for a drop payment and stopped looking at an order's drop once
+it closed. The SDK gave up on a signed payment before the network could no longer take it. The scanner could
+credit a collection to the wrong transfer when another of the same amount sat in the same operation. Those are
+fixed and have tests.
 
 A load test on testnet came after the first review; the README describes it. It found that shared id counters made
 concurrent creations fail and that the SDK mishandled a transaction that failed on the ledger. Both are fixed.

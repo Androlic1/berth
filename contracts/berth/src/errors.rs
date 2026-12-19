@@ -71,4 +71,10 @@ pub enum Error {
     LimitExceeded = 29,
     /// The caller is neither the subscriber nor the merchant.
     NotParty = 30,
+    /// Drop addresses are not turned on for this contract.
+    DropsNotEnabled = 31,
+    /// Nothing is waiting at that drop address.
+    NothingToCollect = 32,
+    /// The drop code is already set and cannot be changed.
+    DropsAlreadyEnabled = 33,
 }

@@ -13,6 +13,7 @@ import {
   claimHash,
   cursorLedger,
   depositAddress,
+  dropAddress,
   errorName,
   fromUnits,
   invoiceId,
@@ -281,6 +282,27 @@ test('a muxed transfer in a direct-deposit transaction still counts', () => {
   assert.equal(deposits.length, 1);
 });
 
+test('a collection cancels the sweep from its drop, not a transfer of the same amount beside it', () => {
+  // One operation that both sends 20 to the contract and collects 20 from a
+  // drop. The plain transfer still needs an attester; the sweep does not.
+  const tx = '56'.repeat(32);
+  const drop = dropAddress(BERTH, 7n, TESTNET.networkPassphrase);
+  const events = [
+    transferEvent({ amount: 20n, txHash: tx, index: 0 }),
+    transferEvent({ amount: 20n, txHash: tx, index: 1, from: drop }),
+    depositedEvent({ amount: 20n, txHash: tx, index: 2, id: 7n, from: drop }),
+  ];
+  const { deposits, direct } = sortDeposits(events, BERTH);
+  assert.deepEqual(
+    direct.map((d) => d.from),
+    [drop],
+  );
+  assert.deepEqual(
+    deposits.map((d) => d.from),
+    [PAYER],
+  );
+});
+
 test('the local claim hash equals the one the contract computes', () => {
   // The expected values are what the contract's own claim_hash returns for
   // these claims, without a sender and with one.
@@ -443,4 +465,16 @@ test('a read asks again when the connection fails, a write does not', async () =
 
   assert.ok(isNetworkError(new Error('The operation was aborted due to timeout')));
   assert.ok(!isNetworkError(new Error('Error(Contract, #5)')));
+});
+
+test('a drop address is a contract address fixed by the contract, the id and the network', () => {
+  const testnet = 'Test SDF Network ; September 2015';
+  const a = dropAddress(BERTH, 1n, testnet);
+  assert.ok(StrKey.isValidContract(a));
+  assert.equal(dropAddress(BERTH, 1n, testnet), a);
+  assert.notEqual(dropAddress(BERTH, 2n, testnet), a);
+  assert.notEqual(dropAddress(BERTH, invoiceId(1n, 1n), testnet), a);
+  assert.notEqual(dropAddress(BERTH, 1n, 'Public Global Stellar Network ; September 2015'), a);
+  assert.notEqual(dropAddress(TOKEN, 1n, testnet), a);
+  assert.throws(() => dropAddress(BERTH, 1n << 64n, testnet), RangeError);
 });

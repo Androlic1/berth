@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { InvoiceStatus, isInvoiceId } from '@berth/sdk';
-import type { Snapshot } from '../sandbox';
+import { XLM, type Snapshot } from '../sandbox';
 
 const FLAG = 'berth.sandbox.v3.tour.';
+const COUNT: Record<number, string> = { 8: 'Eight', 9: 'Nine', 10: 'Ten' };
 
 /** Marks a step of the tour that the page cannot read off the ledger. */
 export function markTour(step: 'cheat' | 'books'): void {
@@ -27,6 +28,19 @@ export function Tour(props: {
       tab: 'checkout',
       text: 'Pay it from the customer wallet and watch it settle',
       done: snap.invoices.some((i) => i.status === InvoiceStatus.Paid),
+    },
+    {
+      tab: 'checkout',
+      text: 'Pay an invoice with no attester, through its drop address',
+      // A drop is a contract, so the sender of such a deposit starts with C.
+      done: snap.events.some(
+        (e) => e.name === 'deposited' && String((e.data as { from: string }).from).startsWith('C'),
+      ),
+    },
+    {
+      tab: 'checkout',
+      text: 'Create and pay an invoice in test USDC',
+      done: snap.invoices.some((i) => i.status === InvoiceStatus.Paid && i.token !== XLM),
     },
     {
       tab: 'accounts',
@@ -66,7 +80,7 @@ export function Tour(props: {
           setOpen(!open);
         }}
       >
-        <span>Eight things to try</span>
+        <span>{COUNT[steps.length] ?? steps.length} things to try</span>
         <span className="mono">
           {done}/{steps.length} {open ? '▾' : '▸'}
         </span>

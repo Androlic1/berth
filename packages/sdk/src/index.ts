@@ -1,6 +1,14 @@
-export { Berth, payToAddress, buildPayment, submitSigned, tokenBalance, fundWithFriendbot } from './berth.js';
+export {
+  Berth,
+  payToAddress,
+  buildPayment,
+  buildCollect,
+  submitSigned,
+  tokenBalance,
+  fundWithFriendbot,
+} from './berth.js';
 export type { BerthOptions, Sent, NewInvoice, NewRule, NewSubscription } from './berth.js';
-export { deployBerth, uploadWasm, latestLedger, DEFAULT_CONFIG } from './deploy.js';
+export { deployBerth, enableDrops, codeExists, uploadWasm, latestLedger, DEFAULT_CONFIG } from './deploy.js';
 export {
   scanDeposits,
   scanContractEvents,
@@ -25,6 +33,7 @@ export {
   INVOICE_FLAG,
   HOUSE_ACCOUNT,
   depositAddress,
+  dropAddress,
   parseDepositAddress,
   isDepositAddress,
   isInvoiceId,
@@ -57,3 +66,19 @@ export type {
   Subscription,
   Terms,
 } from './bindings.js';
+export {
+  assetContractId,
+  assetContractExists,
+  assetContractOperation,
+  assetInfo,
+  assetPaymentOperation,
+  addTrustline,
+  buildClassicTransaction,
+  classicAmount,
+  ensureAssetContract,
+  parseAssetName,
+  payAsset,
+  sendClassic,
+  trustlineOperation,
+} from './assets.js';
+export type { AssetRef, AssetInfo } from './assets.js';

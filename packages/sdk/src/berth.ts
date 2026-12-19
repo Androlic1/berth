@@ -24,7 +24,7 @@ import {
   type Subscription,
 } from './bindings.js';
 import { TransactionFailedError, BerthError, errorName, rethrow } from './errors.js';
-import { depositAddress, invoiceId } from './ids.js';
+import { depositAddress, dropAddress, invoiceId } from './ids.js';
 import { isNetworkError, rpcServer, type Network } from './networks.js';
 
 export interface BerthOptions {
@@ -87,6 +87,8 @@ export interface NewSubscription {
  * expects to authorize the call: the owner for account calls, an attester
  * for `attest`, the admin for administration.
  */
+const SINCE = new Map<string, Promise<number>>();
+
 export class Berth {
   readonly contractId: string;
   readonly network: Network;
@@ -320,6 +322,78 @@ export class Berth {
     return this.write(() => this.client.cancel_subscription({ caller: this.me(), payer, number }));
   }
 
+  // ---- drop addresses ----------------------------------------------------
+
+  /**
+   * The drop address of an account or invoice, worked out locally. A plain
+   * transfer to it is credited by `collect` with no attester involved.
+   */
+  dropAddress(id: bigint): string {
+    return dropAddress(this.contractId, id, this.network.networkPassphrase);
+  }
+
+  /** The drop address as the contract itself reports it. Equal to `dropAddress`. */
+  dropAddressOnLedger(id: bigint): Promise<string> {
+    return this.read(() => this.client.drop_address({ id }));
+  }
+
+  /** What is waiting at the drop address of `id` in `token`. */
+  collectable(id: bigint, token: string): Promise<bigint> {
+    return this.read(() => this.client.collectable({ id, token }));
+  }
+
+  /**
+   * Brings in what was sent to the drop address of `id` and credits it.
+   * Anyone may sign this: the money can only go to the id the address
+   * belongs to. Returns the amount credited.
+   */
+  collect(id: bigint, token: string): Promise<Sent<bigint>> {
+    return this.write(() => this.client.collect({ to: id, token }));
+  }
+
+  /** The code hash drops run, or undefined while drop addresses are off. */
+  async dropCode(): Promise<string | undefined> {
+    try {
+      const code = await this.read(() => this.client.drop_code());
+      return code ? Buffer.from(code).toString('hex') : undefined;
+    } catch (error) {
+      // A deployment from before drop addresses has no such function. For
+      // it they are simply off.
+      if (isMissingFunction(error)) return undefined;
+      throw error;
+    }
+  }
+
+  /**
+   * The ledger this contract was deployed in. Nothing about it can be older,
+   * so every scan of its history starts here instead of at the first ledger
+   * the RPC still keeps. It never changes, so it is read once.
+   */
+  since(): Promise<number> {
+    const key = `${this.network.rpcUrl}|${this.contractId}`;
+    let known = SINCE.get(key);
+    if (!known) {
+      known = this.read(() => this.client.since()).then(
+        // Code upgraded from before the contract kept this answers 0, which
+        // no scan can start from.
+        (ledger) => Math.max(1, Number(ledger)),
+        (error: unknown) => {
+          SINCE.delete(key);
+          // A deployment from before the contract kept this: scan from the start.
+          if (isMissingFunction(error)) return 1;
+          throw error;
+        },
+      );
+      SINCE.set(key, known);
+    }
+    return known;
+  }
+
+  /** Turns drop addresses on. Signed by the admin, once. */
+  setDropCode(wasmHash: string): Promise<Sent<void>> {
+    return this.write(() => this.client.set_drop_code({ wasm_hash: Buffer.from(wasmHash, 'hex') }));
+  }
+
   // ---- attesting ---------------------------------------------------------
 
   /** Reports a deposit. The signer must be an attester. */
@@ -477,17 +551,67 @@ export async function buildPayment(options: {
   return (await server.prepareTransaction(tx)).toXDR();
 }
 
+/**
+ * Builds the call that collects what waits at the drop address of `id`,
+ * simulated and ready to sign. Anyone may send it: `from` only pays the
+ * fee and gets nothing for it. Returns the transaction as base64 XDR.
+ */
+export async function buildCollect(options: {
+  network: Network;
+  contractId: string;
+  /** The `G...` address that pays for the transaction. */
+  from: string;
+  id: bigint;
+  token: string;
+}): Promise<string> {
+  const { network } = options;
+  const server = rpcServer(network);
+  const source = await server.getAccount(options.from);
+  const call = new Contract(options.contractId).call(
+    'collect',
+    nativeToScVal(options.id, { type: 'u64' }),
+    new Address(options.token).toScVal(),
+  );
+  const tx = new TransactionBuilder(source, {
+    fee: '10000000',
+    networkPassphrase: network.networkPassphrase,
+  })
+    .addOperation(call)
+    .setTimeout(120)
+    .build();
+  try {
+    return (await server.prepareTransaction(tx)).toXDR();
+  } catch (error) {
+    rethrow(error);
+  }
+}
+
+/** True when a call failed because the deployed code has no such function. */
+function isMissingFunction(error: unknown): boolean {
+  return /non-existent contract function|MissingValue/.test(String((error as Error)?.message ?? error));
+}
+
 /** Sends a signed transaction and waits for it. Returns its hash. */
 export async function submitSigned(network: Network, signedXdr: string): Promise<string> {
   const server = rpcServer(network);
   const tx = TransactionBuilder.fromXDR(signedXdr, network.networkPassphrase);
   const sent = await server.sendTransaction(tx);
   if (sent.status === 'ERROR') {
-    throw new Error(`payment rejected: ${JSON.stringify(sent.errorResult ?? sent.status)}`);
+    throw new Error(`transaction rejected: ${JSON.stringify(sent.errorResult ?? sent.status)}`);
   }
-  const final = await server.pollTransaction(sent.hash, { attempts: 60 });
+  // Wait for as long as the network may still take it. Giving up sooner
+  // would report a payment as failed that can land a moment later, and the
+  // payer would send it twice.
+  const expires = Number((tx as { timeBounds?: { maxTime?: string } }).timeBounds?.maxTime ?? 0);
+  const left = expires > 0 ? Math.ceil(expires - Date.now() / 1000) : 0;
+  const final = await server.pollTransaction(sent.hash, { attempts: Math.max(60, left + 15) });
+  if (final.status === rpc.Api.GetTransactionStatus.NOT_FOUND) {
+    throw new Error(
+      `transaction ${sent.hash} was not included before it expired; nothing was paid and it can be sent again`,
+    );
+  }
   if (final.status !== rpc.Api.GetTransactionStatus.SUCCESS) {
-    throw new Error(`payment ${sent.hash} ended as ${final.status}`);
+    throw new Error(`transaction ${sent.hash} ended as ${final.status}`);
   }
   return sent.hash;
 }

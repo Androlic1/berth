@@ -9,6 +9,8 @@ import {
   claimHash,
   deployBerth,
   depositAddress,
+  dropAddress,
+  enableDrops,
   fundWithFriendbot,
   isDepositAddress,
   invoiceLabel,
@@ -40,13 +42,16 @@ Setup
       --maturity <ledgers>       challenge window, default 0
       --fee-bps <n>              fee on settled invoices, default 0
       --closed                   only the admin opens accounts
+      --no-drops                 leave drop addresses off
+  drops on                       turn drop addresses on later, signed by the admin
   use <C...>                     work with an existing deployment
   info                           settings, attesters and totals
 
 Accounts
   account open [--owner <addr>]  open an account, prints its id and address
   account show <id>              owner and balance
-  address <id>                   the deposit address of an account or invoice
+  address <id>                   the deposit address of an account or invoice, and its drop address
+  collect <id>                   credit what was sent to the drop address; no attester, anyone may
   decode <W...>                  the contract and id inside a deposit address
   balance <id>                   balance of an account
   withdraw <id> <amount> --to <addr>
@@ -118,7 +123,7 @@ Common flags
   account 2), or by its W... address or full id
 `;
 
-const BOOLEAN = new Set(['json', 'closed', 'open', 'help', 'no-fund', 'rescan', 'exact']);
+const BOOLEAN = new Set(['json', 'closed', 'open', 'help', 'no-fund', 'no-drops', 'rescan', 'exact']);
 const REPEATED = new Set(['attester', 'share']);
 
 export function parse(argv: string[]): { words: string[]; flags: Flags } {
@@ -170,7 +175,11 @@ function invoiceArg(c: Context, value: string | undefined): bigint {
 
 async function findDeposit(c: Context, txHash: string | undefined): Promise<Deposit> {
   if (!txHash) throw new UsageError('a transaction hash is missing');
-  const scan = await scanDeposits({ rpcUrl: c.network.rpcUrl, contractId: c.contractId });
+  const scan = await scanDeposits({
+    rpcUrl: c.network.rpcUrl,
+    contractId: c.contractId,
+    startLedger: await c.berth.since(),
+  });
   const matches = scan.deposits.filter((d) => d.event.txHash.startsWith(txHash.toLowerCase()));
   const index = str(c.flags.event);
   const chosen = index === undefined ? matches : matches.filter((d) => d.event.eventIndex === Number(index));
@@ -257,10 +266,26 @@ const COMMANDS: Record<string, Handler> = {
       },
     });
     c.saveConfig(deployed.contractId);
+    // Drop addresses need a second, small contract on the network.
+    let drops: string | undefined;
+    if (c.flags['no-drops'] !== true) {
+      const file =
+        str(c.flags['drop-wasm']) ??
+        join(dirname(fileURLToPath(import.meta.url)), '..', 'wasm', 'berth_drop.wasm');
+      drops = (
+        await enableDrops({
+          network: c.network,
+          admin: deployer,
+          contractId: deployed.contractId,
+          wasm: readFileSync(file),
+        })
+      ).wasmHash;
+    }
     c.print(
       {
         contract: deployed.contractId,
         wasmHash,
+        dropCode: drops,
         admin: deployer.publicKey(),
         attesters,
         hash: deployed.hash,
@@ -269,6 +294,7 @@ const COMMANDS: Record<string, Handler> = {
         `deployed ${deployed.contractId}`,
         `admin ${deployer.publicKey()}`,
         `attesters ${attesters.join(', ')}`,
+        drops ? `drop addresses on, code ${drops}` : 'drop addresses off',
         c.tx(deployed.hash),
       ],
     );
@@ -284,12 +310,13 @@ const COMMANDS: Record<string, Handler> = {
 
   async info(c) {
     const w = c.berth;
-    const [admin, config, attesters, paused, accounts] = await Promise.all([
+    const [admin, config, attesters, paused, accounts, dropCode] = await Promise.all([
       w.admin(),
       w.config(),
       w.attesters(),
       w.paused(),
       w.accountCount(),
+      w.dropCode(),
     ]);
     // Every account counts its own invoices. Adding them up takes a read
     // per account, so a very large deployment is not counted here.
@@ -316,6 +343,7 @@ const COMMANDS: Record<string, Handler> = {
         paused,
         accounts,
         invoices,
+        dropCode,
         token,
         held,
         owed,
@@ -328,9 +356,32 @@ const COMMANDS: Record<string, Handler> = {
         `window     ${config.maturity_ledgers === 0 ? 'none, deposits credit at once' : `${config.maturity_ledgers} ledgers`}`,
         `accounts   ${accounts}${config.open_registration ? '' : '  (only the admin opens accounts)'}`,
         `invoices   ${invoices ?? 'many'}, fee ${config.fee_bps / 100}% to ${c.describeId(config.fee_account)}`,
+        `drops      ${dropCode ? `on, code ${dropCode}` : 'off: only W addresses take payments here'}`,
         `holds      ${c.show(held, token)}, owes ${c.show(owed, token)}`,
       ],
     );
+  },
+
+  async drops(c, [action]) {
+    if (action !== 'on') throw new UsageError('usage: berth drops on');
+    const already = await c.berth.dropCode();
+    if (already) {
+      c.print({ dropCode: already }, [`drop addresses are already on, code ${already}`]);
+      return;
+    }
+    const file =
+      str(c.flags['drop-wasm']) ??
+      join(dirname(fileURLToPath(import.meta.url)), '..', 'wasm', 'berth_drop.wasm');
+    const done = await enableDrops({
+      network: c.network,
+      admin: c.signer(),
+      contractId: c.contractId,
+      wasm: readFileSync(file),
+    });
+    c.print({ dropCode: done.wasmHash, hash: done.hash }, [
+      `drop addresses on, code ${done.wasmHash}`,
+      c.tx(done.hash),
+    ]);
   },
 
   async account(c, [action, value]) {
@@ -361,7 +412,32 @@ const COMMANDS: Record<string, Handler> = {
   async address(c, [value]) {
     const id = c.id(value);
     const address = depositAddress(c.contractId, id);
-    c.print({ id, address }, [address]);
+    const drop = dropAddress(c.contractId, id, c.network.networkPassphrase);
+    c.print({ id, address, drop }, [
+      address,
+      `drop ${drop}   (no attester needed where "berth info" says drops are on; then: berth collect ${value})`,
+    ]);
+  },
+
+  async collect(c, [value]) {
+    if (!value) throw new UsageError('usage: berth collect <id> [--token <t>]');
+    const id = c.id(value);
+    const token = c.token();
+    if (!(await c.berth.dropCode())) {
+      throw new UsageError(
+        'drop addresses are off for this contract, so nothing sent to one can be collected yet; its admin turns them on with "berth drops on"',
+      );
+    }
+    const waiting = await c.berth.collectable(id, token);
+    if (waiting === 0n) {
+      c.print({ id, collected: '0' }, [`nothing is waiting at ${c.berth.dropAddress(id)}`]);
+      return;
+    }
+    const sent = await c.signing.collect(id, token);
+    c.print({ id, collected: sent.value.toString(), hash: sent.hash }, [
+      `collected ${c.show(sent.value, token)} for ${c.describeId(id)}, credited with no attester`,
+      c.tx(sent.hash),
+    ]);
   },
 
   async decode(c, [value]) {
@@ -638,7 +714,7 @@ const COMMANDS: Record<string, Handler> = {
       url,
       secret,
       types: types === undefined ? DEFAULT_TYPES : types === 'all' ? ['*'] : types.split(','),
-      startLedger: str(c.flags['from-ledger']) ? c.number('from-ledger') : undefined,
+      startLedger: str(c.flags['from-ledger']) ? c.number('from-ledger') : await c.berth.since(),
       store: fileStore(str(c.flags.state) ?? join(c.dir, `notifier-${c.contractId.slice(0, 8)}.json`)),
       log: (line) => c.out(`${new Date().toISOString().slice(11, 19)} ${line}`),
     });

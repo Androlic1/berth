@@ -12,6 +12,8 @@ import { createRequire } from 'node:module';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 const PORT = 4173;
+// Where the page keeps its sandbox. The version is the one in apps/web/src/sandbox.ts.
+const STORE = 'berth.sandbox.v4';
 const url = process.env.BERTH_WEB_URL ?? `http://localhost:${PORT}/`;
 
 let server;
@@ -111,16 +113,47 @@ try {
   await customerPage.getByText('credited exactly as paid').waitFor({ timeout: 60_000 });
   step('an invoice paid from its public page settles there without a reload, the button locked meanwhile');
 
+  // The same in the sandbox's test USDC: the merchant invoices in it, the
+  // customer pays from the public page, and account 1's rule splits it.
+  await page.getByLabel('Token').first().selectOption({ label: 'USDC' });
+  await button('Create invoice').click();
+  await button(/^Pay 12.5 USDC/).waitFor({ timeout: 60_000 });
+  step('the merchant created an invoice for 12.5 test USDC');
+  await customerPage.goto(new URL(await page.locator('.open-page').getAttribute('href'), url).href);
+  await customerPage.reload();
+  await customerPage.locator('.pay-amount').getByText('12.5 USDC').waitFor({ timeout: 120_000 });
+  await customerPage.getByText('Send USDC to this address').waitFor({ timeout: 10_000 });
+  await customerPage.getByText('needs a trustline to this asset').waitFor({ timeout: 10_000 });
+  await customerPage.getByRole('button', { name: 'Pay from the sandbox customer wallet' }).click();
+  await customerPage.getByText('paid in full').waitFor({ timeout: 180_000 });
+  await customerPage.locator('.receipt').getByText('12.5 USDC').waitFor({ timeout: 60_000 });
+  await customerPage.getByText('credited exactly as paid').waitFor({ timeout: 60_000 });
+  step('the USDC invoice paid from the customer wallet settles on its public page');
+
+  // 12.5 less the 1% fee is 12.375; a fifth of that goes to the partner.
+  await seen('paid in full');
+  await seen('2.475 USDC credited to account 3 (share of income)');
+  await tab('Accounts');
+  const balances = (n) => page.locator('.account').nth(n).locator('.balances');
+  await balances(0).getByText('0.125 USDC').waitFor({ timeout: 60_000 });
+  await balances(1).getByText('9.9 USDC').waitFor({ timeout: 60_000 });
+  await balances(3).getByText('2.475 USDC').waitFor({ timeout: 60_000 });
+  await page.locator('.wallet').first().getByText('987.5 USDC').waitFor({ timeout: 60_000 });
+  await page.locator('.top-facts').getByText('holds 12.5 USDC · owes 12.5 USDC').waitFor({ timeout: 60_000 });
+  step('USDC balances: fee to the house, 80% to the merchant, 20% to the partner, 987.5 left in the wallet');
+
   await customerPage.goto(
     new URL(
-      `#/audit/${await page.evaluate(() => JSON.parse(localStorage.getItem('berth.sandbox.v3')).contractId)}`,
+      `#/audit/${await page.evaluate((key) => JSON.parse(localStorage.getItem(key)).contractId, STORE)}`,
       url,
     ).href,
   );
   await customerPage.reload();
   await customerPage.getByText('Nothing contradicts the ledger').waitFor({ timeout: 120_000 });
+  await customerPage.getByText('holds / owes, USDC').waitFor({ timeout: 10_000 });
+  await customerPage.getByText('12.5 USDC / 12.5 USDC').waitFor({ timeout: 10_000 });
   await customerPage.close();
-  step('the public audit page finds nothing wrong');
+  step('the public audit page finds nothing wrong, in XLM or in USDC');
 
   await tab('Subscriptions');
   await button(/^Put 20 XLM/).click();
@@ -145,6 +178,31 @@ try {
   await button('Customer sends to the address').nth(1).click();
   await seen('waiting for attesters');
   step('with one of two attesters off, a deposit waits');
+
+  // Two attesters must agree and one is off, so nothing sent to a W address
+  // can settle now. A drop address needs neither of them.
+  await tab('Checkout');
+  await button('Create invoice').click();
+  await button('Pay with no attester').waitFor({ timeout: 60_000 });
+  await button('Pay with no attester').click();
+  await seen('Paid and credited with no attester');
+  await seen(/collected from the drop address of invoice/i);
+  step('with the attesters unable to agree, an invoice paid to its drop address settles anyway');
+
+  await button('Create invoice').click();
+  await button('Pay with no attester').waitFor({ timeout: 60_000 });
+  const dropPage = await context.newPage();
+  await dropPage.goto(new URL(await page.locator('.open-page').getAttribute('href'), url).href);
+  await dropPage.reload();
+  await dropPage.getByRole('tab', { name: /No attester/ }).click();
+  await dropPage.getByText('credited by the contract itself, exactly as much as arrived').waitFor();
+  const dropShown = await dropPage.locator('.pay-how .address').getAttribute('title');
+  if (!/^C[A-Z2-7]{55}$/.test(dropShown ?? '')) throw new Error(`not a drop address: ${dropShown}`);
+  await dropPage.getByRole('button', { name: 'Pay from the sandbox customer wallet' }).click();
+  await dropPage.getByText('paid in full').waitFor({ timeout: 180_000 });
+  await dropPage.getByText('credited by the contract itself, no attester').waitFor({ timeout: 60_000 });
+  await dropPage.close();
+  step('the public page offers the drop address, and a payment to it settles with no attester');
 
   await tab('Attesters');
   await button('Send the false report').click();
@@ -176,7 +234,20 @@ try {
   await page.waitForTimeout(7000);
   const verdict = await page.locator('.panel-head .chip').first().innerText();
   if (verdict !== 'nothing contradicts the ledger') throw new Error(`audit says: ${verdict}`);
-  step('audit: nothing contradicts the ledger');
+  await seen('What the contract holds in XLM, and whose it is', 10_000);
+  await seen('What the contract holds in USDC, and whose it is', 10_000);
+  await seen('It holds 12.5 USDC and owes 12.5 USDC.', 10_000);
+  step('audit: nothing contradicts the ledger, in either token');
+
+  // On a narrow phone nothing may be wider than the screen.
+  await page.setViewportSize({ width: 360, height: 800 });
+  for (const name of ['Checkout', 'Accounts', 'Subscriptions', 'Attesters', 'Books', 'Settings']) {
+    await tab(name);
+    await page.waitForTimeout(500);
+    const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    if (wide > 0) throw new Error(`at 360 px the ${name} tab is ${wide} px wider than the screen`);
+  }
+  step('at 360 px wide no tab overflows sideways');
   if (errors.length > 0) throw new Error(`the page logged errors:\n${errors.join('\n')}`);
   console.log('PASSED');
 } catch (error) {

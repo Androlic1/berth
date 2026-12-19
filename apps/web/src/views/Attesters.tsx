@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { BerthError, toEventRef } from '@berth/sdk';
+import { AttestOutcome, BerthError, toEventRef } from '@berth/sdk';
 import type { ViewProps } from '../App';
-import { ROLE_LABEL } from '../sandbox';
-import { Button, Chip, Panel, Tx, useActions, xlm } from '../ui';
+import { ROLE_LABEL, XLM } from '../sandbox';
+import { Button, Chip, Panel, Tx, money, useActions } from '../ui';
 import { target } from './Feed';
 import { markTour } from './Tour';
 
@@ -22,11 +22,11 @@ const VERDICT = {
 
 /** An attester's log line with amounts and ids a person can read. */
 function readable(line: string): string {
-  const match = /^(\S+)\s+(\d+) of \S+ for id (\d+|none) \((\w+)\)(.*)$/.exec(line);
+  const match = /^(\S+)\s+(\d+) of (\S+) for id (\d+|none) \((\w+)\)(.*)$/.exec(line);
   if (!match) return line;
-  const [, verb, units, id, tx, rest] = match;
+  const [, verb, units, token, id, tx, rest] = match;
   const where = id === 'none' ? 'the house account' : target(BigInt(id!));
-  return `${verb!.toLowerCase()} ${xlm(BigInt(units!))} for ${where}, tx ${tx}${rest}`;
+  return `${verb!.toLowerCase()} ${money(BigInt(units!), token!)} for ${where}, tx ${tx}${rest}`;
 }
 
 export function Attesters({ sandbox, snap }: ViewProps) {
@@ -41,22 +41,26 @@ export function Attesters({ sandbox, snap }: ViewProps) {
 
   const forge = () =>
     run('forge', 'The false report was sent', async () => {
-      const before = snap.accounts.find((a) => a.id === 1n)?.balance ?? 0n;
+      const lie = 'Attester A reported 1,000 XLM for account 1 that never arrived.';
       try {
-        const hash = await sandbox.forge('attesterA', 1n);
+        // What the contract itself answered decides the message. Comparing
+        // balances would mistake an honest payment landing meanwhile for the
+        // false one.
+        const { hash, outcome } = await sandbox.forge('attesterA', 1n);
         markTour('cheat');
-        const after = await sandbox.berth.balance(1n, snap.report.books[0]!.token);
         setForged(
-          after === before
-            ? `Attester A reported 1,000 XLM for account 1 that never arrived. The contract recorded one approval of the ${threshold} it needs and credited nothing.`
-            : 'The false claim was credited. This should be impossible; please report it.',
+          outcome === AttestOutcome.Recorded
+            ? `${lie} The contract recorded one approval of the ${threshold} it needs and credited nothing.`
+            : outcome === AttestOutcome.Pending
+              ? `${lie} With a threshold of 1 the contract takes one attester's word, so the claim now waits in the challenge window. Reject it below before it is credited.`
+              : `${lie} With a threshold of 1 and no challenge window the contract takes one attester's word, and it held spare XLM nobody was owed, so the claim was credited. This is why a real deployment asks more than one attester.`,
         );
         return hash;
       } catch (error) {
         if (error instanceof BerthError && error.errorName === 'NotBacked') {
           markTour('cheat');
           setForged(
-            'Attester A reported 1,000 XLM for account 1 that never arrived. The contract refused: it does not hold 1,000 XLM beyond what it already owes, so there is nothing to credit.',
+            `${lie} The contract refused: it does not hold 1,000 XLM beyond what it already owes, so there is nothing to credit.`,
           );
           return;
         }
@@ -208,7 +212,7 @@ export function Attesters({ sandbox, snap }: ViewProps) {
                     <td>
                       <Tx hash={d.deposit.event.txHash} />
                     </td>
-                    <td className="mono num">{xlm(d.deposit.amount)}</td>
+                    <td className="mono num">{money(d.deposit.amount, d.deposit.token)}</td>
                     <td>{d.deposit.id === undefined ? 'no id, house account' : target(d.deposit.id)}</td>
                     <td>
                       <Chip tone={v.tone}>{v.text}</Chip>
@@ -283,10 +287,14 @@ export function Attesters({ sandbox, snap }: ViewProps) {
                   <td>
                     <Tx hash={d.event.txHash} />
                   </td>
-                  <td className="mono num">{xlm(d.amount)}</td>
-                  <td>through the contract</td>
+                  <td className="mono num">{money(d.amount, d.token)}</td>
+                  <td>{d.from?.startsWith('C') ? 'through a drop address' : 'through the contract'}</td>
                   <td>
-                    <Chip tone="mute">credited in the same transaction</Chip>
+                    <Chip tone={d.from?.startsWith('C') ? 'ok' : 'mute'}>
+                      {d.from?.startsWith('C')
+                        ? 'credited with no attester'
+                        : 'credited in the same transaction'}
+                    </Chip>
                   </td>
                   <td />
                 </tr>

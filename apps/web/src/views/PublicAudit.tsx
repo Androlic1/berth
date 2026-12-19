@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { StrKey } from '@stellar/stellar-sdk';
 import { audit, type AuditReport } from '@berth/attester';
-import { Berth, fromUnits, invoiceLabel, isInvoiceId, type Config } from '@berth/sdk';
-import { NETWORK, XLM } from '../sandbox';
+import { Berth, invoiceLabel, isInvoiceId, type Config } from '@berth/sdk';
+import { NETWORK, Sandbox, XLM } from '../sandbox';
 import { REFERENCE_CONTRACT } from '../reference';
-import { Chip, Copy, explain, short } from '../ui';
+import { Chip, Copy, explain, money, short, tokenName, tokenNote, useTokenNames } from '../ui';
 import { PublicShell } from './PublicPay';
 
 interface Result {
@@ -17,7 +17,6 @@ interface Result {
   at: number;
 }
 
-const xlm = (units: bigint) => `${fromUnits(units)} XLM`;
 const target = (id: bigint | undefined) =>
   id === undefined || id === 0n
     ? 'house account'
@@ -43,8 +42,13 @@ export function PublicAudit({ contract }: { contract: string }) {
     setProblem(null);
     try {
       const berth = new Berth({ contractId: contract, network: NETWORK });
+      // XLM always. A sandbox made in this browser also knows its own test
+      // USDC. Every other token the contract was paid in is found by the
+      // audit itself, from the deposits.
+      const own = Sandbox.load();
+      const tokens = own?.contractId === contract ? own.tokens : [XLM];
       const [report, config, attesters, paused, accounts, admin] = await Promise.all([
-        audit({ berth, tokens: [XLM] }),
+        audit({ berth, tokens }),
         berth.config(),
         berth.attesters(),
         berth.paused(),
@@ -70,6 +74,8 @@ export function PublicAudit({ contract }: { contract: string }) {
     location.hash = `/audit/${id.trim()}`;
   };
   const report = result?.report;
+  useTokenNames(report?.books.map((b) => b.token) ?? []);
+  const notes = (report?.books ?? []).filter((b) => tokenNote(b.token) !== undefined);
   const count = (verdict: string) => report?.deposits.filter((d) => d.verdict === verdict).length ?? 0;
 
   return (
@@ -106,7 +112,9 @@ export function PublicAudit({ contract }: { contract: string }) {
           )}
         </form>
         {!valid && contract !== '' && <p className="error">That is not a contract id.</p>}
-        {busy && !result && <div className="loading">Reading about a week of ledger events…</div>}
+        {busy && !result && (
+          <div className="loading">Reading the ledger since this contract was deployed…</div>
+        )}
         {problem && (
           <p className="error">
             Could not audit this contract: {problem} It may not be a Berth contract, or not on testnet.
@@ -145,9 +153,9 @@ export function PublicAudit({ contract }: { contract: string }) {
             <div className="stat-grid">
               {report.books.map((b) => (
                 <div key={b.token} className="stat">
-                  <small>holds / owes</small>
+                  <small>holds / owes, {tokenName(b.token)}</small>
                   <strong className="mono">
-                    {xlm(b.held)} / {xlm(b.owed)}
+                    {money(b.held, b.token)} / {money(b.owed, b.token)}
                   </strong>
                   <span>{b.held >= b.owed ? 'every balance is backed' : 'NOT BACKED'}</span>
                 </div>
@@ -187,6 +195,12 @@ export function PublicAudit({ contract }: { contract: string }) {
               </div>
             </div>
 
+            {notes.map((b) => (
+              <p key={b.token} className="hint">
+                {tokenNote(b.token)}
+              </p>
+            ))}
+
             <h2 className="pub-h2">Deposits, newest first</h2>
             {report.deposits.length === 0 && (
               <p className="empty">No deposit in the ledgers the RPC keeps.</p>
@@ -210,7 +224,7 @@ export function PublicAudit({ contract }: { contract: string }) {
                             {d.deposit.event.txHash.slice(0, 10)}↗
                           </a>
                         </td>
-                        <td className="mono num">{fromUnits(d.deposit.amount)}</td>
+                        <td className="mono num">{money(d.deposit.amount, d.deposit.token)}</td>
                         <td>{target(d.deposit.id)}</td>
                         <td>
                           <Chip
@@ -233,7 +247,7 @@ export function PublicAudit({ contract }: { contract: string }) {
             <p className="hint">
               Contract <span className="mono">{short(contract, 6, 6)}</span> <Copy text={contract} />,
               operator <span className="mono">{short(result.admin, 4, 4)}</span>. The same check from a
-              terminal: <code>berth audit --contract {short(contract, 4, 4)}</code>. Share this page:{' '}
+              terminal: <code>berth audit --contract {contract}</code>. Share this page:{' '}
               <Copy text={location.href} label="copy link" />
             </p>
           </>

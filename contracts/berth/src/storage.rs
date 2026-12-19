@@ -306,3 +306,31 @@ pub fn subscription(env: &Env, payer: u64, number: u32) -> Option<Subscription> 
 pub fn set_subscription(env: &Env, payer: u64, number: u32, subscription: &Subscription) {
     set_persistent(env, &DataKey::Subscription(payer, number), subscription);
 }
+
+// ---- drops -------------------------------------------------------------
+
+pub fn drop_code(env: &Env) -> Option<BytesN<32>> {
+    env.storage().instance().get(&DataKey::DropCode)
+}
+
+pub fn set_drop_code(env: &Env, hash: &BytesN<32>) {
+    env.storage().instance().set(&DataKey::DropCode, hash);
+}
+
+pub fn has_drop(env: &Env, id: u64) -> bool {
+    get_persistent::<bool>(env, &DataKey::Drop(id)).unwrap_or(false)
+}
+
+pub fn set_drop(env: &Env, id: u64) {
+    set_persistent(env, &DataKey::Drop(id), &true);
+}
+
+// ---- history -----------------------------------------------------------
+
+pub fn since(env: &Env) -> u32 {
+    env.storage().instance().get(&DataKey::Since).unwrap_or(0)
+}
+
+pub fn set_since(env: &Env, ledger: u32) {
+    env.storage().instance().set(&DataKey::Since, &ledger);
+}

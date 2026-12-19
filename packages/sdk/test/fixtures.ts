@@ -26,6 +26,7 @@ export function transferEvent(options: {
   index?: number;
   token?: string;
   to?: string;
+  from?: string;
   failed?: boolean;
 }): RawEvent {
   const ledger = options.ledger ?? 1000;
@@ -51,7 +52,12 @@ export function transferEvent(options: {
     txHash: options.txHash ?? counter.toString(16).padStart(64, '0'),
     operationIndex: 0,
     inSuccessfulContractCall: !options.failed,
-    topic: [sym('transfer'), addr(PAYER), addr(options.to ?? BERTH), b64(xdr.ScVal.scvString('native'))],
+    topic: [
+      sym('transfer'),
+      addr(options.from ?? PAYER),
+      addr(options.to ?? BERTH),
+      b64(xdr.ScVal.scvString('native')),
+    ],
     value: b64(value),
   };
 }
@@ -63,6 +69,7 @@ export function depositedEvent(options: {
   ledger?: number;
   index?: number;
   id?: bigint;
+  from?: string;
 }): RawEvent {
   const ledger = options.ledger ?? 1000;
   return {
@@ -77,7 +84,10 @@ export function depositedEvent(options: {
     value: b64(
       xdr.ScVal.scvMap([
         new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol('amount'), val: i128(options.amount) }),
-        new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol('from'), val: new Address(PAYER).toScVal() }),
+        new xdr.ScMapEntry({
+          key: xdr.ScVal.scvSymbol('from'),
+          val: new Address(options.from ?? PAYER).toScVal(),
+        }),
       ]),
     ),
   };
@@ -91,6 +101,7 @@ export function creditedEvent(options: {
   ledger?: number;
   index?: number;
   id?: bigint;
+  from?: string;
 }): RawEvent {
   const ledger = options.ledger ?? 1000;
   return {

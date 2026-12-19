@@ -56,8 +56,23 @@ npm run berth -- invoice create --merchant 1 --amount 5 --exact --as demo-mercha
 npm run berth -- notify once --url http://localhost:9000/hook --secret anything
 ```
 
+A payment with no attester, through a drop address:
+
+```
+npm run berth -- address 1                  # prints the W address and the drop address of account 1
+npm run berth -- pay <the drop address> 3 --as demo-customer
+npm run berth -- collect 1 --as demo-partner    # any key may collect; the money goes to account 1
+```
+
 `notify` posts to whatever listens at that address; with nothing there it reports the notices as failed and keeps
 them for the next run.
+
+## The shop example
+
+`examples/shop` is a web shop in one file with a pay button any page can embed. `node examples/shop/e2e.mjs`
+deploys a fresh contract, starts the shop, pays one order to its `W...` address and one to its drop address with
+no attester, and checks 37 things. It prints `PASSED: 37 checks`. Its README has the commands to run the shop by
+hand.
 
 ## The paid API example
 
@@ -71,19 +86,20 @@ npm run web
 ```
 
 Serves the sandbox on http://localhost:5173. Press "Start the sandbox"; setup takes about half a minute. To check
-it without a person, see `scripts/web-walkthrough.mjs`, which drives the page with Playwright through fifteen
-steps and prints `PASSED`.
+it without a person, see `scripts/web-walkthrough.mjs`, which drives the page with Playwright through the whole
+flow, in XLM and in the sandbox's test USDC, and prints `PASSED`.
 
 Two pages work without the sandbox, for any Berth contract on testnet: `#/audit/<contract id>` and
 `#/pay/<W address>`. For example http://localhost:5173/#/audit/ followed by the contract id from the README.
 
-`npm run web:build` produces a static site in `apps/web/dist` that can be hosted anywhere.
+`npm run web:build` produces a static site in `apps/web/dist` that can be hosted anywhere. The workflow
+`.github/workflows/pages.yml` publishes it to GitHub Pages; it runs only when started by hand.
 
 ## Tests
 
 ```
-npm test             # SDK, attester, audit, command line: 61 tests, no network
-cargo test           # contract: 67 tests, about a minute
+npm test             # SDK, attester, audit, command line: 71 tests, no network
+cargo test           # contract: 77 tests, about a minute
 ```
 
 ## If something fails
@@ -94,7 +110,9 @@ cargo test           # contract: 67 tests, about a minute
 
 ## Working on the code
 
-- The contract is in `contracts/berth/src`. After changing its interface run `npm run bindings`, which rebuilds the
-  contract, regenerates `packages/sdk/src/bindings.ts` and copies the wasm into `packages/cli/wasm`.
+- The contract is in `contracts/berth/src` and the contract behind drop addresses in `contracts/drop/src`. After
+  changing either run `npm run bindings`, which rebuilds both, regenerates `packages/sdk/src/bindings.ts` and
+  copies the wasm files into `packages/cli/wasm` (and the drop into `contracts/drop/wasm`, which the contract
+  tests read).
 - `npm run format` formats the TypeScript, `cargo fmt` the Rust.
 - Never commit anything under `.berth/` or any `*.secret` file.

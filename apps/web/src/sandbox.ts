@@ -4,7 +4,11 @@ import { Attester, audit, type AttesterState, type AuditReport, type RoundResult
 import {
   TESTNET,
   Berth,
+  assetContractId,
+  assetPaymentOperation,
+  codeExists,
   deployBerth,
+  ensureAssetContract,
   fundWithFriendbot,
   invoiceId,
   invoiceLabel,
@@ -13,8 +17,13 @@ import {
   payToAddress,
   scanContractEvents,
   scanDeposits,
+  sendClassic,
   tokenBalance,
+  toUnits,
+  trustlineOperation,
   uploadWasm,
+  type AssetRef,
+  type AttestOutcome,
   type Account,
   type Config,
   type DecodedEvent,
@@ -22,10 +31,16 @@ import {
   type Rule,
   type Subscription,
 } from '@berth/sdk';
+import { labelToken } from './tokens';
 import wasmUrl from '../../../packages/cli/wasm/berth.wasm?url';
+import dropWasmUrl from '../../../packages/cli/wasm/berth_drop.wasm?url';
 
 export const NETWORK = TESTNET;
 export const XLM = nativeToken(NETWORK);
+/** The code of the sandbox's own stablecoin. It is a test asset, not Circle's USDC. */
+export const USDC_CODE = 'USDC';
+/** What the customer wallet starts with. */
+export const USDC_START = toUnits('1000');
 
 export const ROLES = ['admin', 'attesterA', 'attesterB', 'merchant', 'customer', 'partner'] as const;
 export type Role = (typeof ROLES)[number];
@@ -39,14 +54,21 @@ export const ROLE_LABEL: Record<Role, string> = {
   partner: 'Partner',
 };
 
+/** The wallets with a trustline to the test USDC. The others hold XLM only. */
+export const USDC_HOLDERS: readonly Role[] = ['customer', 'merchant', 'partner', 'admin'];
+
 interface Saved {
   contractId: string;
   startLedger: number;
   secrets: Record<Role, string>;
+  /** The key that issues the sandbox's test USDC. It plays no role in the contract. */
+  issuerSecret: string;
   auto: { attesterA: boolean; attesterB: boolean };
 }
 
-const KEY = 'berth.sandbox.v3';
+const KEY_FAMILY = 'berth.sandbox.';
+/** The version changes whenever what is saved changes, so an older sandbox is never misread. */
+export const KEY = `${KEY_FAMILY}v4`;
 
 export interface SetupStep {
   title: string;
@@ -61,25 +83,33 @@ export interface Snapshot {
   config: Config;
   attesters: string[];
   paused: boolean;
-  accounts: { id: bigint; owner: string; balance: bigint; rule?: Rule }[];
+  /** `balances` is by token, for every token of the sandbox. */
+  accounts: { id: bigint; owner: string; balances: Record<string, bigint>; rule?: Rule }[];
   /** `name` is `payer/number`: `3/1` is the first subscription of account 3. */
   subscriptions: (Subscription & { payer: bigint; number: number; name: string; chargeable: bigint })[];
   /** `number` names the invoice: `1-2` is the second invoice of account 1. */
   invoices: (Invoice & { id: bigint; number: string; address: string })[];
   report: AuditReport;
   events: DecodedEvent[];
-  wallets: Record<Role, bigint>;
+  /** By token. Only wallets that can hold a token have an entry for it. */
+  wallets: Record<Role, Record<string, bigint>>;
 }
 
 /**
  * A private Berth deployment on testnet that lives in this browser. The
- * page creates six keys, funds them from the faucet, deploys the
- * contract and plays every role itself. Nothing leaves the browser except
+ * page creates seven keys, funds them from the faucet, deploys the
+ * contract, issues a test stablecoin and plays every role itself. Nothing leaves the browser except
  * transactions to the public test network.
  */
 export class Sandbox {
   readonly keys: Record<Role, Keypair>;
   readonly berth: Berth;
+  /** The sandbox's test USDC as a classic asset. */
+  readonly usdcAsset: AssetRef;
+  /** The contract of the test USDC, which is what Berth and wallets call. */
+  readonly usdc: string;
+  /** Every token the sandbox offers, XLM first. */
+  readonly tokens: string[];
   readonly attesters: Record<'attesterA' | 'attesterB', Attester>;
   private queues = new Map<Role, Promise<unknown>>();
   attesterLog: { at: number; who: Role; line: string }[] = [];
@@ -89,6 +119,10 @@ export class Sandbox {
       ROLES.map((role) => [role, Keypair.fromSecret(saved.secrets[role])]),
     ) as Record<Role, Keypair>;
     this.berth = new Berth({ contractId: saved.contractId, network: NETWORK });
+    this.usdcAsset = { code: USDC_CODE, issuer: Keypair.fromSecret(saved.issuerSecret).publicKey() };
+    this.usdc = assetContractId(NETWORK, this.usdcAsset);
+    this.tokens = [XLM, this.usdc];
+    labelToken(this.usdc, { name: USDC_CODE, issuer: this.usdcAsset.issuer, sandbox: true });
     const make = (who: 'attesterA' | 'attesterB') =>
       new Attester({
         berth: this.berth.as(this.keys[who]),
@@ -133,27 +167,35 @@ export class Sandbox {
     return ROLES.find((role) => this.address(role) === address);
   }
 
+  private static loaded: Sandbox | null = null;
+
+  /** The sandbox saved in this browser, if there is one. The same object every time. */
   static load(): Sandbox | null {
     try {
       const raw = localStorage.getItem(KEY);
-      return raw ? new Sandbox(JSON.parse(raw) as Saved) : null;
+      if (!raw) return null;
+      const saved = JSON.parse(raw) as Saved;
+      if (Sandbox.loaded?.contractId !== saved.contractId) Sandbox.loaded = new Sandbox(saved);
+      return Sandbox.loaded;
     } catch {
       return null;
     }
   }
 
   static forget(): void {
+    Sandbox.loaded = null;
+    // Sandboxes saved by earlier versions of this page go too.
     for (const key of Object.keys(localStorage)) {
-      if (key.startsWith(KEY)) localStorage.removeItem(key);
+      if (key.startsWith(KEY_FAMILY)) localStorage.removeItem(key);
     }
   }
 
   /** Builds a fresh sandbox, reporting progress through `onSteps`. */
   static async create(onSteps: (steps: SetupStep[]) => void): Promise<Sandbox> {
     const steps: SetupStep[] = [
-      { title: 'Create six keys in this browser', state: 'waiting' },
+      { title: 'Create seven keys in this browser', state: 'waiting' },
       { title: 'Fund them from the testnet faucet', state: 'waiting' },
-      { title: 'Deploy the contract', state: 'waiting' },
+      { title: 'Deploy the contract and issue test USDC', state: 'waiting' },
       { title: 'Open accounts for the merchant, the customer and the partner', state: 'waiting' },
     ];
     const mark = (index: number, state: SetupStep['state'], detail?: string) => {
@@ -163,10 +205,17 @@ export class Sandbox {
 
     mark(0, 'running');
     const keys = Object.fromEntries(ROLES.map((role) => [role, Keypair.random()])) as Record<Role, Keypair>;
-    mark(0, 'done', 'operator, two attesters, a merchant, a customer and a partner');
+    const issuer = Keypair.random();
+    mark(
+      0,
+      'done',
+      'operator, two attesters, a merchant, a customer, a partner and the issuer of the test USDC',
+    );
 
     mark(1, 'running');
-    await Promise.all(ROLES.map((role) => fundWithFriendbot(NETWORK, keys[role].publicKey())));
+    await Promise.all(
+      [...ROLES.map((role) => keys[role]), issuer].map((key) => fundWithFriendbot(NETWORK, key.publicKey())),
+    );
     mark(1, 'done', '10,000 test XLM each');
 
     mark(2, 'running');
@@ -182,31 +231,67 @@ export class Sandbox {
         attesters: [keys.attesterA.publicKey(), keys.attesterB.publicKey()],
         config: { threshold: 1, fee_bps: 100 },
       });
-    let deployed: { contractId: string };
-    try {
-      deployed = await deploy();
-    } catch {
-      // The code is not on the network (any more). Upload it, then deploy.
-      mark(2, 'running', 'uploading the contract code first');
-      await uploadWasm({ network: NETWORK, deployer: keys.admin, wasm });
-      deployed = await deploy();
-    }
-    mark(2, 'done', deployed.contractId);
+    const deployContract = async () => {
+      try {
+        return await deploy();
+      } catch {
+        // The code is not on the network (any more). Upload it, then deploy.
+        mark(2, 'running', 'uploading the contract code first');
+        await uploadWasm({ network: NETWORK, deployer: keys.admin, wasm });
+        return deploy();
+      }
+    };
+    // The test USDC: a classic asset of the sandbox's own issuer. One
+    // transaction opens the trustlines and pays the customer its starting
+    // balance; the issuer pays its fee and the wallets only sign, so it runs
+    // beside the deployment, as does the asset's contract, which the partner
+    // pays for. Three transactions from three keys, in the same ledgers.
+    const usdc: AssetRef = { code: USDC_CODE, issuer: issuer.publicKey() };
+    const holders = USDC_HOLDERS.map((role) => keys[role]);
+    // The code of the drop contract is the same for every deployment, so it
+    // is almost always on the network already. If not, an attester's key
+    // pays for it while the operator deploys.
+    const dropWasm = new Uint8Array(await (await fetch(dropWasmUrl)).arrayBuffer());
+    const dropHash = Buffer.from(hash(Buffer.from(dropWasm))).toString('hex');
+    const dropCode = async () => {
+      if (!(await codeExists(NETWORK, dropHash))) {
+        await uploadWasm({ network: NETWORK, deployer: keys.attesterA, wasm: dropWasm });
+      }
+    };
+    const [deployed] = await Promise.all([
+      deployContract(),
+      dropCode(),
+      sendClassic({
+        network: NETWORK,
+        signers: [issuer, ...holders],
+        operations: [
+          ...holders.map((holder) => trustlineOperation(usdc, holder.publicKey())),
+          assetPaymentOperation({ asset: usdc, to: keys.customer.publicKey(), amount: USDC_START }),
+        ],
+      }),
+      ensureAssetContract({ network: NETWORK, source: keys.partner, asset: usdc }),
+    ]);
+    mark(2, 'done', `${deployed.contractId} · 1,000 test USDC in the customer wallet`);
 
     mark(3, 'running');
     const saved: Saved = {
       contractId: deployed.contractId,
       startLedger,
       secrets: Object.fromEntries(ROLES.map((role) => [role, keys[role].secret()])) as Record<Role, string>,
+      issuerSecret: issuer.secret(),
       auto: { attesterA: true, attesterB: true },
     };
     const sandbox = new Sandbox(saved);
-    // Account ids are handed out in order, one per ledger.
+    // Account ids are handed out in order, one per ledger. Meanwhile the
+    // operator turns drop addresses on.
+    const drops = sandbox.as('admin').setDropCode(dropHash);
     await sandbox.as('merchant').openAccount();
     await sandbox.as('customer').openAccount();
     await sandbox.as('partner').openAccount();
-    mark(3, 'done', 'accounts 1, 2 and 3');
+    await drops;
+    mark(3, 'done', 'accounts 1, 2 and 3, and drop addresses turned on');
     localStorage.setItem(KEY, JSON.stringify(saved));
+    Sandbox.loaded = sandbox;
     return sandbox;
   }
 
@@ -241,10 +326,36 @@ export class Sandbox {
   }
 
   /** A plain token transfer from one of the wallets, as any wallet does it. */
-  pay(from: Role, to: string, amount: bigint): Promise<string> {
+  pay(from: Role, to: string, amount: bigint, token: string): Promise<string> {
     return this.queue(from, () =>
-      payToAddress({ network: NETWORK, signer: this.keys[from], token: XLM, to, amount }),
+      payToAddress({ network: NETWORK, signer: this.keys[from], token, to, amount }),
     );
+  }
+
+  /**
+   * Brings in what waits at the drop address of `id`. Anyone may; here one
+   * of the wallets pays for the transaction. Returns the hash, or undefined
+   * when somebody else collected first.
+   */
+  collect(as: Role, id: bigint, token: string): Promise<string | undefined> {
+    return this.queue(as, async () => {
+      try {
+        return (await this.as(as).collect(id, token)).hash;
+      } catch (error) {
+        if ((error as { errorName?: string }).errorName === 'NothingToCollect') return undefined;
+        throw error;
+      }
+    });
+  }
+
+  /**
+   * Pays the drop address of `id` with a plain transfer and collects it
+   * right away, which credits it with no attester involved.
+   */
+  async payDrop(from: Role, id: bigint, amount: bigint, token: string): Promise<string> {
+    const hash = await this.pay(from, this.berth.dropAddress(id), amount, token);
+    await this.collect(from, id, token);
+    return hash;
   }
 
   /** One pass of an attester. */
@@ -253,7 +364,10 @@ export class Sandbox {
   }
 
   /** An attester reports a deposit of 1,000 XLM that never happened. */
-  async forge(who: 'attesterA' | 'attesterB', toAccount: bigint): Promise<string> {
+  async forge(
+    who: 'attesterA' | 'attesterB',
+    toAccount: bigint,
+  ): Promise<{ hash: string; outcome: AttestOutcome }> {
     const scan = await scanDeposits({
       rpcUrl: NETWORK.rpcUrl,
       contractId: this.contractId,
@@ -274,7 +388,7 @@ export class Sandbox {
       from: undefined,
     };
     const sent = await this.queue(who, () => this.as(who).attest(claim));
-    return sent.hash;
+    return { hash: sent.hash, outcome: sent.value };
   }
 
   async snapshot(): Promise<Snapshot> {
@@ -299,12 +413,16 @@ export class Sandbox {
     const [accounts, subscriptions, invoices, report, events, wallets] = await Promise.all([
       Promise.all(
         ids.map(async (id) => {
-          const [account, balance, rule] = await Promise.all([w.account(id), w.balance(id, XLM), w.rule(id)]);
+          const [account, rule, ...balances] = await Promise.all([
+            w.account(id),
+            w.rule(id),
+            ...this.tokens.map((token) => w.balance(id, token)),
+          ]);
           // The house account has no entry of its own: it belongs to the admin.
           return {
             id,
             owner: (account as Account | undefined)?.owner ?? this.address('admin'),
-            balance,
+            balances: Object.fromEntries(this.tokens.map((token, i) => [token, balances[i]!])),
             rule,
           };
         }),
@@ -323,13 +441,22 @@ export class Sandbox {
           return { ...(await w.invoice(id))!, id, number: invoiceLabel(id), address: w.addressOf(id) };
         }),
       ),
-      audit({ berth: w, tokens: [XLM], startLedger: this.startLedger }),
+      audit({ berth: w, tokens: this.tokens, startLedger: this.startLedger }),
       scanContractEvents({
         rpcUrl: NETWORK.rpcUrl,
         contractId: this.contractId,
         startLedger: this.startLedger,
       }),
-      Promise.all(ROLES.map((role) => tokenBalance(NETWORK, XLM, this.address(role)))),
+      Promise.all(
+        ROLES.map(async (role) => {
+          // A wallet without a trustline cannot hold the test USDC, and asking for its balance fails.
+          const held = this.tokens.filter((token) => token === XLM || USDC_HOLDERS.includes(role));
+          const amounts = await Promise.all(
+            held.map((token) => tokenBalance(NETWORK, token, this.address(role))),
+          );
+          return Object.fromEntries(held.map((token, i) => [token, amounts[i]!]));
+        }),
+      ),
     ]);
     return {
       at: Date.now(),
@@ -342,7 +469,7 @@ export class Sandbox {
       subscriptions,
       report,
       events: events.decoded.reverse(),
-      wallets: Object.fromEntries(ROLES.map((role, i) => [role, wallets[i]!])) as Record<Role, bigint>,
+      wallets: Object.fromEntries(ROLES.map((role, i) => [role, wallets[i]!])) as Snapshot['wallets'],
     };
   }
 }

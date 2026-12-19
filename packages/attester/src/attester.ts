@@ -119,7 +119,7 @@ export class Attester {
       contractId: berth.contractId,
       tokens: this.options.tokens,
       cursor: options.rescan ? undefined : this.state.cursor,
-      startLedger: this.options.startLedger ?? 1,
+      startLedger: this.options.startLedger ?? (await berth.since()),
       fetch: this.options.fetch,
     });
     result.seen = scan.deposits.length;

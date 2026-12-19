@@ -296,6 +296,7 @@ code,
   text-wrap: pretty;
 }
 .anatomy {
+  margin-top: 0;
   background: var(--sunk);
   border: 1px solid var(--line);
   border-radius: 12px;
@@ -1703,4 +1704,98 @@ summary {
 /* A wide table scrolls inside its panel instead of widening the page. */
 .panel > * {
   min-width: 0;
+}
+
+/* ---- token choice --------------------------------------------------------- */
+
+/* An amount, its token and one more field. */
+.form-token {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+/* An amount and its token. */
+.form-pair {
+  grid-template-columns: 140px auto;
+  justify-content: start;
+}
+.pub-amount.form-pair {
+  max-width: none;
+}
+/* One line for each token. */
+.balances,
+.wallet-amounts {
+  display: grid;
+  justify-items: end;
+  text-align: right;
+}
+.balances {
+  font-size: 16px;
+}
+.wallet {
+  gap: 12px;
+}
+.wallets .hint {
+  margin-top: 8px;
+}
+@media (max-width: 520px) {
+  .form-token {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .form-token > :last-child {
+    grid-column: 1 / -1;
+  }
+}
+/* A public card never grows wider than a narrow screen; long buttons wrap instead. */
+.pub-main {
+  grid-template-columns: minmax(0, 1fr);
+}
+.pub-card .btn {
+  white-space: normal;
+  text-align: left;
+}
+
+/* ---- which address to pay ------------------------------------------------ */
+
+.via {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 14px 0 4px;
+}
+.via-tab {
+  display: grid;
+  gap: 2px;
+  text-align: left;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--sunk);
+  color: var(--ink-2);
+  font: inherit;
+  cursor: pointer;
+}
+.via-tab span {
+  font-size: 12.5px;
+  color: var(--ink-3);
+}
+.via-tab strong {
+  color: var(--ink);
+}
+.via-tab.via-on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.via-tab:disabled {
+  cursor: default;
+}
+.drop-waiting {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+}
+.drop-actions {
+  display: inline-flex;
+  gap: 8px;
+  flex-wrap: wrap;
 }
