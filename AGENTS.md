@@ -71,7 +71,7 @@ them for the next run.
 
 `examples/shop` is a web shop in one file with a pay button any page can embed. `node examples/shop/e2e.mjs`
 deploys a fresh contract, starts the shop, pays one order to its `W...` address and one to its drop address with
-no attester, and checks 37 things. It prints `PASSED: 37 checks`. Its README has the commands to run the shop by
+no attester, and checks 40 things. It prints `PASSED: 40 checks`. Its README has the commands to run the shop by
 hand.
 
 ## The paid API example

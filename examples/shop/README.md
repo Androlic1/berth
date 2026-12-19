@@ -84,7 +84,7 @@ signed notice the ledger contradicts confirms nothing, a replayed delivery
 changes nothing, the 0.5 XLM is back with the payer, and the audit of the
 contract passes. Then, with the attesters stopped, it pays a second order
 to its drop address and checks that the shop collects it and the order is
-confirmed. It ends with `PASSED: 37 checks` and exit code 0.
+confirmed. It ends with `PASSED: 40 checks` and exit code 0.
 
 ## The pay button
 
