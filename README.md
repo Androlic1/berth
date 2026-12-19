@@ -490,11 +490,6 @@ ledger; now it simulates and sends it again.
   account returned to an earlier owner. All of it is fixed and covered by tests; what remains is listed here.
   That is not an audit.
 
-## How this was built
-
-This project was built during the hackathon with an AI coding assistant (Claude). The design, code, tests and this
-text were produced that way, and everything stated here was checked by running it on testnet.
-
 ## Licence
 
 Apache-2.0
