@@ -1,0 +1,530 @@
+import { Buffer } from 'buffer';
+import {
+  Account,
+  Address,
+  Contract,
+  Keypair,
+  TransactionBuilder,
+  nativeToScVal,
+  rpc,
+  scValToNative,
+} from '@stellar/stellar-sdk';
+import { basicNodeSigner } from '@stellar/stellar-sdk/contract';
+import type { AssembledTransaction } from '@stellar/stellar-sdk/contract';
+import {
+  Client,
+  type Account as BerthAccount,
+  type AttestOutcome,
+  type Claim,
+  type Config,
+  type EventRef,
+  type Invoice,
+  type Receipt,
+  type Rule,
+  type Subscription,
+} from './bindings.js';
+import { TransactionFailedError, BerthError, errorName, rethrow } from './errors.js';
+import { depositAddress, invoiceId } from './ids.js';
+import type { Network } from './networks.js';
+
+export interface BerthOptions {
+  contractId: string;
+  network: Network;
+  /** Signs and pays for transactions. Not needed for reading. */
+  signer?: Keypair;
+}
+
+/** The outcome of a transaction that changed the contract. */
+export interface Sent<T> {
+  value: T;
+  hash: string;
+}
+
+export interface NewInvoice {
+  /** Account that is paid. */
+  merchant: bigint;
+  token: string;
+  amount: bigint;
+  /** Unix time after which the invoice no longer settles. Omit for none. */
+  expiresAt?: bigint;
+  /** Free text, e.g. an order number. */
+  memo?: string;
+  /**
+   * Keep nothing the invoice did not ask for: send overpayments and late
+   * payments straight back to their sender.
+   */
+  refundExcess?: boolean;
+}
+
+/** What an account does with money the moment it comes in. */
+export interface NewRule {
+  /** Parts of every incoming amount that go to other accounts, in percent. */
+  shares?: { to: bigint; percent: number }[];
+  /** Address outside the contract that receives what is left. */
+  forward?: string;
+}
+
+/** The bounds a subscriber sets. */
+export interface NewSubscription {
+  /** Account that pays. The signer must own it. */
+  payer: bigint;
+  /** Account that is paid, and whose owner charges. */
+  merchant: bigint;
+  token: string;
+  /** Most that can be charged within one period. */
+  limit: bigint;
+  /** Length of a period in seconds. */
+  periodSeconds: number;
+  /** Most that can ever be charged. Omit for no such cap. */
+  maxTotal?: bigint;
+  /** Unix time after which nothing can be charged. Omit for none. */
+  expiresAt?: bigint;
+}
+
+/**
+ * A Berth deployment. Reading needs no key. Writing signs with the
+ * `signer` given at construction, which must be the address the contract
+ * expects to authorize the call: the owner for account calls, an attester
+ * for `attest`, the admin for administration.
+ */
+export class Berth {
+  readonly contractId: string;
+  readonly network: Network;
+  readonly signer?: Keypair;
+  private readonly client: Client;
+
+  constructor(options: BerthOptions) {
+    this.contractId = options.contractId;
+    this.network = options.network;
+    this.signer = options.signer;
+    this.client = new Client({
+      contractId: options.contractId,
+      rpcUrl: options.network.rpcUrl,
+      networkPassphrase: options.network.networkPassphrase,
+      ...(options.signer
+        ? {
+            publicKey: options.signer.publicKey(),
+            ...basicNodeSigner(options.signer, options.network.networkPassphrase),
+          }
+        : {}),
+    });
+  }
+
+  /** The same deployment, signing with another key. */
+  as(signer: Keypair): Berth {
+    return new Berth({ contractId: this.contractId, network: this.network, signer });
+  }
+
+  /** The deposit address of an account or invoice. */
+  addressOf(id: bigint): string {
+    return depositAddress(this.contractId, id);
+  }
+
+  // ---- reading -----------------------------------------------------------
+
+  admin = () => this.read(this.client.admin());
+  config = () => this.read(this.client.config());
+  attesters = () => this.read(this.client.attesters());
+  paused = () => this.read(this.client.paused());
+  accountCount = () => this.read(this.client.account_count());
+  /** How many invoices the account has created, numbered from 1. */
+  invoiceCount = (account: bigint) => this.read(this.client.invoice_count({ account }));
+
+  async account(id: bigint): Promise<BerthAccount | undefined> {
+    return (await this.read(this.client.account({ id }))) ?? undefined;
+  }
+
+  balance(id: bigint, token: string): Promise<bigint> {
+    return this.read(this.client.balance({ id, token }));
+  }
+
+  allowance(id: bigint, spender: string, token: string): Promise<bigint> {
+    return this.read(this.client.allowance({ id, spender, token }));
+  }
+
+  async invoice(invoice: bigint): Promise<Invoice | undefined> {
+    return (await this.read(this.client.invoice({ invoice }))) ?? undefined;
+  }
+
+  async receipt(event: EventRef): Promise<Receipt | undefined> {
+    return (await this.read(this.client.receipt({ event }))) ?? undefined;
+  }
+
+  /** The claim's hash as the contract computes it, hex encoded. */
+  async claimHash(claim: Claim): Promise<string> {
+    return Buffer.from(await this.read(this.client.claim_hash({ claim }))).toString('hex');
+  }
+
+  /** Whether the admin rejected the claim with this hash (hex). */
+  isRejected(claimHash: string): Promise<boolean> {
+    return this.read(this.client.is_rejected({ claim_hash: Buffer.from(claimHash, 'hex') }));
+  }
+
+  approvals(claim: Claim): Promise<string[]> {
+    return this.read(this.client.approvals({ claim }));
+  }
+
+  /** Everything the contract owes in `token`. */
+  liabilities(token: string): Promise<bigint> {
+    return this.read(this.client.liabilities({ token }));
+  }
+
+  /** Tokens held beyond what is owed: deposits not credited yet. */
+  surplus(token: string): Promise<bigint> {
+    return this.read(this.client.surplus({ token }));
+  }
+
+  // ---- accounts ----------------------------------------------------------
+
+  /** Opens an account. The owner defaults to the signer. */
+  openAccount(owner?: string): Promise<Sent<bigint>> {
+    return this.write(() => this.client.open_account({ owner: owner ?? this.me() }));
+  }
+
+  setOwner(id: bigint, newOwner: string): Promise<Sent<void>> {
+    return this.write(() => this.client.set_owner({ id, new_owner: newOwner }));
+  }
+
+  /** Deposits through the contract. Credited in the same transaction. */
+  deposit(to: bigint, token: string, amount: bigint): Promise<Sent<bigint>> {
+    return this.write(() => this.client.deposit({ from: this.me(), to, token, amount }));
+  }
+
+  /** Sends from an account to any address, muxed addresses included. */
+  withdraw(id: bigint, token: string, to: string, amount: bigint): Promise<Sent<void>> {
+    return this.write(() => this.client.withdraw({ id, token, to, amount }));
+  }
+
+  /** Moves a balance to another account or to an invoice. */
+  transfer(from: bigint, to: bigint, token: string, amount: bigint): Promise<Sent<void>> {
+    return this.write(() => this.client.transfer({ from, to, token, amount }));
+  }
+
+  approve(
+    id: bigint,
+    spender: string,
+    token: string,
+    amount: bigint,
+    expirationLedger: number,
+  ): Promise<Sent<void>> {
+    return this.write(() =>
+      this.client.approve({ id, spender, token, amount, expiration_ledger: expirationLedger }),
+    );
+  }
+
+  /** Moves a balance using an allowance given to the signer. */
+  transferFrom(from: bigint, to: bigint, token: string, amount: bigint): Promise<Sent<void>> {
+    return this.write(() => this.client.transfer_from({ spender: this.me(), from, to, token, amount }));
+  }
+
+  // ---- invoices ----------------------------------------------------------
+
+  /** Creates an invoice and returns its id and deposit address. */
+  async createInvoice(invoice: NewInvoice): Promise<Sent<{ id: bigint; address: string }>> {
+    const sent = await this.write(() =>
+      this.client.create_invoice({
+        merchant: invoice.merchant,
+        token: invoice.token,
+        amount: invoice.amount,
+        expires_at: invoice.expiresAt ?? 0n,
+        memo: invoice.memo ?? '',
+        refund_excess: invoice.refundExcess ?? false,
+      }),
+    );
+    return { hash: sent.hash, value: { id: sent.value, address: this.addressOf(sent.value) } };
+  }
+
+  cancelInvoice(invoice: bigint): Promise<Sent<void>> {
+    return this.write(() => this.client.cancel_invoice({ invoice }));
+  }
+
+  refundInvoice(invoice: bigint, to: string, amount: bigint): Promise<Sent<void>> {
+    return this.write(() => this.client.refund_invoice({ invoice, to, amount }));
+  }
+
+  /** Moves a closed invoice's escrow to the merchant. Returns the net amount. */
+  sweepInvoice(invoice: bigint): Promise<Sent<bigint>> {
+    return this.write(() => this.client.sweep_invoice({ invoice }));
+  }
+
+  /** The id of an account's invoice by its number, starting at 1. */
+  invoiceId(account: bigint, number: bigint): bigint {
+    return invoiceId(account, number);
+  }
+
+  // ---- rules ---------------------------------------------------------------
+
+  /** The account's rule for incoming money, if it has one. */
+  async rule(id: bigint): Promise<Rule | undefined> {
+    return (await this.read(this.client.rule({ id }))) ?? undefined;
+  }
+
+  /**
+   * Makes the account split its income, forward it out of the contract,
+   * or both. Replaces any earlier rule. Signed by the account owner.
+   */
+  setRule(id: bigint, rule: NewRule): Promise<Sent<void>> {
+    const shares = (rule.shares ?? []).map(({ to, percent }) => ({ to, bps: Math.round(percent * 100) }));
+    return this.write(() => this.client.set_rule({ id, rule: { shares, forward: rule.forward } }));
+  }
+
+  clearRule(id: bigint): Promise<Sent<void>> {
+    return this.write(() => this.client.clear_rule({ id }));
+  }
+
+  // ---- subscriptions -------------------------------------------------------
+
+  /** How many subscriptions the account has agreed to, numbered from 1. */
+  subscriptionCount(payer: bigint): Promise<number> {
+    return this.read(this.client.subscription_count({ payer }));
+  }
+
+  async subscription(payer: bigint, number: number): Promise<Subscription | undefined> {
+    return (await this.read(this.client.subscription({ payer, number }))) ?? undefined;
+  }
+
+  /** What the merchant could charge right now: the limits left, capped by the payer's balance. */
+  chargeable(payer: bigint, number: number): Promise<bigint> {
+    return this.read(this.client.chargeable({ payer, number }));
+  }
+
+  /**
+   * Lets a merchant account take up to a limit per period from the payer's
+   * balance without a new signature each time. Signed by the payer's owner.
+   * Returns the subscription's number within the paying account.
+   */
+  subscribe(subscription: NewSubscription): Promise<Sent<number>> {
+    return this.write(() =>
+      this.client.subscribe({
+        payer: subscription.payer,
+        terms: {
+          merchant: subscription.merchant,
+          token: subscription.token,
+          limit: subscription.limit,
+          period: BigInt(subscription.periodSeconds),
+          max_total: subscription.maxTotal ?? 0n,
+          expires_at: subscription.expiresAt ?? 0n,
+        },
+      }),
+    );
+  }
+
+  /** Takes an amount under a subscription. Signed by the merchant's owner. */
+  charge(payer: bigint, number: number, amount: bigint): Promise<Sent<void>> {
+    return this.write(() => this.client.charge({ payer, number, amount }));
+  }
+
+  /** Ends a subscription. Signed by the payer's or the merchant's owner. */
+  cancelSubscription(payer: bigint, number: number): Promise<Sent<void>> {
+    return this.write(() => this.client.cancel_subscription({ caller: this.me(), payer, number }));
+  }
+
+  // ---- attesting ---------------------------------------------------------
+
+  /** Reports a deposit. The signer must be an attester. */
+  attest(claim: Claim): Promise<Sent<AttestOutcome>> {
+    return this.write(() => this.client.attest({ attester: this.me(), claim }));
+  }
+
+  /** Credits a pending receipt after its challenge window. Anyone may. */
+  finalize(event: EventRef): Promise<Sent<void>> {
+    return this.write(() => this.client.finalize({ event }));
+  }
+
+  // ---- administration ----------------------------------------------------
+
+  reject(event: EventRef): Promise<Sent<void>> {
+    return this.write(() => this.client.reject({ event }));
+  }
+
+  /** Undoes a rejection, so attesters can report the claim again. */
+  reinstate(claimHash: string): Promise<Sent<void>> {
+    return this.write(() => this.client.reinstate({ claim_hash: Buffer.from(claimHash, 'hex') }));
+  }
+
+  setConfig(config: Config): Promise<Sent<void>> {
+    return this.write(() => this.client.set_config({ config }));
+  }
+
+  setAttesters(attesters: string[], threshold: number): Promise<Sent<void>> {
+    return this.write(() => this.client.set_attesters({ attesters, threshold }));
+  }
+
+  setPaused(paused: boolean): Promise<Sent<void>> {
+    return this.write(() => this.client.set_paused({ paused })).then(done);
+  }
+
+  proposeAdmin(newAdmin: string): Promise<Sent<void>> {
+    return this.write(() => this.client.propose_admin({ new_admin: newAdmin })).then(done);
+  }
+
+  acceptAdmin(): Promise<Sent<void>> {
+    return this.write(() => this.client.accept_admin());
+  }
+
+  // ---- plumbing ----------------------------------------------------------
+
+  private me(): string {
+    if (!this.signer) throw new Error('this call needs a signer');
+    return this.signer.publicKey();
+  }
+
+  private async read<T>(tx: Promise<AssembledTransaction<T>>): Promise<Unwrapped<T>> {
+    try {
+      return unwrap((await tx).result);
+    } catch (error) {
+      rethrow(error);
+    }
+  }
+
+  /**
+   * Simulates, signs and sends a call, and waits for the ledger to apply it.
+   *
+   * A transaction can pass simulation and still fail when it is applied,
+   * because another transaction changed what it touches in the meantime:
+   * two accounts opened in the same ledger, or two attesters reporting the
+   * same deposit. A failed transaction changes nothing, so the call is
+   * simulated again against the new state and sent again, a few times.
+   */
+  private async write<T>(make: () => Promise<AssembledTransaction<T>>): Promise<Sent<Unwrapped<T>>> {
+    this.me();
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        const sent = await (await make()).signAndSend();
+        const hash = sent.sendTransactionResponse?.hash ?? '';
+        const status = sent.getTransactionResponse?.status;
+        if (status !== rpc.Api.GetTransactionStatus.SUCCESS) {
+          throw new TransactionFailedError(hash, String(status ?? 'unknown'));
+        }
+        return { value: unwrap(sent.result), hash };
+      } catch (error) {
+        if (error instanceof TransactionFailedError && attempt < WRITE_ATTEMPTS) continue;
+        rethrow(error);
+      }
+    }
+  }
+}
+
+/** How many times a call is sent before a failure on the ledger is reported. */
+const WRITE_ATTEMPTS = 8;
+
+type Unwrapped<T> = T extends { unwrap(): infer U } ? U : T;
+
+const done = (sent: Sent<unknown>): Sent<void> => ({ value: undefined, hash: sent.hash });
+
+/** Bindings wrap fallible results; a contract error becomes an exception. */
+function unwrap<T>(result: T): Unwrapped<T> {
+  const r = result as unknown as {
+    isErr?: () => boolean;
+    unwrap?: () => unknown;
+    unwrapErr?: () => { message?: string };
+  };
+  if (r && typeof r.isErr === 'function' && typeof r.unwrap === 'function') {
+    if (r.isErr()) {
+      const message = r.unwrapErr?.().message ?? '';
+      const code = Number(/#?(\d+)/.exec(message)?.[1] ?? 0);
+      throw new BerthError(code, code ? errorName(code) : message);
+    }
+    return r.unwrap() as Unwrapped<T>;
+  }
+  return result as Unwrapped<T>;
+}
+
+// ---- helpers that do not need the contract ------------------------------
+
+/**
+ * Builds the transfer any wallet makes to pay a deposit address: one call
+ * to the token's `transfer`, simulated and ready to sign. Nothing in it
+ * knows about Berth. Returns the transaction as base64 XDR, for a wallet
+ * that holds the key (Freighter, a hardware signer) to sign.
+ */
+export async function buildPayment(options: {
+  network: Network;
+  /** The paying `G...` address. */
+  from: string;
+  token: string;
+  /** A `W...` deposit address, or any other address the token accepts. */
+  to: string;
+  amount: bigint;
+}): Promise<string> {
+  const { network } = options;
+  const server = new rpc.Server(network.rpcUrl);
+  const source = await server.getAccount(options.from);
+  const call = new Contract(options.token).call(
+    'transfer',
+    new Address(options.from).toScVal(),
+    new Address(options.to).toScVal(),
+    nativeToScVal(options.amount, { type: 'i128' }),
+  );
+  const tx = new TransactionBuilder(source, {
+    fee: '1000000',
+    networkPassphrase: network.networkPassphrase,
+  })
+    .addOperation(call)
+    .setTimeout(120)
+    .build();
+  return (await server.prepareTransaction(tx)).toXDR();
+}
+
+/** Sends a signed transaction and waits for it. Returns its hash. */
+export async function submitSigned(network: Network, signedXdr: string): Promise<string> {
+  const server = new rpc.Server(network.rpcUrl);
+  const tx = TransactionBuilder.fromXDR(signedXdr, network.networkPassphrase);
+  const sent = await server.sendTransaction(tx);
+  if (sent.status === 'ERROR') {
+    throw new Error(`payment rejected: ${JSON.stringify(sent.errorResult ?? sent.status)}`);
+  }
+  const final = await server.pollTransaction(sent.hash, { attempts: 60 });
+  if (final.status !== rpc.Api.GetTransactionStatus.SUCCESS) {
+    throw new Error(`payment ${sent.hash} ended as ${final.status}`);
+  }
+  return sent.hash;
+}
+
+/**
+ * Pays a deposit address with a key held here: `buildPayment`, sign,
+ * `submitSigned`. Returns the transaction hash.
+ */
+export async function payToAddress(options: {
+  network: Network;
+  signer: Keypair;
+  token: string;
+  /** A `W...` deposit address, or any other address the token accepts. */
+  to: string;
+  amount: bigint;
+}): Promise<string> {
+  const { network, signer } = options;
+  const xdr = await buildPayment({ ...options, from: signer.publicKey() });
+  const tx = TransactionBuilder.fromXDR(xdr, network.networkPassphrase);
+  tx.sign(signer);
+  return submitSigned(network, tx.toXDR());
+}
+
+/** The balance of `holder` in `token`, read from the token contract. */
+export async function tokenBalance(network: Network, token: string, holder: string): Promise<bigint> {
+  const server = new rpc.Server(network.rpcUrl);
+  // A simulation is never submitted, so its source account does not have
+  // to exist.
+  const source = new Account(Keypair.random().publicKey(), '0');
+  const tx = new TransactionBuilder(source, {
+    fee: '100',
+    networkPassphrase: network.networkPassphrase,
+  })
+    .addOperation(new Contract(token).call('balance', new Address(holder).toScVal()))
+    .setTimeout(30)
+    .build();
+  const sim = await server.simulateTransaction(tx);
+  if (!rpc.Api.isSimulationSuccess(sim) || !sim.result) {
+    throw new Error(`could not read the balance of ${holder} in ${token}`);
+  }
+  return scValToNative(sim.result.retval) as bigint;
+}
+
+/** Creates and funds an account on a test network. */
+export async function fundWithFriendbot(network: Network, publicKey: string): Promise<void> {
+  if (!network.friendbotUrl) throw new Error(`${network.name} has no faucet`);
+  const response = await fetch(`${network.friendbotUrl}?addr=${publicKey}`);
+  if (!response.ok && response.status !== 400) {
+    throw new Error(`friendbot answered ${response.status}`);
+  }
+}

@@ -1,0 +1,41 @@
+{
+  "name": "berth",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/sdk",
+    "packages/attester",
+    "packages/cli",
+    "apps/web"
+  ],
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "build": "npm run build -w @berth/sdk && npm run build -w @berth/attester && npm run build -w @berth/cli",
+    "test": "npm run build && npm test -w @berth/sdk -w @berth/attester -w @berth/cli",
+    "test:contract": "cargo test",
+    "demo": "npm run build && node packages/cli/dist/main.js demo",
+    "load": "npm run build && node scripts/load-test.mjs",
+    "berth": "node packages/cli/dist/main.js",
+    "web": "npm run build && npm run dev -w @berth/web",
+    "web:build": "npm run build && npm run build -w @berth/web",
+    "web:e2e": "node scripts/web-walkthrough.mjs",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "bindings": "stellar contract build && stellar contract bindings typescript --wasm target/wasm32v1-none/release/berth.wasm --output-dir target/bindings --overwrite && node scripts/vendor-bindings.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.7.0",
+    "prettier": "^3.4.0"
+  },
+  "description": "Berth: one Stellar contract, a deposit address for every customer.",
+  "license": "Apache-2.0",
+  "overrides": {
+    "@stellar/freighter-api": {
+      "semver": "^7.8.6"
+    }
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "name": "@berth/cli",
+  "version": "0.1.0",
+  "description": "Command line for Berth: deploy, open accounts, take payments, run an attester, audit the books.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "berth": "./dist/main.js"
+  },
+  "files": [
+    "dist",
+    "wasm"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "node --import tsx --test test/*.test.ts"
+  },
+  "dependencies": {
+    "@stellar/stellar-sdk": "^17.4.0",
+    "@berth/attester": "0.1.0",
+    "@berth/sdk": "0.1.0"
+  }
+}

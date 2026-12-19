@@ -1,0 +1,299 @@
+import { useEffect, useState } from 'react';
+import type { ViewProps } from '../App';
+import { XLM, type Snapshot } from '../sandbox';
+import { Button, Chip, Field, Panel, clock, parseAmount, useActions, xlm } from '../ui';
+import { who } from './Feed';
+
+type Row = Snapshot['subscriptions'][number];
+
+const PERIODS = [
+  { label: 'every 2 minutes', seconds: 120 },
+  { label: 'every hour', seconds: 3600 },
+  { label: 'every day', seconds: 86_400 },
+  { label: 'every 30 days', seconds: 2_592_000 },
+];
+
+function periodName(seconds: number): string {
+  return PERIODS.find((p) => p.seconds === seconds)?.label.replace('every ', '') ?? `${seconds} s`;
+}
+
+function useNow(): number {
+  const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Math.floor(Date.now() / 1000)), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return now;
+}
+
+export function Subscriptions({ sandbox, snap }: ViewProps) {
+  const { run } = useActions();
+  const mine = snap.accounts.filter((a) => a.id !== 0n && sandbox.roleOf(a.owner) === 'customer');
+  const merchant = snap.accounts.find((a) => a.id !== 0n && sandbox.roleOf(a.owner) === 'merchant');
+  const [from, setFrom] = useState('');
+  const [limit, setLimit] = useState('3');
+  const [period, setPeriod] = useState(120);
+  const [total, setTotal] = useState('');
+  const payer = mine.find((a) => a.id.toString() === from) ?? mine[0];
+  const limitUnits = parseAmount(limit);
+  const totalUnits = total.trim() === '' ? undefined : parseAmount(total);
+  const totalOk =
+    total.trim() === '' || (totalUnits !== undefined && limitUnits !== undefined && totalUnits >= limitUnits);
+  const rows = [...snap.subscriptions].reverse();
+
+  return (
+    <div className="grid-2">
+      <div className="stack">
+        <Panel title="New subscription" aside={<span className="who">as the customer</span>}>
+          <p className="prose">
+            The customer signs once and sets every bound. After that the merchant takes money without asking
+            again, and the contract refuses anything past the limit.
+          </p>
+          <div className="form-row even">
+            <Field label="Paid from">
+              <select value={payer?.id.toString() ?? ''} onChange={(e) => setFrom(e.target.value)}>
+                {mine.map((a) => (
+                  <option key={a.id.toString()} value={a.id.toString()}>
+                    account {a.id.toString()} · {xlm(a.balance)}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="At most, XLM">
+              <input
+                value={limit}
+                onChange={(e) => setLimit(e.target.value)}
+                inputMode="decimal"
+                aria-invalid={!limitUnits}
+              />
+            </Field>
+          </div>
+          <div className="form-row even">
+            <Field label="Per period">
+              <select value={period} onChange={(e) => setPeriod(Number(e.target.value))}>
+                {PERIODS.map((p) => (
+                  <option key={p.seconds} value={p.seconds}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="In all, XLM" hint="empty for no cap">
+              <input
+                value={total}
+                onChange={(e) => setTotal(e.target.value)}
+                inputMode="decimal"
+                placeholder="no cap"
+                aria-invalid={!totalOk}
+              />
+            </Field>
+          </div>
+          <div className="actions">
+            <Button
+              kind="primary"
+              action="subscribe"
+              disabled={!payer || !merchant || !limitUnits || !totalOk}
+              onClick={() =>
+                run('subscribe', 'Subscribed', async () => {
+                  const sent = await sandbox.queue('customer', () =>
+                    sandbox.as('customer').subscribe({
+                      payer: payer!.id,
+                      merchant: merchant!.id,
+                      token: XLM,
+                      limit: limitUnits!,
+                      periodSeconds: period,
+                      maxTotal: totalUnits,
+                    }),
+                  );
+                  return sent.hash;
+                })
+              }
+            >
+              Subscribe to the merchant
+            </Button>
+            {payer && (
+              <Button
+                action="subscribe-fund"
+                title="Charges come out of the account’s balance inside the contract."
+                onClick={() =>
+                  run('subscribe-fund', 'Deposited and credited at once', async () => {
+                    const sent = await sandbox.queue('customer', () =>
+                      sandbox.as('customer').deposit(payer.id, XLM, 200_000_000n),
+                    );
+                    return sent.hash;
+                  })
+                }
+              >
+                Put 20 XLM in account {payer.id.toString()}
+              </Button>
+            )}
+          </div>
+          {payer && payer.balance === 0n && (
+            <p className="notice">
+              Account {payer.id.toString()} is empty. A subscription can be agreed now, but nothing can be
+              charged until the account holds money.
+            </p>
+          )}
+        </Panel>
+        <Panel title="How this differs from a card on file">
+          <ul className="points">
+            <li>The limit lives in the contract, not in the merchant’s promise.</li>
+            <li>What was not charged in one period does not carry over to the next.</li>
+            <li>
+              Either side ends it with one transaction, and it ends by itself if the account changes owner.
+            </li>
+            <li>The merchant’s income rule applies: a charge can be split with a partner as it lands.</li>
+          </ul>
+        </Panel>
+      </div>
+
+      <div className="stack">
+        {rows.length === 0 && (
+          <Panel className="pay-empty">
+            <p className="empty">Subscriptions show here with what is left of their limit.</p>
+          </Panel>
+        )}
+        {rows.map((row) => (
+          <SubscriptionCard key={row.name} sandbox={sandbox} snap={snap} row={row} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function SubscriptionCard({ sandbox, snap, row }: ViewProps & { row: Row }) {
+  const { run } = useActions();
+  const now = useNow();
+  const [amount, setAmount] = useState('1');
+  const units = parseAmount(amount);
+  const period = Number(row.period);
+  const start = Number(row.period_start);
+  // Periods are counted from the start of the subscription. The stored
+  // figure is from the period of the last charge, which may be over.
+  const rolled = now >= start + period;
+  const used = rolled ? 0n : row.charged_in_period;
+  const next = start + (Math.floor(Math.max(0, now - start) / period) + 1) * period;
+  const expired = row.expires_at !== 0n && now > Number(row.expires_at);
+  const live = row.active && !expired;
+  const percent = row.limit === 0n ? 0 : Math.min(100, Number((used * 100n) / row.limit));
+  const payerAccount = snap.accounts.find((a) => a.id === row.payer);
+  const merchantAccount = snap.accounts.find((a) => a.id === row.merchant);
+  const payerRole = payerAccount && sandbox.roleOf(payerAccount.owner);
+  const merchantRole = merchantAccount && sandbox.roleOf(merchantAccount.owner);
+  const key = `sub-${row.name}`;
+  const charge = (which: string, value: bigint, done: string) =>
+    run(`${key}-${which}`, done, async () => {
+      const sent = await sandbox.queue(merchantRole!, () =>
+        sandbox.as(merchantRole!).charge(row.payer, row.number, value),
+      );
+      return sent.hash;
+    });
+  const cancel = (role: NonNullable<typeof payerRole>, which: string) =>
+    run(`${key}-${which}`, 'Subscription ended', async () => {
+      const sent = await sandbox.queue(role, () =>
+        sandbox.as(role).cancelSubscription(row.payer, row.number),
+      );
+      return sent.hash;
+    });
+
+  return (
+    <Panel
+      className="sub"
+      title={
+        <>
+          Subscription {row.name}
+          <span className="who">
+            account {row.payer.toString()} ({payerAccount ? who(sandbox, payerAccount.owner) : '?'}) pays
+            account {row.merchant.toString()}
+          </span>
+        </>
+      }
+      aside={live ? <Chip tone="ok">active</Chip> : <Chip tone="mute">{expired ? 'expired' : 'ended'}</Chip>}
+    >
+      <div className="meter-head">
+        <span>
+          <strong className="mono">{xlm(used)}</strong> of {xlm(row.limit)} this period
+        </span>
+        {live && (
+          <span className="mono countdown" title="When the limit is whole again">
+            resets in {clock(next - now)}
+          </span>
+        )}
+      </div>
+      <div className="progress meter" aria-hidden>
+        <span style={{ width: `${percent}%` }} />
+      </div>
+      <dl className="facts">
+        <div>
+          <dt>limit</dt>
+          <dd>
+            {xlm(row.limit)} per {periodName(period)}
+          </dd>
+        </div>
+        <div>
+          <dt>charged in all</dt>
+          <dd>
+            {xlm(row.charged_total)}
+            {row.max_total > 0n ? ` of at most ${xlm(row.max_total)}` : ''}
+          </dd>
+        </div>
+        <div>
+          <dt>chargeable now</dt>
+          <dd>{xlm(row.chargeable)}</dd>
+        </div>
+      </dl>
+
+      {live && merchantRole && (
+        <div className="pay-actions">
+          <span className="who">as the merchant, no signature from the customer</span>
+          <span className="inline">
+            <input
+              className="narrow"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+              inputMode="decimal"
+              aria-label="Amount to charge, XLM"
+              aria-invalid={!units}
+            />
+            <Button
+              kind="primary"
+              small
+              action={`${key}-charge`}
+              disabled={!units}
+              onClick={() => charge('charge', units!, 'Charged')}
+            >
+              Charge
+            </Button>
+          </span>
+          <Button
+            small
+            action={`${key}-over`}
+            title="The contract refuses it. Nothing moves."
+            onClick={() => charge('over', row.limit + 10_000_000n, 'Charged')}
+          >
+            Try to take {xlm(row.limit + 10_000_000n)}
+          </Button>
+        </div>
+      )}
+      {live && (
+        <div className="pay-actions pay-merchant">
+          {payerRole && (
+            <Button small kind="ghost" action={`${key}-cancel`} onClick={() => cancel(payerRole, 'cancel')}>
+              Cancel as the customer
+            </Button>
+          )}
+          {merchantRole && (
+            <Button
+              small
+              kind="ghost"
+              action={`${key}-cancel-m`}
+              onClick={() => cancel(merchantRole, 'cancel-m')}
+            >
+              End as the merchant
+            </Button>
+          )}
+        </div>
+      )}
+    </Panel>
+  );
+}

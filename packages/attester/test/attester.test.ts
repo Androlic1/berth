@@ -1,0 +1,371 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { Address, nativeToScVal, xdr } from '@stellar/stellar-sdk';
+import {
+  AttestOutcome,
+  ReceiptStatus,
+  BerthError,
+  claimHash,
+  errorName,
+  parseDeposit,
+  toClaim,
+  type Claim,
+  type EventRef,
+  type RawEvent,
+  type Receipt,
+  type Berth,
+} from '@berth/sdk';
+import { Attester, audit } from '../src/index.js';
+import { fileStore } from '../src/file.js';
+import { TOKEN, BERTH, creditedEvent, eventId, fakeRpc, transferEvent } from '../../sdk/test/fixtures.js';
+
+const key = (event: EventRef) => `${Buffer.from(event.tx_hash).toString('hex')}:${event.event_index}`;
+const fail = (code: number) => new BerthError(code, errorName(code));
+
+/** A contract stand-in that follows the real rules closely enough. */
+class FakeBerth {
+  contractId = BERTH;
+  network = { rpcUrl: 'http://rpc' };
+  receipts = new Map<string, Receipt>();
+  owed = 0n;
+  held = 0n;
+  ledger = 2000;
+  maturity = 0;
+  paused = false;
+  attester = true;
+  attestCalls = 0;
+  signer = { publicKey: () => 'GATTESTER' };
+  recorded = new Set<string>();
+  threshold = 1;
+
+  rejected = new Set<string>();
+
+  async isRejected(hash: string) {
+    return this.rejected.has(hash);
+  }
+
+  async approvals(claim: Claim) {
+    return this.recorded.has(claimHash(claim)) ? ['GATTESTER'] : [];
+  }
+
+  async attest(claim: Claim) {
+    this.attestCalls += 1;
+    if (this.paused) throw fail(1);
+    if (!this.attester) throw fail(6);
+    const hash = Buffer.from(claimHash(claim), 'hex');
+    if (this.rejected.has(claimHash(claim))) throw fail(8);
+    const existing = this.receipts.get(key(claim.event));
+    if (existing) {
+      if (!hash.equals(Buffer.from(existing.claim_hash))) throw fail(7);
+      return {
+        value: existing.status === ReceiptStatus.Pending ? AttestOutcome.Pending : AttestOutcome.Credited,
+        hash: '',
+      };
+    }
+    if (this.threshold > 1) {
+      this.recorded.add(claimHash(claim));
+      return { value: AttestOutcome.Recorded, hash: '' };
+    }
+    if (this.owed + claim.amount > this.held) throw fail(9);
+    this.owed += claim.amount;
+    const pending = this.maturity > 0;
+    this.receipts.set(key(claim.event), {
+      claim_hash: hash,
+      token: claim.token,
+      id: claim.id,
+      amount: claim.amount,
+      status: pending ? ReceiptStatus.Pending : ReceiptStatus.Credited,
+      ready_ledger: this.ledger + this.maturity,
+    });
+    return { value: pending ? AttestOutcome.Pending : AttestOutcome.Credited, hash: '' };
+  }
+
+  async receipt(event: EventRef) {
+    return this.receipts.get(key(event));
+  }
+
+  async finalize(event: EventRef) {
+    const receipt = this.receipts.get(key(event));
+    if (!receipt) throw fail(10);
+    if (receipt.status !== ReceiptStatus.Pending) throw fail(11);
+    if (this.ledger < receipt.ready_ledger) throw fail(12);
+    receipt.status = ReceiptStatus.Credited;
+    return { value: undefined, hash: '' };
+  }
+
+  async liabilities() {
+    return this.owed;
+  }
+}
+
+const asBerth = (fake: FakeBerth) => fake as unknown as Berth;
+
+test('every deposit is credited once, and a second round does nothing', async () => {
+  const fake = new FakeBerth();
+  fake.held = 60n;
+  const rpc = fakeRpc(
+    [
+      transferEvent({ amount: 10n, id: 1n }),
+      transferEvent({ amount: 20n, id: 2n }),
+      transferEvent({ amount: 30n }),
+    ],
+    1500,
+  );
+  const attester = new Attester({ berth: asBerth(fake), fetch: rpc.fetch });
+  const first = await attester.round();
+  assert.deepEqual([first.seen, first.credited, first.retrying], [3, 3, 0]);
+  assert.equal(fake.owed, 60n);
+  const second = await attester.round();
+  assert.deepEqual([second.seen, second.credited], [0, 0]);
+  assert.equal(fake.attestCalls, 3);
+});
+
+test('a restart with empty state pays for nothing the contract already has', async () => {
+  const fake = new FakeBerth();
+  fake.held = 30n;
+  const rpc = fakeRpc([transferEvent({ amount: 10n, id: 1n }), transferEvent({ amount: 20n, id: 2n })], 1500);
+  await new Attester({ berth: asBerth(fake), fetch: rpc.fetch }).round();
+  const fresh = await new Attester({ berth: asBerth(fake), fetch: rpc.fetch }).round();
+  assert.deepEqual([fresh.seen, fresh.known, fresh.credited], [2, 2, 0]);
+  assert.equal(fake.attestCalls, 2);
+});
+
+test('a report that waits for other attesters is not sent twice', async () => {
+  const fake = new FakeBerth();
+  fake.threshold = 2;
+  const rpc = fakeRpc([transferEvent({ amount: 10n, id: 1n })], 1500);
+  assert.equal((await new Attester({ berth: asBerth(fake), fetch: rpc.fetch }).round()).recorded, 1);
+  const again = await new Attester({ berth: asBerth(fake), fetch: rpc.fetch }).round();
+  assert.deepEqual([again.recorded, again.known], [0, 1]);
+  assert.equal(fake.attestCalls, 1);
+});
+
+test('a conflicting receipt is reported, not fought over', async () => {
+  const fake = new FakeBerth();
+  fake.held = 100n;
+  const event = transferEvent({ amount: 10n, id: 1n });
+  await fake.attest({ ...toClaim(parseDeposit(event)!), id: 99n });
+  const result = await new Attester({ berth: asBerth(fake), fetch: fakeRpc([event], 1500).fetch }).round();
+  assert.equal(result.refused[0]!.reason, 'ConflictingReceipt');
+  assert.equal(fake.attestCalls, 1);
+});
+
+test('a pending receipt found after a restart is still finalized', async () => {
+  const fake = new FakeBerth();
+  fake.held = 10n;
+  fake.maturity = 5;
+  const rpc = fakeRpc([transferEvent({ amount: 10n, id: 1n })], 1500);
+  await new Attester({ berth: asBerth(fake), fetch: rpc.fetch }).round();
+  fake.ledger += 5;
+  const result = await new Attester({ berth: asBerth(fake), fetch: rpc.fetch }).round();
+  assert.deepEqual([result.known, result.finalized], [1, 1]);
+});
+
+test('a rescan picks up a deposit that was refused and later reinstated', async () => {
+  const fake = new FakeBerth();
+  fake.held = 10n;
+  const event = transferEvent({ amount: 10n, id: 1n });
+  const hash = claimHash(toClaim(parseDeposit(event)!));
+  fake.rejected.add(hash);
+  const rpc = fakeRpc([event], 1500);
+  const attester = new Attester({ berth: asBerth(fake), fetch: rpc.fetch });
+  assert.equal((await attester.round()).refused[0]!.reason, 'ClaimRejected');
+  const rejected = await audit({ berth: asBerth(fake), fetch: rpc.fetch, balanceOf: async () => fake.held });
+  assert.equal(rejected.deposits[0]!.verdict, 'rejected');
+  assert.ok(rejected.ok);
+
+  fake.rejected.delete(hash);
+  assert.equal((await attester.round()).seen, 0);
+  assert.equal((await attester.round({ rescan: true })).credited, 1);
+});
+
+test('a direct deposit is not reported', async () => {
+  const fake = new FakeBerth();
+  fake.held = 100n;
+  const tx = 'aa'.repeat(32);
+  const rpc = fakeRpc(
+    [
+      transferEvent({ amount: 40n, txHash: tx, index: 0 }),
+      creditedEvent({ amount: 40n, source: 0, txHash: tx, index: 1 }),
+    ],
+    1500,
+  );
+  const result = await new Attester({ berth: asBerth(fake), fetch: rpc.fetch }).round();
+  assert.equal(result.seen, 0);
+  assert.equal(fake.attestCalls, 0);
+});
+
+test('a deposit the contract cannot back yet is retried, then credited', async () => {
+  const fake = new FakeBerth();
+  const rpc = fakeRpc([transferEvent({ amount: 10n, id: 1n })], 1500);
+  const attester = new Attester({ berth: asBerth(fake), fetch: rpc.fetch });
+  assert.equal((await attester.round()).retrying, 1);
+  assert.equal((await attester.round()).retrying, 1);
+  fake.held = 10n;
+  const third = await attester.round();
+  assert.deepEqual([third.credited, third.retrying], [1, 0]);
+});
+
+test('a deposit that never becomes reportable is given up after the limit', async () => {
+  const fake = new FakeBerth();
+  const rpc = fakeRpc([transferEvent({ amount: 10n, id: 1n })], 1500);
+  const attester = new Attester({ berth: asBerth(fake), fetch: rpc.fetch, maxAttempts: 3 });
+  assert.equal((await attester.round()).retrying, 1);
+  assert.equal((await attester.round()).retrying, 1);
+  const last = await attester.round();
+  assert.equal(last.retrying, 0);
+  assert.match(last.refused[0]!.reason, /NotBacked, given up after 3 rounds/);
+  assert.equal((await attester.round()).refused.length, 0);
+});
+
+test('a pause delays deposits without losing them', async () => {
+  const fake = new FakeBerth();
+  fake.held = 10n;
+  fake.paused = true;
+  const rpc = fakeRpc([transferEvent({ amount: 10n, id: 1n })], 1500);
+  const attester = new Attester({ berth: asBerth(fake), fetch: rpc.fetch });
+  assert.equal((await attester.round()).retrying, 1);
+  fake.paused = false;
+  assert.equal((await attester.round()).credited, 1);
+});
+
+test('a key that is not an attester is refused, not retried', async () => {
+  const fake = new FakeBerth();
+  fake.held = 10n;
+  fake.attester = false;
+  const rpc = fakeRpc([transferEvent({ amount: 10n, id: 1n })], 1500);
+  const result = await new Attester({ berth: asBerth(fake), fetch: rpc.fetch }).round();
+  assert.equal(result.retrying, 0);
+  assert.equal(result.refused[0]!.reason, 'NotAttester');
+});
+
+test('pending receipts are finalized once the window has passed', async () => {
+  const fake = new FakeBerth();
+  fake.held = 10n;
+  fake.maturity = 50;
+  const rpc = fakeRpc([transferEvent({ amount: 10n, id: 1n })], 1500);
+  const attester = new Attester({ berth: asBerth(fake), fetch: rpc.fetch });
+  const first = await attester.round();
+  assert.deepEqual([first.pending, first.finalized], [1, 0]);
+  assert.equal((await attester.round()).finalized, 0);
+  fake.ledger += 50;
+  assert.equal((await attester.round()).finalized, 1);
+  assert.equal([...fake.receipts.values()][0]!.status, ReceiptStatus.Credited);
+  assert.equal((await attester.round()).finalized, 0);
+});
+
+test('state survives a restart', async () => {
+  const stateFile = join(mkdtempSync(join(tmpdir(), 'berth-')), 'state.json');
+  const fake = new FakeBerth();
+  const events = [transferEvent({ amount: 10n, id: 1n })];
+  const rpc = fakeRpc(events, 1500);
+  await new Attester({ berth: asBerth(fake), fetch: rpc.fetch, store: fileStore(stateFile) }).round();
+  const saved = JSON.parse(readFileSync(stateFile, 'utf8')) as { cursor: string; retry: unknown[] };
+  assert.equal(saved.retry.length, 1);
+
+  fake.held = 10n;
+  const restarted = new Attester({ berth: asBerth(fake), fetch: rpc.fetch, store: fileStore(stateFile) });
+  assert.equal(restarted.cursor, saved.cursor);
+  const result = await restarted.round();
+  assert.deepEqual([result.seen, result.credited], [0, 1]);
+});
+
+// ---- audit ---------------------------------------------------------------
+
+function receiptEvent(name: string, receipt: Receipt, txHash: string, ledger = 1200): RawEvent {
+  const b64 = (v: xdr.ScVal) => v.toXDR('base64');
+  const entry = (k: string, val: xdr.ScVal) => new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol(k), val });
+  return {
+    id: eventId(ledger, 0),
+    ledger,
+    ledgerClosedAt: '2026-12-19T10:45:35Z',
+    contractId: BERTH,
+    txHash,
+    operationIndex: 0,
+    inSuccessfulContractCall: true,
+    topic: [b64(xdr.ScVal.scvSymbol(name)), b64(xdr.ScVal.scvBytes(Buffer.from(receipt.claim_hash)))],
+    value: b64(
+      xdr.ScVal.scvMap([
+        entry('amount', nativeToScVal(receipt.amount, { type: 'i128' })),
+        entry('id', nativeToScVal(receipt.id, { type: 'u64' })),
+        entry('token', new Address(receipt.token).toScVal()),
+      ]),
+    ),
+  };
+}
+
+test('the audit passes honest books and explains the surplus', async () => {
+  const fake = new FakeBerth();
+  fake.held = 35n;
+  const events = [transferEvent({ amount: 10n, id: 1n }), transferEvent({ amount: 20n, id: 2n })];
+  await new Attester({ berth: asBerth(fake), fetch: fakeRpc(events, 1500).fetch }).round();
+  const late = transferEvent({ amount: 5n, id: 3n, ledger: 1400 });
+  const report = await audit({
+    berth: asBerth(fake),
+    fetch: fakeRpc([...events, late], 1500).fetch,
+    balanceOf: async () => fake.held,
+  });
+  assert.ok(report.ok, report.problems.join('; '));
+  assert.deepEqual(
+    report.deposits.map((d) => d.verdict),
+    ['credited', 'credited', 'unreported'],
+  );
+  assert.deepEqual(report.books, [{ token: TOKEN, held: 35n, owed: 30n, surplus: 5n, unreported: 5n }]);
+});
+
+test('the audit catches a credit that differs from the ledger', async () => {
+  const fake = new FakeBerth();
+  fake.held = 100n;
+  const event = transferEvent({ amount: 10n, id: 1n });
+  const deposit = parseDeposit(event)!;
+  // Dishonest attesters credit the right event to the wrong account.
+  await fake.attest({ ...toClaim(deposit), id: 99n });
+  const report = await audit({
+    berth: asBerth(fake),
+    fetch: fakeRpc([event], 1500).fetch,
+    balanceOf: async () => fake.held,
+  });
+  assert.equal(report.ok, false);
+  assert.equal(report.deposits[0]!.verdict, 'MISMATCH');
+  assert.match(report.problems[0]!, /accepted 10 of .* for id 99/);
+});
+
+test('the audit catches a credit for a deposit that never happened', async () => {
+  const fake = new FakeBerth();
+  fake.held = 100n;
+  const invented: Claim = {
+    event: { ledger: 1100, tx_hash: Buffer.from('bb'.repeat(32), 'hex'), op_index: 0, event_index: 0 },
+    token: TOKEN,
+    id: 7n,
+    amount: 50n,
+  };
+  await fake.attest(invented);
+  const receipt = [...fake.receipts.values()][0]!;
+  const report = await audit({
+    berth: asBerth(fake),
+    fetch: fakeRpc([receiptEvent('receipt_credited', receipt, 'cc'.repeat(32))], 1500).fetch,
+    balanceOf: async () => fake.held,
+    tokens: [TOKEN],
+  });
+  assert.equal(report.ok, false);
+  assert.equal(report.unexplained.length, 1);
+  assert.equal(report.unexplained[0]!.amount, 50n);
+  assert.equal(report.unexplained[0]!.id, 7n);
+});
+
+test('the audit catches a contract that owes more than it holds', async () => {
+  const fake = new FakeBerth();
+  fake.held = 10n;
+  const event = transferEvent({ amount: 10n, id: 1n });
+  await new Attester({ berth: asBerth(fake), fetch: fakeRpc([event], 1500).fetch }).round();
+  const report = await audit({
+    berth: asBerth(fake),
+    fetch: fakeRpc([event], 1500).fetch,
+    balanceOf: async () => 4n,
+  });
+  assert.equal(report.ok, false);
+  assert.match(report.problems[0]!, /owes 10 .* holds only 4/);
+});

@@ -1,0 +1,820 @@
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Attester, DEFAULT_TYPES, Notifier, audit } from '@berth/attester';
+import { fileStore } from '@berth/attester/file';
+import {
+  InvoiceStatus,
+  ReceiptStatus,
+  claimHash,
+  deployBerth,
+  depositAddress,
+  fundWithFriendbot,
+  isDepositAddress,
+  invoiceLabel,
+  isInvoiceId,
+  latestLedger,
+  parseDepositAddress,
+  payToAddress,
+  scanDeposits,
+  toClaim,
+  toEventRef,
+  tokenBalance,
+  uploadWasm,
+  type Deposit,
+} from '@berth/sdk';
+import { Context, UsageError, str, type Flags } from './context.js';
+import { demo } from './demo.js';
+
+const HELP = `berth - deposit addresses, pooled balances and invoices on Stellar
+
+Usage: berth <command> [arguments] [flags]
+
+Setup
+  key new <name>                 create a key in .berth/keys and fund it on testnet
+  key show <name>                print a key's public address
+  deploy                         deploy a new Berth and remember it
+      --as <key>                 pays and becomes admin
+      --attester <key|G...>      may be repeated, defaults to the admin
+      --threshold <n>            attesters that must agree, default 1
+      --maturity <ledgers>       challenge window, default 0
+      --fee-bps <n>              fee on settled invoices, default 0
+      --closed                   only the admin opens accounts
+  use <C...>                     work with an existing deployment
+  info                           settings, attesters and totals
+
+Accounts
+  account open [--owner <addr>]  open an account, prints its id and address
+  account show <id>              owner and balance
+  address <id>                   the deposit address of an account or invoice
+  decode <W...>                  the contract and id inside a deposit address
+  balance <id>                   balance of an account
+  withdraw <id> <amount> --to <addr>
+  transfer <from-id> <to-id> <amount>
+  approve <id> <spender> <amount> [--ledgers <n>]
+  transfer-from <from-id> <to-id> <amount>
+
+Paying in
+  pay <address> <amount>         plain token transfer, as any wallet does it
+  deposit <id> <amount>          pay through the contract, credited at once
+
+Invoices
+  invoice create --merchant <id> --amount <x> [--expires-in <seconds>] [--memo <text>]
+      --exact                    keep only what was asked: overpayments and late
+                                 payments go straight back to their sender
+  invoice show <invoice>
+  invoice cancel <invoice>
+  invoice refund <invoice> <amount> --to <addr>
+  invoice sweep <invoice>
+
+Rules for incoming money
+  rule set <id> [--share <id>:<percent>]... [--forward <addr>]
+                                 split every incoming amount between accounts,
+                                 send what is left out of the contract, or both
+  rule show <id>
+  rule clear <id>
+
+Subscriptions
+  subscribe <payer-id> --merchant <id> --limit <x> --every <period>
+      [--max-total <x>] [--expires-in <seconds>]
+                                 the payer lets the merchant take at most <x>
+                                 per period; a period is 3600, 12h, 30d, 2w...
+  subscriptions <payer-id>       what the account has agreed to
+  subscription show <payer-id> <number>
+  subscription cancel <payer-id> <number>      payer or merchant
+  charge <payer-id> <number> <amount>          merchant takes money, no payer signature
+
+Telling a server
+  notify once|run --url <https://...> --secret <text>
+      [--types a,b|all] [--interval <s>] [--from-ledger <n>]
+                                 posts signed notices (invoice paid, credited,
+                                 charged...) and repeats until the server answers
+
+Attesting and checking
+  attest once [--rescan]         report new deposits, then stop
+                                 --rescan reads everything again, not only what is new
+  attest run [--interval <s>]    keep reporting
+  deposits                       deposits on the ledger and how each was treated
+  finalize <tx-hash>             credit a pending deposit after its window
+  reject <tx-hash>               admin: refuse a pending deposit
+  reinstate <tx-hash>            admin: undo a refusal made by mistake
+  audit                          check the contract's books against the ledger
+
+Administration
+  pause | resume
+  set-config [--threshold n] [--maturity n] [--fee-bps n] [--fee-account id] [--open|--closed]
+  set-attesters <addr>... --threshold <n>
+  propose-admin <addr> | accept-admin
+
+  demo                           run the whole flow on testnet with fresh keys
+
+Common flags
+  --as <key>          key that signs (or set BERTH_SECRET)
+  --token <t>         XLM (default), USDC, CODE:ISSUER or C...
+  --contract <C...>   deployment to use (or BERTH_CONTRACT)
+  --network <name>    testnet (default) or mainnet
+  --json              machine-readable output
+  an invoice is named <account>-<number> (2-1 is the first invoice of
+  account 2), or by its W... address or full id
+`;
+
+const BOOLEAN = new Set(['json', 'closed', 'open', 'help', 'no-fund', 'rescan', 'exact']);
+const REPEATED = new Set(['attester', 'share']);
+
+export function parse(argv: string[]): { words: string[]; flags: Flags } {
+  const words: string[] = [];
+  const flags: Flags = {};
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i]!;
+    if (!arg.startsWith('--')) {
+      words.push(arg);
+      continue;
+    }
+    const [name, inline] = arg.slice(2).split(/=(.*)/s) as [string, string | undefined];
+    if (BOOLEAN.has(name)) {
+      flags[name] = true;
+      continue;
+    }
+    const value = inline ?? argv[++i];
+    if (value === undefined) throw new UsageError(`--${name} needs a value`);
+    const before = flags[name];
+    if (REPEATED.has(name)) flags[name] = [...(Array.isArray(before) ? before : []), value];
+    else flags[name] = value;
+  }
+  return { words, flags };
+}
+
+export async function run(argv: string[], ctx?: Context): Promise<void> {
+  const { words, flags } = parse(argv);
+  const c = ctx ?? new Context(flags);
+  const [command, ...args] = words;
+  if (!command || flags.help || command === 'help') {
+    c.out(HELP);
+    return;
+  }
+  const handler = COMMANDS[command];
+  if (!handler) throw new UsageError(`unknown command "${command}", see "berth help"`);
+  await handler(c, args);
+}
+
+type Handler = (c: Context, args: string[]) => Promise<void>;
+
+/** An invoice id from its name `A-N`, `inv:A-N`, a full id or a W... address. */
+function invoiceArg(c: Context, value: string | undefined): bigint {
+  const id = c.id(value);
+  if (!isInvoiceId(id)) {
+    throw new UsageError(`${value} is an account; name an invoice as ACCOUNT-NUMBER, for example 2-1`);
+  }
+  return id;
+}
+
+async function findDeposit(c: Context, txHash: string | undefined): Promise<Deposit> {
+  if (!txHash) throw new UsageError('a transaction hash is missing');
+  const scan = await scanDeposits({ rpcUrl: c.network.rpcUrl, contractId: c.contractId });
+  const matches = scan.deposits.filter((d) => d.event.txHash.startsWith(txHash.toLowerCase()));
+  const index = str(c.flags.event);
+  const chosen = index === undefined ? matches : matches.filter((d) => d.event.eventIndex === Number(index));
+  if (chosen.length === 0) throw new UsageError(`no deposit to this contract in transaction ${txHash}`);
+  if (chosen.length > 1) {
+    throw new UsageError(
+      `transaction ${txHash} holds ${chosen.length} deposits, pick one with --event <index>`,
+    );
+  }
+  return chosen[0]!;
+}
+
+const UNITS: Record<string, number> = { s: 1, m: 60, h: 3600, d: 86_400, w: 604_800 };
+
+/** Seconds from `3600`, `90m`, `12h`, `30d` or `2w`. */
+export function duration(value: string | undefined): number {
+  const match = /^(\d+)([smhdw]?)$/.exec(value ?? '');
+  const seconds = match ? Number(match[1]) * UNITS[match[2] || 's']! : 0;
+  if (!match || seconds < 1 || seconds > 0xffff_ffff) {
+    throw new UsageError('--every takes a period such as 3600, 90m, 12h, 30d or 2w');
+  }
+  return seconds;
+}
+
+/** A number of seconds in the largest unit that divides it. */
+export function span(seconds: number): string {
+  for (const [unit, name] of [
+    ['w', 'week'],
+    ['d', 'day'],
+    ['h', 'hour'],
+    ['m', 'minute'],
+  ] as const) {
+    const size = UNITS[unit]!;
+    if (seconds >= size && seconds % size === 0) {
+      const n = seconds / size;
+      return n === 1 ? name : `${n} ${name}s`;
+    }
+  }
+  return seconds === 1 ? 'second' : `${seconds} seconds`;
+}
+
+const COMMANDS: Record<string, Handler> = {
+  async key(c, [action, name]) {
+    if (!name) throw new UsageError('usage: berth key new|show <name>');
+    if (action === 'show') {
+      const address = c.loadKey(name).publicKey();
+      c.print({ name, address }, [address]);
+      return;
+    }
+    if (action !== 'new') throw new UsageError('usage: berth key new|show <name>');
+    const pair = c.newKey(name);
+    const fund = c.flags['no-fund'] !== true && c.network.friendbotUrl !== undefined;
+    if (fund) await fundWithFriendbot(c.network, pair.publicKey());
+    c.print({ name, address: pair.publicKey(), funded: fund }, [
+      `key "${name}": ${pair.publicKey()}`,
+      `secret stored in ${c.keyFile(name)}`,
+      fund ? `funded by the ${c.network.name} faucet` : 'not funded: send it some XLM before using it',
+    ]);
+  },
+
+  async deploy(c) {
+    const deployer = c.signer();
+    const attesters = (Array.isArray(c.flags.attester) ? c.flags.attester : []).map((a) => c.address(a));
+    if (attesters.length === 0) attesters.push(deployer.publicKey());
+    let wasmHash = str(c.flags['wasm-hash']);
+    if (!wasmHash) {
+      const file =
+        str(c.flags.wasm) ?? join(dirname(fileURLToPath(import.meta.url)), '..', 'wasm', 'berth.wasm');
+      const uploaded = await uploadWasm({ network: c.network, deployer, wasm: readFileSync(file) });
+      wasmHash = uploaded.wasmHash;
+      if (!c.json) c.out(`code uploaded, hash ${wasmHash}`);
+    }
+    const deployed = await deployBerth({
+      network: c.network,
+      deployer,
+      wasmHash,
+      admin: deployer.publicKey(),
+      attesters,
+      config: {
+        threshold: c.number('threshold', 1),
+        maturity_ledgers: c.number('maturity', 0),
+        fee_bps: c.number('fee-bps', 0),
+        open_registration: c.flags.closed !== true,
+      },
+    });
+    c.saveConfig(deployed.contractId);
+    c.print(
+      {
+        contract: deployed.contractId,
+        wasmHash,
+        admin: deployer.publicKey(),
+        attesters,
+        hash: deployed.hash,
+      },
+      [
+        `deployed ${deployed.contractId}`,
+        `admin ${deployer.publicKey()}`,
+        `attesters ${attesters.join(', ')}`,
+        c.tx(deployed.hash),
+      ],
+    );
+  },
+
+  async use(c, [contract]) {
+    if (!contract) throw new UsageError('usage: berth use <C...>');
+    const berth = new Context({ ...c.flags, contract }, c.env, c.out).berth;
+    await berth.config();
+    c.saveConfig(contract);
+    c.print({ contract }, [`now using ${contract} on ${c.network.name}`]);
+  },
+
+  async info(c) {
+    const w = c.berth;
+    const [admin, config, attesters, paused, accounts] = await Promise.all([
+      w.admin(),
+      w.config(),
+      w.attesters(),
+      w.paused(),
+      w.accountCount(),
+    ]);
+    // Every account counts its own invoices. Adding them up takes a read
+    // per account, so a very large deployment is not counted here.
+    const invoices =
+      accounts <= 200n
+        ? (
+            await Promise.all(
+              Array.from({ length: Number(accounts) + 1 }, (_, id) => w.invoiceCount(BigInt(id))),
+            )
+          ).reduce((sum, n) => sum + n, 0n)
+        : undefined;
+    const token = c.token();
+    const [held, owed] = await Promise.all([
+      tokenBalance(c.network, token, w.contractId),
+      w.liabilities(token),
+    ]);
+    c.print(
+      {
+        contract: w.contractId,
+        network: c.network.name,
+        admin,
+        config,
+        attesters,
+        paused,
+        accounts,
+        invoices,
+        token,
+        held,
+        owed,
+      },
+      [
+        `contract   ${w.contractId} on ${c.network.name}${paused ? '  (PAUSED)' : ''}`,
+        `admin      ${admin}`,
+        `attesters  ${attesters.length}, ${config.threshold} must agree`,
+        ...attesters.map((a) => `           ${a}`),
+        `window     ${config.maturity_ledgers === 0 ? 'none, deposits credit at once' : `${config.maturity_ledgers} ledgers`}`,
+        `accounts   ${accounts}${config.open_registration ? '' : '  (only the admin opens accounts)'}`,
+        `invoices   ${invoices ?? 'many'}, fee ${config.fee_bps / 100}% to ${c.describeId(config.fee_account)}`,
+        `holds      ${c.show(held, token)}, owes ${c.show(owed, token)}`,
+      ],
+    );
+  },
+
+  async account(c, [action, value]) {
+    if (action === 'open') {
+      const owner = str(c.flags.owner);
+      const sent = await c.signing.openAccount(owner ? c.address(owner) : undefined);
+      const address = c.berth.addressOf(sent.value);
+      c.print({ id: sent.value, address, hash: sent.hash }, [
+        `account ${sent.value}`,
+        `deposit address ${address}`,
+        c.tx(sent.hash),
+      ]);
+      return;
+    }
+    if (action !== 'show') throw new UsageError('usage: berth account open|show');
+    const id = c.id(value);
+    const token = c.token();
+    const [account, balance] = await Promise.all([c.berth.account(id), c.berth.balance(id, token)]);
+    if (!account) throw new UsageError(`there is no ${c.describeId(id)}`);
+    c.print({ id, owner: account.owner, address: c.berth.addressOf(id), token, balance }, [
+      `${c.describeId(id)}`,
+      `owner           ${account.owner}`,
+      `deposit address ${c.berth.addressOf(id)}`,
+      `balance         ${c.show(balance, token)}`,
+    ]);
+  },
+
+  async address(c, [value]) {
+    const id = c.id(value);
+    const address = depositAddress(c.contractId, id);
+    c.print({ id, address }, [address]);
+  },
+
+  async decode(c, [value]) {
+    if (!value || !isDepositAddress(value)) throw new UsageError('usage: berth decode <W...>');
+    const parsed = parseDepositAddress(value);
+    c.print(parsed, [`contract ${parsed.contractId}`, `id       ${parsed.id} (${c.describeId(parsed.id)})`]);
+  },
+
+  async balance(c, [value]) {
+    const id = c.id(value);
+    const token = c.token();
+    const balance = await c.berth.balance(id, token);
+    c.print({ id, token, balance }, [c.show(balance, token)]);
+  },
+
+  async withdraw(c, [idText, amountText]) {
+    const to = str(c.flags.to);
+    if (!to) throw new UsageError('usage: berth withdraw <id> <amount> --to <address>');
+    const token = c.token();
+    const amount = c.amount(amountText);
+    const sent = await c.signing.withdraw(c.id(idText), token, c.destination(to), amount);
+    c.print({ hash: sent.hash }, [`withdrew ${c.show(amount, token)}`, c.tx(sent.hash)]);
+  },
+
+  async transfer(c, [from, to, amountText]) {
+    const token = c.token();
+    const amount = c.amount(amountText);
+    const sent = await c.signing.transfer(c.id(from), c.id(to), token, amount);
+    c.print({ hash: sent.hash }, [`moved ${c.show(amount, token)} inside the contract`, c.tx(sent.hash)]);
+  },
+
+  async approve(c, [idText, spender, amountText]) {
+    if (!spender) throw new UsageError('usage: berth approve <id> <spender> <amount> [--ledgers n]');
+    const token = c.token();
+    const amount = c.amount(amountText);
+    const until = (await latestLedger(c.network)) + c.number('ledgers', 17_280);
+    const sent = await c.signing.approve(c.id(idText), c.address(spender), token, amount, until);
+    c.print({ hash: sent.hash, expirationLedger: until }, [
+      `${c.address(spender)} may move ${c.show(amount, token)} until ledger ${until}`,
+      c.tx(sent.hash),
+    ]);
+  },
+
+  async 'transfer-from'(c, [from, to, amountText]) {
+    const token = c.token();
+    const amount = c.amount(amountText);
+    const sent = await c.signing.transferFrom(c.id(from), c.id(to), token, amount);
+    c.print({ hash: sent.hash }, [`moved ${c.show(amount, token)} using an allowance`, c.tx(sent.hash)]);
+  },
+
+  async pay(c, [to, amountText]) {
+    if (!to) throw new UsageError('usage: berth pay <address> <amount>');
+    const token = c.token();
+    const amount = c.amount(amountText);
+    const hash = await payToAddress({
+      network: c.network,
+      signer: c.signer(),
+      token,
+      to: c.destination(to),
+      amount,
+    });
+    c.print({ hash }, [`paid ${c.show(amount, token)} to ${to}`, c.tx(hash)]);
+  },
+
+  async deposit(c, [idText, amountText]) {
+    const token = c.token();
+    const sent = await c.signing.deposit(c.id(idText), token, c.amount(amountText));
+    c.print({ credited: sent.value, hash: sent.hash }, [
+      `credited ${c.show(sent.value, token)}`,
+      c.tx(sent.hash),
+    ]);
+  },
+
+  async invoice(c, [action, value, amountText]) {
+    if (action === 'create') {
+      const token = c.token();
+      const amount = c.amount(str(c.flags.amount));
+      const seconds = str(c.flags['expires-in']);
+      const sent = await c.signing.createInvoice({
+        merchant: c.id(str(c.flags.merchant)),
+        token,
+        amount,
+        expiresAt: seconds ? BigInt(Math.floor(Date.now() / 1000) + c.number('expires-in')) : undefined,
+        memo: str(c.flags.memo),
+        refundExcess: c.flags.exact === true,
+      });
+      c.print(
+        {
+          id: sent.value.id,
+          name: invoiceLabel(sent.value.id),
+          address: sent.value.address,
+          hash: sent.hash,
+        },
+        [
+          `${c.describeId(sent.value.id)} for ${c.show(amount, token)}${c.flags.exact === true ? ', exact: anything else is sent back' : ''}`,
+          `pay to ${sent.value.address}`,
+          c.tx(sent.hash),
+        ],
+      );
+      return;
+    }
+    const id = invoiceArg(c, value);
+    if (action === 'show') {
+      const invoice = await c.berth.invoice(id);
+      if (!invoice) throw new UsageError(`there is no ${c.describeId(id)}`);
+      const due = invoice.amount - invoice.received;
+      c.print({ id, address: c.berth.addressOf(id), ...invoice, status: InvoiceStatus[invoice.status] }, [
+        `${c.describeId(id)}: ${InvoiceStatus[invoice.status]}${invoice.memo ? `  "${invoice.memo}"` : ''}`,
+        `merchant  ${c.describeId(invoice.merchant)}`,
+        `amount    ${c.show(invoice.amount, invoice.token)}`,
+        `received  ${c.show(invoice.received, invoice.token)}${due > 0n ? `, ${c.show(due)} still due` : ''}`,
+        `escrow    ${c.show(invoice.escrow, invoice.token)}`,
+        `extra     ${invoice.refund_excess ? 'sent back to the sender' : 'kept in escrow for a refund or sweep'}`,
+        `expires   ${invoice.expires_at === 0n ? 'never' : new Date(Number(invoice.expires_at) * 1000).toISOString()}`,
+        `pay to    ${c.berth.addressOf(id)}`,
+      ]);
+    } else if (action === 'cancel') {
+      const sent = await c.signing.cancelInvoice(id);
+      c.print({ hash: sent.hash }, [`${c.describeId(id)} cancelled`, c.tx(sent.hash)]);
+    } else if (action === 'refund') {
+      const to = str(c.flags.to);
+      if (!to) throw new UsageError('usage: berth invoice refund <invoice> <amount> --to <address>');
+      const amount = c.amount(amountText);
+      const sent = await c.signing.refundInvoice(id, c.destination(to), amount);
+      c.print({ hash: sent.hash }, [`refunded ${c.show(amount)} from ${c.describeId(id)}`, c.tx(sent.hash)]);
+    } else if (action === 'sweep') {
+      const sent = await c.signing.sweepInvoice(id);
+      c.print({ swept: sent.value, hash: sent.hash }, [
+        `moved ${c.show(sent.value)} to the merchant`,
+        c.tx(sent.hash),
+      ]);
+    } else {
+      throw new UsageError('usage: berth invoice create|show|cancel|refund|sweep');
+    }
+  },
+
+  async rule(c, [action, value]) {
+    const id = c.id(value);
+    if (action === 'show') {
+      const rule = await c.berth.rule(id);
+      c.print(
+        { id, rule: rule ?? null },
+        rule
+          ? [
+              `${c.describeId(id)} on every incoming amount:`,
+              ...rule.shares.map(
+                (s) => `  ${(s.bps / 100).toString().padStart(6)}% to ${c.describeId(s.to)}`,
+              ),
+              rule.forward ? `  the rest goes out to ${rule.forward}` : '  the rest stays in the account',
+            ]
+          : [`${c.describeId(id)} has no rule: incoming money stays in the account`],
+      );
+    } else if (action === 'set') {
+      const shares = (Array.isArray(c.flags.share) ? c.flags.share : []).map((text) => {
+        const [to, percent] = text.split(':');
+        const value = Number(percent);
+        if (!to || !percent || !Number.isFinite(value) || value <= 0 || value > 100) {
+          throw new UsageError(`--share takes ACCOUNT:PERCENT, for example 3:12.5, not "${text}"`);
+        }
+        if (Math.abs(value * 100 - Math.round(value * 100)) > 1e-9) {
+          throw new UsageError(`a share has at most two decimals: ${percent}`);
+        }
+        return { to: c.id(to), percent: value };
+      });
+      const forward = str(c.flags.forward);
+      if (shares.length === 0 && !forward) {
+        throw new UsageError('usage: berth rule set <id> [--share <id>:<percent>]... [--forward <address>]');
+      }
+      const sent = await c.signing.setRule(id, { shares, forward: forward ? c.address(forward) : undefined });
+      c.print({ hash: sent.hash }, [`rule set for ${c.describeId(id)}`, c.tx(sent.hash)]);
+    } else if (action === 'clear') {
+      const sent = await c.signing.clearRule(id);
+      c.print({ hash: sent.hash }, [`${c.describeId(id)} keeps its income again`, c.tx(sent.hash)]);
+    } else {
+      throw new UsageError('usage: berth rule set|show|clear <id>');
+    }
+  },
+
+  async subscribe(c, [payerText]) {
+    const payer = c.id(payerText);
+    const token = c.token();
+    const limit = c.amount(str(c.flags.limit));
+    const periodSeconds = duration(str(c.flags.every));
+    const maxTotal = str(c.flags['max-total']) ? c.amount(str(c.flags['max-total'])) : undefined;
+    const sent = await c.signing.subscribe({
+      payer,
+      merchant: c.id(str(c.flags.merchant)),
+      token,
+      limit,
+      periodSeconds,
+      maxTotal,
+      expiresAt: str(c.flags['expires-in'])
+        ? BigInt(Math.floor(Date.now() / 1000) + c.number('expires-in'))
+        : undefined,
+    });
+    c.print({ payer, number: sent.value, hash: sent.hash }, [
+      `subscription ${payer}/${sent.value}: at most ${c.show(limit, token)} every ${span(periodSeconds)}` +
+        (maxTotal ? `, ${c.show(maxTotal)} in all` : ''),
+      c.tx(sent.hash),
+    ]);
+  },
+
+  async subscriptions(c, [payerText]) {
+    const payer = c.id(payerText);
+    const count = await c.berth.subscriptionCount(payer);
+    const all = await Promise.all(
+      Array.from({ length: count }, (_, i) => c.berth.subscription(payer, i + 1)),
+    );
+    c.print(
+      all.map((s, i) => ({ number: i + 1, ...s })),
+      count === 0
+        ? [`${c.describeId(payer)} has agreed to no subscription`]
+        : all.map(
+            (s, i) =>
+              `${payer}/${i + 1}  ${s!.active ? 'active' : 'ended '}  to ${c.describeId(s!.merchant)}, ` +
+              `at most ${c.show(s!.limit, s!.token)} every ${span(Number(s!.period))}, ${c.show(s!.charged_total)} charged so far`,
+          ),
+    );
+  },
+
+  async subscription(c, [action, payerText, numberText]) {
+    const payer = c.id(payerText);
+    const number = Number(numberText);
+    if (!Number.isInteger(number) || number < 1) {
+      throw new UsageError('usage: berth subscription show|cancel <payer-id> <number>');
+    }
+    if (action === 'cancel') {
+      const sent = await c.signing.cancelSubscription(payer, number);
+      c.print({ hash: sent.hash }, [`subscription ${payer}/${number} ended`, c.tx(sent.hash)]);
+      return;
+    }
+    if (action !== 'show') throw new UsageError('usage: berth subscription show|cancel <payer-id> <number>');
+    const [s, chargeable] = await Promise.all([
+      c.berth.subscription(payer, number),
+      c.berth.chargeable(payer, number).catch(() => 0n),
+    ]);
+    if (!s) throw new UsageError(`${c.describeId(payer)} has no subscription ${number}`);
+    c.print({ payer, number, ...s, chargeable }, [
+      `subscription ${payer}/${number}: ${s.active ? 'active' : 'ended'}`,
+      `pays        ${c.describeId(s.merchant)}`,
+      `limit       ${c.show(s.limit, s.token)} every ${span(Number(s.period))}`,
+      `this period ${c.show(s.charged_in_period)} charged, since ${new Date(Number(s.period_start) * 1000).toISOString()}`,
+      `in all      ${c.show(s.charged_total)} charged${s.max_total > 0n ? ` of at most ${c.show(s.max_total)}` : ''}`,
+      `expires     ${s.expires_at === 0n ? 'never' : new Date(Number(s.expires_at) * 1000).toISOString()}`,
+      `chargeable  ${c.show(chargeable, s.token)} right now`,
+    ]);
+  },
+
+  async charge(c, [payerText, numberText, amountText]) {
+    const payer = c.id(payerText);
+    const number = Number(numberText);
+    if (!Number.isInteger(number) || number < 1) {
+      throw new UsageError('usage: berth charge <payer-id> <number> <amount>');
+    }
+    const amount = c.amount(amountText);
+    const sent = await c.signing.charge(payer, number, amount);
+    c.print({ hash: sent.hash }, [
+      `charged ${c.show(amount)} under subscription ${payer}/${number}`,
+      c.tx(sent.hash),
+    ]);
+  },
+
+  async notify(c, [mode]) {
+    if (mode !== 'once' && mode !== 'run')
+      throw new UsageError('usage: berth notify once|run --url ... --secret ...');
+    const url = str(c.flags.url);
+    const secret = str(c.flags.secret) ?? c.env.BERTH_WEBHOOK_SECRET;
+    if (!url || !/^https?:\/\//.test(url)) throw new UsageError('--url must be an http(s) address');
+    if (!secret) throw new UsageError('--secret is required (or set BERTH_WEBHOOK_SECRET)');
+    const types = str(c.flags.types);
+    const notifier = new Notifier({
+      rpcUrl: c.network.rpcUrl,
+      contractId: c.contractId,
+      url,
+      secret,
+      types: types === undefined ? DEFAULT_TYPES : types === 'all' ? ['*'] : types.split(','),
+      startLedger: str(c.flags['from-ledger']) ? c.number('from-ledger') : undefined,
+      store: fileStore(str(c.flags.state) ?? join(c.dir, `notifier-${c.contractId.slice(0, 8)}.json`)),
+      log: (line) => c.out(`${new Date().toISOString().slice(11, 19)} ${line}`),
+    });
+    if (mode === 'once') {
+      const round = await notifier.round();
+      c.print({ ...round, pending: notifier.pending }, [
+        `${round.read} new event(s): ${round.delivered} delivered, ${round.failed} failed and kept, ` +
+          `${round.waiting} waiting for a later try, ${round.dropped} given up`,
+      ]);
+      return;
+    }
+    const seconds = c.number('interval', 5);
+    const stop = new AbortController();
+    process.once('SIGINT', () => stop.abort());
+    process.once('SIGTERM', () => stop.abort());
+    c.out(`sending notices for ${c.contractId} to ${url}, every ${seconds}s, Ctrl-C stops`);
+    await notifier.run(seconds * 1000, stop.signal);
+  },
+
+  async attest(c, [mode]) {
+    if (mode !== 'once' && mode !== 'run') throw new UsageError('usage: berth attest once|run');
+    const berth = c.signing;
+    const attester = new Attester({
+      berth,
+      store: fileStore(
+        str(c.flags.state) ??
+          join(
+            c.dir,
+            `attester-${berth.contractId.slice(0, 8)}-${berth.signer!.publicKey().slice(0, 8)}.json`,
+          ),
+      ),
+      log: (line) => c.out(`${new Date().toISOString().slice(11, 19)} ${line}`),
+    });
+    if (mode === 'once') {
+      const result = await attester.round({ rescan: c.flags.rescan === true });
+      c.print(
+        { ...result, refused: result.refused.map((r) => ({ tx: r.deposit.event.txHash, reason: r.reason })) },
+        [
+          `${result.seen} deposit(s) read, ${result.known} already known: ${result.credited} credited, ${result.pending} pending, ` +
+            `${result.recorded} waiting for other attesters, ${result.retrying} to retry, ` +
+            `${result.refused.length} refused, ${result.finalized} finalized`,
+        ],
+      );
+      return;
+    }
+    const seconds = c.number('interval', 5);
+    const stop = new AbortController();
+    process.once('SIGINT', () => stop.abort());
+    process.once('SIGTERM', () => stop.abort());
+    c.out(
+      `attesting for ${berth.contractId} as ${berth.signer!.publicKey()}, every ${seconds}s, Ctrl-C stops`,
+    );
+    await attester.run(seconds * 1000, stop.signal, c.number('rescan-every', 120));
+  },
+
+  async deposits(c) {
+    const report = await audit({ berth: c.berth });
+    c.print(
+      report.deposits.map((d) => ({ ...d.deposit, verdict: d.verdict, claimHash: d.claimHash })),
+      [
+        `deposits between ledgers ${report.fromLedger} and ${report.toLedger}`,
+        ...report.deposits.map(
+          (d) =>
+            `${d.deposit.event.txHash.slice(0, 12)}  ${d.verdict.padEnd(10)} ${c.show(d.deposit.amount, d.deposit.token).padStart(18)}  ` +
+            (d.deposit.id === undefined ? 'no id, house account' : c.describeId(d.deposit.id)),
+        ),
+        ...report.direct.map(
+          (d) =>
+            `${d.event.txHash.slice(0, 12)}  ${'direct'.padEnd(10)} ${c.show(d.amount, d.token).padStart(18)}  through the contract`,
+        ),
+      ],
+    );
+  },
+
+  async finalize(c, [txHash]) {
+    const deposit = await findDeposit(c, txHash);
+    const sent = await c.signing.finalize(toEventRef(deposit.event));
+    c.print({ hash: sent.hash }, [`credited ${c.show(deposit.amount, deposit.token)}`, c.tx(sent.hash)]);
+  },
+
+  async reject(c, [txHash]) {
+    const deposit = await findDeposit(c, txHash);
+    const receipt = await c.berth.receipt(toEventRef(deposit.event));
+    if (!receipt || receipt.status !== ReceiptStatus.Pending) {
+      throw new UsageError('only a pending deposit can be rejected');
+    }
+    const sent = await c.signing.reject(toEventRef(deposit.event));
+    const honest = Buffer.from(receipt.claim_hash).toString('hex') === claimHash(toClaim(deposit));
+    c.print({ hash: sent.hash, matchedLedger: honest }, [
+      `rejected the pending claim for ${deposit.event.txHash}`,
+      honest
+        ? `note: that claim matched the ledger. Until "berth reinstate ${deposit.event.txHash.slice(0, 12)}" the deposit cannot be credited`
+        : 'the rejected claim did not match the ledger; the true deposit can still be attested',
+      c.tx(sent.hash),
+    ]);
+  },
+
+  async reinstate(c, [txHash]) {
+    const deposit = await findDeposit(c, txHash);
+    const hash = claimHash(toClaim(deposit));
+    if (!(await c.berth.isRejected(hash)))
+      throw new UsageError('the true claim for this deposit is not rejected');
+    const sent = await c.signing.reinstate(hash);
+    c.print({ hash: sent.hash, claimHash: hash }, [
+      `attesters can report ${c.show(deposit.amount, deposit.token)} from ${deposit.event.txHash.slice(0, 12)} again`,
+      'a running attester picks it up at its next rescan, or run "berth attest once --rescan"',
+      c.tx(sent.hash),
+    ]);
+  },
+
+  async audit(c) {
+    const report = await audit({ berth: c.berth, tokens: [c.token()] });
+    const count = (verdict: string) => report.deposits.filter((d) => d.verdict === verdict).length;
+    c.print(report, [
+      `audit of ${report.contractId}, ledgers ${report.fromLedger} to ${report.toLedger}`,
+      `deposits on the ledger: ${report.deposits.length} from outside, ${report.direct.length} through the contract`,
+      `  credited as the ledger shows   ${count('credited')}`,
+      `  pending in the window          ${count('pending')}`,
+      `  not reported yet               ${count('unreported')}`,
+      `  refused by the admin           ${count('rejected')}`,
+      `  credited differently (BAD)     ${count('MISMATCH')}`,
+      `receipts without a deposit (BAD) ${report.unexplained.length}`,
+      ...report.books.map(
+        (b) =>
+          `${c.tokenName(b.token)}: holds ${c.show(b.held)}, owes ${c.show(b.owed)}, surplus ${c.show(b.surplus)}` +
+          (b.unreported > 0n ? ` (${c.show(b.unreported)} of it deposits not credited)` : ''),
+      ),
+      ...report.problems.map((p) => `PROBLEM: ${p}`),
+      report.ok ? 'OK: nothing contradicts the ledger' : 'FAILED',
+    ]);
+    if (!report.ok) process.exitCode = 2;
+  },
+
+  async pause(c) {
+    const sent = await c.signing.setPaused(true);
+    c.print({ hash: sent.hash }, ['paused: no balance moves until "berth resume"', c.tx(sent.hash)]);
+  },
+
+  async resume(c) {
+    const sent = await c.signing.setPaused(false);
+    c.print({ hash: sent.hash }, ['resumed', c.tx(sent.hash)]);
+  },
+
+  async 'set-config'(c) {
+    const old = await c.berth.config();
+    const config = {
+      threshold: c.number('threshold', old.threshold),
+      maturity_ledgers: c.number('maturity', old.maturity_ledgers),
+      fee_bps: c.number('fee-bps', old.fee_bps),
+      fee_account: str(c.flags['fee-account']) ? c.id(str(c.flags['fee-account'])) : old.fee_account,
+      open_registration:
+        c.flags.open === true ? true : c.flags.closed === true ? false : old.open_registration,
+    };
+    const sent = await c.signing.setConfig(config);
+    c.print({ config, hash: sent.hash }, ['settings changed', c.tx(sent.hash)]);
+  },
+
+  async 'set-attesters'(c, addresses) {
+    if (addresses.length === 0) throw new UsageError('usage: berth set-attesters <addr>... --threshold <n>');
+    const list = addresses.map((a) => c.address(a));
+    const sent = await c.signing.setAttesters(list, c.number('threshold'));
+    c.print({ attesters: list, hash: sent.hash }, [`${list.length} attester(s) set`, c.tx(sent.hash)]);
+  },
+
+  async 'propose-admin'(c, [address]) {
+    if (!address) throw new UsageError('usage: berth propose-admin <address>');
+    const sent = await c.signing.proposeAdmin(c.address(address));
+    c.print({ hash: sent.hash }, [`${c.address(address)} can now accept the admin role`, c.tx(sent.hash)]);
+  },
+
+  async 'accept-admin'(c) {
+    const sent = await c.signing.acceptAdmin();
+    c.print({ hash: sent.hash }, ['admin role taken over', c.tx(sent.hash)]);
+  },
+
+  async demo(c) {
+    await demo(c);
+  },
+};

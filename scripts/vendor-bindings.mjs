@@ -1,0 +1,18 @@
+// Copies the generated contract bindings into the SDK, keeping only what the
+// SDK uses. Run through `npm run bindings` after changing the contract.
+import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
+
+let src = readFileSync('target/bindings/src/index.ts', 'utf8');
+src = src
+  .replace('export * from "@stellar/stellar-sdk";\n', '')
+  .replace('export * as contract from "@stellar/stellar-sdk/contract";\n', '')
+  .replace('export * as rpc from "@stellar/stellar-sdk/rpc";\n', '')
+  .replace(/if \(typeof window !== "undefined"\) \{[\s\S]*?\n\}\n/, '');
+const header =
+  '// Generated from the contract by `npm run bindings`. Do not edit by hand.\n' + '/* eslint-disable */\n';
+writeFileSync('packages/sdk/src/bindings.ts', header + src);
+console.log('packages/sdk/src/bindings.ts updated');
+
+// The command line deploys from this copy, so nobody needs Rust to try it.
+copyFileSync('target/wasm32v1-none/release/berth.wasm', 'packages/cli/wasm/berth.wasm');
+console.log('packages/cli/wasm/berth.wasm updated');

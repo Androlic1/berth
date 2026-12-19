@@ -1,0 +1,30 @@
+{
+  "name": "@berth/web",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Browser demo of Berth: a sandbox that deploys its own contract on testnet and runs the whole flow.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -p tsconfig.json --noEmit && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@berth/attester": "0.1.0",
+    "@berth/sdk": "0.1.0",
+    "@stellar/freighter-api": "^6.0.2",
+    "@stellar/stellar-sdk": "^17.4.0",
+    "buffer": "^6.0.3",
+    "qrcode": "^1.5.4",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/qrcode": "^1.5.5",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.4",
+    "vite": "^6.0.0"
+  }
+}

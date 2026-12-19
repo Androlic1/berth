@@ -1,0 +1,31 @@
+{
+  "name": "@berth/attester",
+  "version": "0.1.0",
+  "description": "Watches the ledger for deposits to a Berth contract, reports them, and audits the contract's books.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./file": {
+      "types": "./dist/file.d.ts",
+      "default": "./dist/file.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "node --import tsx --test test/*.test.ts"
+  },
+  "dependencies": {
+    "@stellar/stellar-sdk": "^17.4.0",
+    "@berth/sdk": "0.1.0",
+    "buffer": "^6.0.3"
+  }
+}

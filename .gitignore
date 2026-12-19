@@ -1,0 +1,12 @@
+node_modules/
+target/
+dist/
+*.tsbuildinfo
+# Keys and local state written by the command line. Never commit these.
+.berth/
+*.secret
+.env
+.env.*
+# Snapshots the contract tests write on every run.
+contracts/berth/test_snapshots/
+.DS_Store

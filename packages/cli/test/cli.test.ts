@@ -1,0 +1,142 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { TESTNET, depositAddress, invoiceId, nativeToken } from '@berth/sdk';
+import { duration, parse, run, span } from '../src/commands.js';
+import { Context, UsageError } from '../src/context.js';
+
+const CONTRACT = 'CAYC22GGAUHLMKWWJCOI2UQYW66GQWGLQBLK2UN47KJRTXMXM22PRYSV';
+
+function context(flags: Record<string, string | boolean> = {}) {
+  const lines: string[] = [];
+  const dir = mkdtempSync(join(tmpdir(), 'berth-cli-'));
+  const c = new Context({ dir, contract: CONTRACT, ...flags }, {}, (line) => lines.push(line));
+  return { c, lines, dir };
+}
+
+test('arguments split into words and flags', () => {
+  const { words, flags } = parse([
+    'invoice',
+    'create',
+    '--merchant',
+    '1',
+    '--amount=2.5',
+    '--json',
+    '--memo',
+    'a b',
+  ]);
+  assert.deepEqual(words, ['invoice', 'create']);
+  assert.deepEqual(flags, { merchant: '1', amount: '2.5', json: true, memo: 'a b' });
+  assert.deepEqual(parse(['deploy', '--attester', 'a', '--attester', 'b']).flags.attester, ['a', 'b']);
+  assert.throws(() => parse(['pay', '--token']), UsageError);
+});
+
+const TOKEN_CONTRACT = nativeToken(TESTNET);
+
+test('ids are read from numbers, invoice shorthand and deposit addresses', () => {
+  const { c } = context();
+  assert.equal(c.id('7'), 7n);
+  assert.equal(c.id('inv:2-3'), invoiceId(2n, 3n));
+  assert.equal(c.id('2-3'), invoiceId(2n, 3n));
+  // An address of another deployment names a different account there.
+  assert.throws(() => c.id(depositAddress(TOKEN_CONTRACT, 42n)), /another contract/);
+  assert.throws(() => c.id('inv:3'), UsageError);
+  assert.throws(() => c.id('inv:2-0'), UsageError);
+  assert.equal(c.id(depositAddress(CONTRACT, 42n)), 42n);
+  assert.throws(() => c.id('seven'), UsageError);
+  assert.throws(() => c.id(undefined), UsageError);
+  assert.throws(() => c.id((1n << 64n).toString()), UsageError);
+  assert.equal(c.describeId(0n), 'house account');
+  assert.equal(c.describeId(invoiceId(2n, 3n)), 'invoice 2-3');
+});
+
+test('amounts must be positive decimals', () => {
+  const { c } = context();
+  assert.equal(c.amount('1.5'), 15_000_000n);
+  assert.throws(() => c.amount('0'), UsageError);
+  assert.throws(() => c.amount('abc'), UsageError);
+  assert.throws(() => c.amount('1.00000001'), UsageError);
+  assert.throws(() => c.amount('9'.repeat(40)), /too large/);
+  assert.equal(context({ decimals: '2' }).c.amount('1.5'), 150n);
+});
+
+test('tokens resolve from names', () => {
+  const { c } = context();
+  assert.equal(c.token('XLM'), nativeToken(TESTNET));
+  assert.equal(c.token(), nativeToken(TESTNET));
+  assert.equal(c.token(CONTRACT), CONTRACT);
+  assert.equal(c.tokenName(c.token('usdc')), 'USDC');
+  assert.throws(() => c.token('DOGE'), UsageError);
+  assert.notEqual(context({ network: 'mainnet' }).c.token('USDC'), c.token('USDC'));
+  assert.throws(() => context({ network: 'moon' }).c.network, UsageError);
+});
+
+test('keys are stored by name and resolve to addresses', () => {
+  const { c } = context();
+  const pair = c.newKey('alice');
+  assert.equal(c.loadKey('alice').publicKey(), pair.publicKey());
+  assert.equal(c.address('alice'), pair.publicKey());
+  assert.equal(c.address(CONTRACT), CONTRACT);
+  assert.throws(() => c.newKey('alice'), UsageError);
+  assert.throws(() => c.loadKey('bob'), UsageError);
+  assert.throws(() => c.address('bob'), UsageError);
+  assert.throws(() => c.keyFile('../escape'), UsageError);
+  assert.throws(() => c.signer(), UsageError);
+});
+
+test('offline commands work without a network', async () => {
+  const { c, lines } = context();
+  await run(['address', '5'], c);
+  assert.equal(lines[0], depositAddress(CONTRACT, 5n));
+  await run(['decode', lines[0]!], c);
+  assert.match(lines[1]!, new RegExp(CONTRACT));
+  assert.match(lines[2]!, /account 5/);
+  await assert.rejects(run(['nonsense'], c), UsageError);
+  await assert.rejects(run(['decode', 'hello'], c), UsageError);
+});
+
+test('a missing contract is explained', () => {
+  const c = new Context({ dir: mkdtempSync(join(tmpdir(), 'berth-cli-')) }, {});
+  assert.throws(() => c.contractId, /berth deploy/);
+});
+
+test('periods are read and shown in plain units', () => {
+  assert.equal(duration('3600'), 3600);
+  assert.equal(duration('90m'), 5400);
+  assert.equal(duration('12h'), 43_200);
+  assert.equal(duration('30d'), 2_592_000);
+  assert.equal(duration('2w'), 1_209_600);
+  for (const bad of [undefined, '', '0', '-5', '1.5d', 'month', '9999999w']) {
+    assert.throws(() => duration(bad), UsageError, String(bad));
+  }
+  assert.equal(span(2_592_000), '30 days');
+  assert.equal(span(604_800), 'week');
+  assert.equal(span(5400), '90 minutes');
+  assert.equal(span(45), '45 seconds');
+});
+
+test('shares may be given more than once and are checked before anything is sent', async () => {
+  assert.deepEqual(parse(['rule', 'set', '2', '--share', '3:10', '--share', '4:2.5']).flags.share, [
+    '3:10',
+    '4:2.5',
+  ]);
+  const refused = async (argv: string[], pattern: RegExp) => {
+    const { c } = context(parse(argv).flags as Record<string, string | boolean>);
+    await assert.rejects(
+      () => run(argv, c),
+      (error) => error instanceof UsageError && pattern.test(error.message),
+    );
+  };
+  await refused(['rule', 'set', '2'], /usage/);
+  await refused(['rule', 'set', '2', '--share', '3'], /ACCOUNT:PERCENT/);
+  await refused(['rule', 'set', '2', '--share', '3:0'], /ACCOUNT:PERCENT/);
+  await refused(['rule', 'set', '2', '--share', '3:101'], /ACCOUNT:PERCENT/);
+  await refused(['rule', 'set', '2', '--share', '3:1.234'], /two decimals/);
+  await refused(['subscribe', '2', '--merchant', '3', '--limit', '10'], /--every/);
+  await refused(['subscribe', '2', '--merchant', '3', '--limit', '0', '--every', '30d'], /greater than zero/);
+  await refused(['charge', '2', 'x', '1'], /usage/);
+  await refused(['notify', 'once', '--url', 'ftp://x', '--secret', 's'], /http/);
+  await refused(['notify', 'once', '--url', 'https://x'], /--secret/);
+});

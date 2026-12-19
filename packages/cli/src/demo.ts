@@ -1,0 +1,247 @@
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Keypair } from '@stellar/stellar-sdk';
+import { Attester, audit } from '@berth/attester';
+import {
+  InvoiceStatus,
+  Berth,
+  deployBerth,
+  fundWithFriendbot,
+  payToAddress,
+  toClaim,
+  tokenBalance,
+  toUnits,
+  uploadWasm,
+  scanDeposits,
+  BerthError,
+} from '@berth/sdk';
+import { UsageError, type Context } from './context.js';
+
+/**
+ * Runs the whole product on a test network with keys made on the spot:
+ * deploy, open an account, get paid at a deposit address, settle an
+ * invoice, refund an overpayment, split income with a partner, return an
+ * overpayment by itself, run a subscription inside the limit its payer
+ * set, withdraw, and audit the books. Two attesters must agree, and one of
+ * them tries to cheat.
+ */
+export async function demo(c: Context): Promise<void> {
+  const network = c.network;
+  if (!network.friendbotUrl) throw new UsageError('the demo needs a test network with a faucet');
+  const xlm = c.token('XLM');
+  const say = (line = '') => c.out(line);
+  const step = (title: string) => say(`\n== ${title}`);
+  const xlmOf = (units: bigint) => c.show(units, xlm);
+
+  step('Keys');
+  const names = ['admin', 'attester-a', 'attester-b', 'merchant', 'customer', 'partner'] as const;
+  const keys = {} as Record<(typeof names)[number], Keypair>;
+  for (const name of names) {
+    keys[name] = c.hasKey(`demo-${name}`) ? c.loadKey(`demo-${name}`) : c.newKey(`demo-${name}`);
+  }
+  await Promise.all(names.map((name) => fundWithFriendbot(network, keys[name].publicKey())));
+  for (const name of names) say(`${name.padEnd(11)} ${keys[name].publicKey()}`);
+
+  step('Deploy: two attesters, both must agree, 1% fee on invoices');
+  const wasm = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'wasm', 'berth.wasm'));
+  const { wasmHash } = await uploadWasm({ network, deployer: keys.admin, wasm });
+  const deployed = await deployBerth({
+    network,
+    deployer: keys.admin,
+    wasmHash,
+    admin: keys.admin.publicKey(),
+    attesters: [keys['attester-a'].publicKey(), keys['attester-b'].publicKey()],
+    config: { threshold: 2, fee_bps: 100 },
+  });
+  c.saveConfig(deployed.contractId);
+  const berth = new Berth({ contractId: deployed.contractId, network });
+  say(`contract ${deployed.contractId}`);
+  say(c.tx(deployed.hash));
+
+  const attesterA = new Attester({ berth: berth.as(keys['attester-a']) });
+  const attesterB = new Attester({ berth: berth.as(keys['attester-b']) });
+  /** Lets both attesters report until `count` new deposits are settled. */
+  const attestAll = async (count: number) => {
+    let credited = 0;
+    for (let tries = 0; tries < 20 && credited < count; tries += 1) {
+      const a = await attesterA.round();
+      const b = await attesterB.round();
+      credited += a.credited + b.credited;
+      if (a.recorded > 0) say(`attester A reported ${a.recorded}: one of two, nothing credited yet`);
+      if (b.credited > 0) say(`attester B agreed on ${b.credited}: credited`);
+      if (credited < count) await new Promise((resolve) => setTimeout(resolve, 2000));
+    }
+    if (credited < count) throw new Error('the deposit did not show up in the ledger events in time');
+  };
+
+  step('The merchant opens an account');
+  const merchant = berth.as(keys.merchant);
+  const account = (await merchant.openAccount()).value;
+  const address = berth.addressOf(account);
+  say(`account ${account}, deposit address:`);
+  say(address);
+
+  step('A customer pays 25 XLM to that address with an ordinary transfer');
+  const paid = await payToAddress({
+    network,
+    signer: keys.customer,
+    token: xlm,
+    to: address,
+    amount: toUnits('25'),
+  });
+  say(c.tx(paid));
+  say(`balance before any attester has looked: ${xlmOf(await berth.balance(account, xlm))}`);
+  await attestAll(1);
+  say(`balance now: ${xlmOf(await berth.balance(account, xlm))}`);
+
+  step('An invoice for 10 XLM, paid in two parts');
+  const invoice = (
+    await merchant.createInvoice({ merchant: account, token: xlm, amount: toUnits('10'), memo: 'order 1001' })
+  ).value;
+  say(`invoice address:`);
+  say(invoice.address);
+  await payToAddress({
+    network,
+    signer: keys.customer,
+    token: xlm,
+    to: invoice.address,
+    amount: toUnits('4'),
+  });
+  await attestAll(1);
+  let state = (await berth.invoice(invoice.id))!;
+  say(`after 4 XLM: ${InvoiceStatus[state.status]}, received ${xlmOf(state.received)}`);
+  await payToAddress({
+    network,
+    signer: keys.customer,
+    token: xlm,
+    to: invoice.address,
+    amount: toUnits('6'),
+  });
+  await attestAll(1);
+  state = (await berth.invoice(invoice.id))!;
+  say(`after 6 more: ${InvoiceStatus[state.status]}`);
+  say(
+    `merchant balance ${xlmOf(await berth.balance(account, xlm))}, fee account ${xlmOf(await berth.balance(0n, xlm))}`,
+  );
+
+  step('The customer pays the settled invoice again by mistake; the merchant refunds it');
+  await payToAddress({
+    network,
+    signer: keys.customer,
+    token: xlm,
+    to: invoice.address,
+    amount: toUnits('3'),
+  });
+  await attestAll(1);
+  say(`held for the invoice: ${xlmOf((await berth.invoice(invoice.id))!.escrow)}`);
+  const refund = await merchant.refundInvoice(invoice.id, keys.customer.publicKey(), toUnits('3'));
+  say(`refunded to the customer`);
+  say(c.tx(refund.hash));
+
+  step('The merchant shares income: 20% of everything that comes in goes to a partner');
+  const partnerAccount = (await berth.as(keys.partner).openAccount()).value;
+  const ruled = await merchant.setRule(account, { shares: [{ to: partnerAccount, percent: 20 }] });
+  say(c.tx(ruled.hash));
+
+  step('An exact invoice for 5 XLM: the customer sends 8, the extra 3 come back by themselves');
+  const exact = (
+    await merchant.createInvoice({
+      merchant: account,
+      token: xlm,
+      amount: toUnits('5'),
+      memo: 'order 1002',
+      refundExcess: true,
+    })
+  ).value;
+  const merchantBefore = await berth.balance(account, xlm);
+  const customerBefore = await tokenBalance(network, xlm, keys.customer.publicKey());
+  await payToAddress({ network, signer: keys.customer, token: xlm, to: exact.address, amount: toUnits('8') });
+  await attestAll(1);
+  const spent = customerBefore - (await tokenBalance(network, xlm, keys.customer.publicKey()));
+  say(
+    `invoice ${InvoiceStatus[(await berth.invoice(exact.id))!.status]}, nothing left in escrow: ${(await berth.invoice(exact.id))!.escrow === 0n}`,
+  );
+  say(`the customer is out ${xlmOf(spent)} (5 plus the network fee), not 8`);
+  say(
+    `of the 4.95 XLM after the 1% fee, the merchant kept ${xlmOf((await berth.balance(account, xlm)) - merchantBefore)} ` +
+      `and the partner got ${xlmOf(await berth.balance(partnerAccount, xlm))}`,
+  );
+
+  step('A subscription: the customer allows at most 2 XLM a day, 5 XLM in all');
+  const customer = berth.as(keys.customer);
+  const customerAccount = (await customer.openAccount()).value;
+  await customer.deposit(customerAccount, xlm, toUnits('10'));
+  const number = (
+    await customer.subscribe({
+      payer: customerAccount,
+      merchant: account,
+      token: xlm,
+      limit: toUnits('2'),
+      periodSeconds: 86_400,
+      maxTotal: toUnits('5'),
+    })
+  ).value;
+  say(`subscription ${customerAccount}/${number}`);
+  const charged = await merchant.charge(customerAccount, number, toUnits('1.5'));
+  say(`the merchant charges 1.5 XLM with no signature from the customer`);
+  say(c.tx(charged.hash));
+  try {
+    await merchant.charge(customerAccount, number, toUnits('1'));
+    throw new Error('a charge above the limit went through');
+  } catch (error) {
+    if (!(error instanceof BerthError)) throw error;
+    say(`one more XLM today would pass the limit and is refused: ${error.errorName}`);
+  }
+  say(`still chargeable today: ${xlmOf(await berth.chargeable(customerAccount, number))}`);
+  await customer.cancelSubscription(customerAccount, number);
+  try {
+    await merchant.charge(customerAccount, number, toUnits('0.1'));
+    throw new Error('a charge after cancelling went through');
+  } catch (error) {
+    if (!(error instanceof BerthError)) throw error;
+    say(`the customer cancels, and the next charge is refused: ${error.errorName}`);
+  }
+
+  step('One attester lies: it reports 1,000 XLM that never arrived');
+  const scan = await scanDeposits({ rpcUrl: network.rpcUrl, contractId: berth.contractId });
+  const real = scan.deposits[0]!;
+  const lie = {
+    ...toClaim(real),
+    event: { ...toClaim(real).event, event_index: 99 },
+    amount: toUnits('1000'),
+  };
+  const before = await berth.balance(account, xlm);
+  await berth.as(keys['attester-a']).attest(lie);
+  say(`approvals for the false claim: ${(await berth.approvals(lie)).length} of 2`);
+  say(`merchant balance unchanged: ${(await berth.balance(account, xlm)) === before}`);
+  try {
+    await berth.as(keys.customer).attest(lie);
+  } catch (error) {
+    if (!(error instanceof BerthError)) throw error;
+    say(`and a key that is not an attester is refused: ${error.errorName}`);
+  }
+
+  step('The merchant withdraws 30 XLM to its own wallet');
+  const withdrawn = await merchant.withdraw(account, xlm, keys.merchant.publicKey(), toUnits('30'));
+  say(c.tx(withdrawn.hash));
+  say(`left in the account: ${xlmOf(await berth.balance(account, xlm))}`);
+
+  step('Audit: the books against the ledger, using no key');
+  const report = await audit({ berth, tokens: [xlm] });
+  const book = report.books[0]!;
+  say(
+    `${report.deposits.length} deposits on the ledger, ${report.deposits.filter((d) => d.verdict === 'credited').length} credited exactly as paid`,
+  );
+  say(`contract holds ${xlmOf(book.held)}, owes ${xlmOf(book.owed)}`);
+  for (const problem of report.problems) say(`PROBLEM: ${problem}`);
+  say(report.ok ? 'OK: nothing contradicts the ledger' : 'FAILED');
+  if (!report.ok) process.exitCode = 2;
+
+  say(`\nThe deployment is saved in ${c.dir}/config.json. Try:`);
+  say(`  berth info`);
+  say(`  berth deposits`);
+  say(`  berth account show ${account}`);
+  say(`  berth rule show ${account}`);
+  say(`  berth subscription show ${customerAccount} ${number}`);
+}
