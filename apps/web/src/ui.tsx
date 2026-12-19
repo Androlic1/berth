@@ -161,9 +161,18 @@ export function Copy(props: { text: string; label?: string }) {
       className="copy"
       title="Copy"
       onClick={() => {
-        void navigator.clipboard?.writeText(props.text);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1200);
+        // The browser may refuse, for example without permission or focus.
+        // Then nothing was copied and the button must not say it was.
+        void (async () => {
+          try {
+            if (!navigator.clipboard) return;
+            await navigator.clipboard.writeText(props.text);
+            setCopied(true);
+            setTimeout(() => setCopied(false), 1200);
+          } catch {
+            // Left as it is; the text is on the page to select by hand.
+          }
+        })();
       }}
     >
       {copied ? 'copied' : (props.label ?? 'copy')}

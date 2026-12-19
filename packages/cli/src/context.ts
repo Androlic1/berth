@@ -165,7 +165,10 @@ export class Context {
     let units: bigint;
     try {
       units = toUnits(value, this.decimals);
-    } catch {
+    } catch (error) {
+      if (String((error as Error).message).startsWith('too large')) {
+        throw new UsageError(`the amount is too large: ${value}`);
+      }
       throw new UsageError(`not an amount: ${value}`);
     }
     if (units <= 0n) throw new UsageError('the amount must be greater than zero');

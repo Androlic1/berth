@@ -20,7 +20,15 @@ import {
 } from '@berth/sdk';
 import { Attester, audit } from '../src/index.js';
 import { fileStore } from '../src/file.js';
-import { TOKEN, BERTH, creditedEvent, eventId, fakeRpc, transferEvent } from '../../sdk/test/fixtures.js';
+import {
+  TOKEN,
+  BERTH,
+  creditedEvent,
+  depositedEvent,
+  eventId,
+  fakeRpc,
+  transferEvent,
+} from '../../sdk/test/fixtures.js';
 
 const key = (event: EventRef) => `${Buffer.from(event.tx_hash).toString('hex')}:${event.event_index}`;
 const fail = (code: number) => new BerthError(code, errorName(code));
@@ -189,7 +197,7 @@ test('a direct deposit is not reported', async () => {
   const rpc = fakeRpc(
     [
       transferEvent({ amount: 40n, txHash: tx, index: 0 }),
-      creditedEvent({ amount: 40n, source: 0, txHash: tx, index: 1 }),
+      depositedEvent({ amount: 40n, txHash: tx, index: 1 }),
     ],
     1500,
   );

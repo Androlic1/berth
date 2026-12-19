@@ -4,7 +4,7 @@ import { basicNodeSigner } from '@stellar/stellar-sdk/contract';
 import { Client, type Config } from './bindings.js';
 import { rethrow } from './errors.js';
 import { HOUSE_ACCOUNT } from './ids.js';
-import type { Network } from './networks.js';
+import { rpcServer, type Network } from './networks.js';
 
 /** Settings that suit a single operator: one attester, instant credit. */
 export const DEFAULT_CONFIG: Config = {
@@ -67,7 +67,7 @@ export async function uploadWasm(options: {
   wasm: Uint8Array;
 }): Promise<{ wasmHash: string; hash: string }> {
   const { network, deployer } = options;
-  const server = new rpc.Server(network.rpcUrl);
+  const server = rpcServer(network);
   const source = await server.getAccount(deployer.publicKey());
   const tx = new TransactionBuilder(source, {
     fee: '10000000',
@@ -94,5 +94,5 @@ export async function uploadWasm(options: {
 
 /** The number of the most recent closed ledger. */
 export async function latestLedger(network: Network): Promise<number> {
-  return (await new rpc.Server(network.rpcUrl).getLatestLedger()).sequence;
+  return (await rpcServer(network).getLatestLedger()).sequence;
 }

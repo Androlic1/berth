@@ -63,8 +63,11 @@ amount, and refused with `NotBacked` otherwise.
 `deposit` transfers tokens to the contract, which also produces a transfer event to the contract's address, without
 an id. If an attester reported that event the amount would be claimed twice. The solvency check would refuse it
 unless other uncredited deposits happened to be waiting, in which case it could take their place. So the scanner
-(`scanDeposits`) reads the contract's own `credited` events with source 0 alongside the transfers and removes, per
-transaction and operation, one matching transfer for each. Those are returned separately as `direct` and never
+(`scanDeposits`) reads the contract's own `deposited` events alongside the transfers and removes, per
+transaction and operation, one matching transfer for each. `deposit` publishes `deposited` every time, whether
+the money went to an account or into an invoice. An earlier version went by `credited` with source 0, which a
+payment into an invoice does not publish, so that transfer would have been reported for the house account. When the
+asset's issuer deposits, the asset reports a mint instead of a transfer; the scanner sets that aside the same way. Those are returned separately as `direct` and never
 attested. The audit shows them as "through the contract".
 
 ## Where unmatched money goes
@@ -96,6 +99,72 @@ trust more than the attesters who make it. The merchant's
 owner moves escrow of a closed invoice with `refund_invoice` (to any address) or `sweep_invoice` (to the merchant,
 minus the fee).
 
+### Exact invoices
+
+An invoice created with `refund_excess` keeps what it asked for and nothing else. When a payment settles it, the
+escrow left over goes back in the same call; when a payment reaches it after it closed, the whole payment goes
+back. Back means: to the wallet the transfer came from for an attested deposit, to the caller for a direct
+`deposit`, to the paying account for a payment made inside the contract.
+
+For that the contract has to know the sender of an attested deposit, so the sender is part of the claim. Attesters
+who disagree about it do not reach the threshold, exactly as with the amount. A mint has no sender; then, and
+whenever the token refuses the transfer back, the money stays in the invoice's escrow and the merchant refunds it
+by hand as with an ordinary invoice. Nothing is lost by trying.
+
+The return is a real token transfer out of the contract, so it lowers liabilities by the same amount, and only
+after the token has accepted it.
+
+## Rules for incoming money
+
+A rule belongs to an account and says what happens to its income: up to eight shares, each a number of basis
+points for another account, and optionally an address outside the contract that receives what is left.
+
+Income is a direct deposit, an attested deposit, the proceeds of an invoice after the fee, and a subscription
+charge. A transfer between accounts is not income, and neither is a share received through someone else's rule.
+The second exclusion is what makes loops impossible: a rule is applied once, at the point where money enters an
+account from outside it, and its outputs are plain credits.
+
+Shares are computed from the full amount and rounded down; the remainder stays with the account or is forwarded.
+A rule is checked when it is set: no share to itself, to an invoice or to an account that does not exist, no
+account twice, at most 100% in all, and no forward to the contract itself. Forwarding uses the token's
+`try_transfer`. If the token or the receiver refuses, the money stays in the account and a `forward_failed` event
+says so; the deposit that brought it is credited regardless, so a bad forward address can never block a payer.
+`set_owner` clears the rule, since it expressed the previous owner's wishes.
+
+## Subscriptions
+
+A subscription is a standing permission with bounds, stored under the paying account and numbered from 1. The
+payer's owner creates it with the merchant account, the token, the most that may be taken per period, the length
+of a period in seconds, and optionally a total and an end time. From then on the owner of the merchant account
+calls `charge` with any amount that fits.
+
+Periods are counted from the moment of subscribing and are not calendar months: the n-th period starts n periods
+after the start. A charge first moves the subscription to the current period, which resets what was taken, then
+checks the period limit, the total and the end time, then the payer's balance. What was not taken in one period is
+gone; there is no carry-over, so a merchant that was offline for three periods cannot take three limits at once.
+
+The charge is income for the merchant, so the fee is taken from it as from a settled invoice and the merchant's
+rule applies to the rest. Either owner can cancel. The subscription records the owner who agreed to it and how
+many times the account had changed hands by then, and is dead once either differs, for the same reason
+allowances are. The merchant side is not pinned: whoever owns the merchant account charges, so a merchant who
+hands the account over hands over its subscribers with it. `chargeable` returns what a charge could take now, so a merchant can ask before it tries.
+
+Compared with an allowance: an allowance is one amount with an expiry and a spender who may send it anywhere. A
+subscription renews by itself, is bounded per period, and can only pay the one merchant account it names.
+
+## Notices
+
+The notifier reads the contract's events from a cursor, turns each into a JSON notice and posts it to one address.
+Each post carries `berth-signature: t=<unix seconds>,v1=<HMAC-SHA256 of "t.body" with the shared secret>` and
+`berth-delivery: <event id>`. The receiver recomputes the signature over the raw body and refuses old timestamps.
+
+The queue and the cursor are saved before anything is posted, so a crash between reading and posting repeats a
+notice instead of losing it. A failed post is tried again after 10 seconds, then 20, 40 and so on up to an hour,
+thirty times in all, which is about a day. Each try is signed with the time of that try. Delivery is therefore at least once, and the event id lets the receiver drop repeats. One
+receiver that is down does not hold up reading: events keep being queued in order. A round in which the events
+cannot be read still delivers what is queued. If the saved cursor is older than what the RPC keeps, reading starts
+again from the oldest ledger it has and the gap is logged, since nothing can recover those events.
+
 ## Storage
 
 | Key                                 | Kind       | Lifetime                                      |
@@ -110,6 +179,9 @@ minus the fee).
 | Rejected(claim hash)                | persistent | same                                          |
 | Invoice(id)                         | persistent | same                                          |
 | Allowance(id, spender, token)       | persistent | same, and it carries its own expiry ledger    |
+| Rule(account)                       | persistent | same                                          |
+| SubscriptionCount(account)          | persistent | same                                          |
+| Subscription(account, number)       | persistent | same                                          |
 | Approvals(claim hash)               | temporary  | one day; a claim that stalls is reported anew |
 
 Persistent entries that expire are archived, not deleted, and can be restored. An operator of a long-lived
@@ -119,41 +191,48 @@ first.
 
 ## Errors
 
-| Code | Name                | Meaning                                                               |
-| ---- | ------------------- | --------------------------------------------------------------------- |
-| 1    | Paused              | The contract is paused by its admin                                   |
-| 2    | InvalidAmount       | An amount was zero or negative                                        |
-| 3    | InvalidConfig       | Threshold, fee or attester list not acceptable                        |
-| 4    | AccountNotFound     | No account with this id                                               |
-| 5    | InsufficientBalance | The account does not hold enough                                      |
-| 6    | NotAttester         | The caller is not on the attester list                                |
-| 7    | ConflictingReceipt  | A different claim was already accepted for this event                 |
-| 8    | ClaimRejected       | The claim was vetoed                                                  |
-| 9    | NotBacked           | Crediting would make liabilities exceed holdings                      |
-| 10   | ReceiptNotFound     | No receipt for this event                                             |
-| 11   | ReceiptNotPending   | The receipt is not in the challenge window                            |
-| 12   | NotMature           | The challenge window has not passed                                   |
-| 13   | InvoiceNotFound     | No invoice with this id                                               |
-| 14   | InvoiceOpen         | The invoice is open, its escrow cannot be moved                       |
-| 15   | InvoiceClosed       | The invoice is not open                                               |
-| 16   | InsufficientEscrow  | The invoice does not hold that much                                   |
-| 17   | AllowanceExceeded   | The allowance is missing, expired or too small                        |
-| 18   | RegistrationClosed  | Reserved, not returned: a closed deployment asks for the admin's key  |
-| 19   | NoPendingAdmin      | No admin handover is waiting                                          |
-| 20   | EventFromFuture     | The claim names a ledger that has not closed                          |
-| 21   | InvalidId           | An account id was given where an invoice id is needed, or the reverse |
-| 22   | InvalidExpiry       | The invoice expiry is not in the future                               |
-| 23   | WrongToken          | The invoice is denominated in a different token                       |
-| 24   | ClaimNotRejected    | Nothing to reinstate                                                  |
-| 25   | OutOfIds            | The account limit or the account's invoice numbers are used up        |
+| Code | Name                 | Meaning                                                                |
+| ---- | -------------------- | ---------------------------------------------------------------------- |
+| 1    | Paused               | The contract is paused by its admin                                    |
+| 2    | InvalidAmount        | An amount was zero or negative                                         |
+| 3    | InvalidConfig        | Threshold, fee or attester list not acceptable                         |
+| 4    | AccountNotFound      | No account with this id                                                |
+| 5    | InsufficientBalance  | The account does not hold enough                                       |
+| 6    | NotAttester          | The caller is not on the attester list                                 |
+| 7    | ConflictingReceipt   | A different claim was already accepted for this event                  |
+| 8    | ClaimRejected        | The claim was vetoed                                                   |
+| 9    | NotBacked            | Crediting would make liabilities exceed holdings                       |
+| 10   | ReceiptNotFound      | No receipt for this event                                              |
+| 11   | ReceiptNotPending    | The receipt is not in the challenge window                             |
+| 12   | NotMature            | The challenge window has not passed                                    |
+| 13   | InvoiceNotFound      | No invoice with this id                                                |
+| 14   | InvoiceOpen          | The invoice is open, its escrow cannot be moved                        |
+| 15   | InvoiceClosed        | The invoice is not open                                                |
+| 16   | InsufficientEscrow   | The invoice does not hold that much                                    |
+| 17   | AllowanceExceeded    | The allowance is missing, expired or too small                         |
+| 18   | RegistrationClosed   | Reserved, not returned: a closed deployment asks for the admin's key   |
+| 19   | NoPendingAdmin       | No admin handover is waiting                                           |
+| 20   | EventFromFuture      | The claim names a ledger that has not closed                           |
+| 21   | InvalidId            | An account id was given where an invoice id is needed, or the reverse  |
+| 22   | InvalidExpiry        | The invoice expiry is not in the future                                |
+| 23   | WrongToken           | The invoice is denominated in a different token                        |
+| 24   | ClaimNotRejected     | Nothing to reinstate                                                   |
+| 25   | OutOfIds             | The account limit or the account's invoice numbers are used up         |
+| 26   | InvalidRule          | Shares over 100%, to itself, to an invoice, repeated, or an empty rule |
+| 27   | SubscriptionNotFound | No subscription with this number under this account                    |
+| 28   | SubscriptionEnded    | Cancelled, expired, or the paying account changed owner                |
+| 29   | LimitExceeded        | The charge is above what is left of the period limit or the total      |
+| 30   | NotParty             | The caller owns neither the paying nor the merchant account            |
 
 ## Events
 
 Every state change publishes a typed event; the first topic is its name in snake case: `account_opened`,
-`owner_changed`, `credited` (with a source: 0 direct, 1 attested, 2 transfer, 3 invoice, 4 fee), `unmatched`,
+`owner_changed`, `deposited` (every call of `deposit`), `credited` (with a source: 0 direct, 1 attested, 2 transfer, 3 invoice, 4 fee, 5 share by a rule,
+6 subscription charge, 7 returned by an exact invoice), `unmatched`,
 `attested`, `receipt_pending`, `receipt_credited`, `receipt_rejected`, `claim_reinstated`, `withdrawn`,
 `transferred`, `approved`, `invoice_created`, `invoice_payment`, `invoice_paid`, `invoice_closed`,
-`invoice_refunded`, `invoice_swept`, `config_changed`, `attesters_changed`, `admin_changed`, `paused_changed`,
+`invoice_refunded`, `invoice_swept`, `invoice_returned`, `rule_set`, `rule_cleared`, `forwarded`,
+`forward_failed`, `subscribed`, `subscription_charged`, `subscription_cancelled`, `config_changed`, `attesters_changed`, `admin_changed`, `paused_changed`,
 `upgraded`.
 
 ## The attester
@@ -184,13 +263,15 @@ Step 2 is limited by how far back the RPC keeps events.
 
 ## Allowances
 
-An allowance records the owner who granted it and is honoured only while that address still owns the account, so
-handing an account over, or handing over the admin role for the house account, ends every allowance given before.
+An allowance records the owner who granted it and the account's `handovers` count at that moment, and is honoured
+only while both still match. Handing an account over therefore ends every allowance given before, and they stay
+ended if the account later returns to the same owner. The house account has no such count; its allowances are
+tied to the admin address.
 The spender chooses the destination, which makes an allowance a right to take, not only to pay.
 
 ## Fees
 
-The fee is `amount * fee_bps / 10000`, rounded down, taken on settlement and on `sweep_invoice`. `refund_invoice`
+The fee is `amount * fee_bps / 10000`, rounded down, taken on settlement, on `sweep_invoice` and on each subscription charge. `refund_invoice`
 takes none, since a refund normally goes back to the payer. A merchant can use that to avoid the fee by cancelling
 and refunding to themselves. Closing this would mean restricting where refunds may go, which the contract cannot
 judge, so the fee is documented as cooperative.
@@ -204,7 +285,23 @@ claim amount trapped instead of failing cleanly, and that the expiry event could
 being stored. Those are fixed and have tests. The fee and expiry behaviour above were also raised and are
 described here as they are.
 
-A load test on testnet came after the review; the README describes it. It found that shared id counters made
+A second review after the rules, exact invoices, subscriptions and the notifier were added looked at the whole
+system. It again could not break the books, the limits, the authorisations, the rules or the storage lifetimes.
+It found that a payment into an invoice through `deposit` was offered to the attesters again, that the notifier
+stalled on a cursor older than the RPC's history and dropped notices after hours instead of a day, that a token
+whose `transfer` returns a value was paid out but still counted as owed, that an allowance or subscription
+revived when an account returned to an earlier owner, and that subscription charges paid no fee. Those are fixed
+and have tests. Running the fixed code on testnet then showed that the scanner did not ask the RPC for the new
+`deposited` event, which the unit tests could not see because their fake RPC ignored filters; the fake now
+filters as the real one does.
+
+A third pass looked only at those fixes. It could not break the contract. It found that a deposit by an asset's
+issuer, which the asset reports as a mint, was still offered to the attesters, that the scanner could spin on an
+RPC that returns the same cursor, and several races in the paid-API example's own counting. Those are fixed. It
+also noted that `Account`, `Allowance` and `Subscription` gained a field, so this version must be deployed fresh:
+entries stored by an older deployment would not decode after `upgrade`.
+
+A load test on testnet came after the first review; the README describes it. It found that shared id counters made
 concurrent creations fail and that the SDK mishandled a transaction that failed on the ledger. Both are fixed.
 
 ## What was left out on purpose
@@ -213,5 +310,7 @@ concurrent creations fail and that the SDK mishandled a transaction that failed 
   cannot read ledger events or transaction results, so there is nothing to verify a proof against.
 - Bonded attesters with slashing. The challenge window and the public audit give detection; economic punishment
   needs a token and governance that do not belong in this size of project.
+- Carry-over of unused subscription limit, and calendar months. Both make the most a payer can lose in one moment
+  harder to state. With fixed periods and no carry-over it is one sentence: at most the limit per period.
 - Automatic refunds of unmatched deposits to the sender. A sender can be a contract or an exchange hot wallet that
   cannot receive refunds sensibly, so the decision stays with the operator.

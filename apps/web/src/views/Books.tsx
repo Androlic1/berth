@@ -78,60 +78,62 @@ export function Books({ snap }: ViewProps) {
           <span className="bar-pending" style={{ width: share(pending) }} />
           <span className="bar-surplus" style={{ width: share(book.surplus) }} />
         </div>
-        <table className="ledger">
-          <tbody>
-            <tr>
-              <td>
-                <i className="dot bar-accounts" /> Account balances
-              </td>
-              <td className="mono num">{xlm(accounts)}</td>
-              <td>{snap.accounts.length} accounts, including the house account</td>
-            </tr>
-            <tr>
-              <td>
-                <i className="dot bar-escrow" /> Held by invoices
-              </td>
-              <td className="mono num">{xlm(escrow)}</td>
-              <td>part payments, overpayments and late payments; {openInvoices} open</td>
-            </tr>
-            <tr>
-              <td>
-                <i className="dot bar-pending" /> Waiting in the challenge window
-              </td>
-              <td className="mono num">{xlm(pending)}</td>
-              <td>accepted, not spendable yet</td>
-            </tr>
-            <tr className="total">
-              <td>Owed, added up here</td>
-              <td className="mono num">{xlm(explained)}</td>
-              <td>
-                {explained === book.owed ? (
-                  <Chip tone="ok">equals what the contract reports</Chip>
-                ) : (
-                  <Chip tone="wait">contract reports {xlm(book.owed)}, a moment behind</Chip>
-                )}
-              </td>
-            </tr>
-            <tr>
-              <td>
-                <i className="dot bar-surplus" /> Not credited to anyone
-              </td>
-              <td className="mono num">{xlm(book.surplus)}</td>
-              <td>
-                {book.surplus === 0n
-                  ? 'nothing'
-                  : book.unreported === book.surplus
-                    ? 'deposits on the ledger that attesters have not reported, or the operator rejected'
-                    : `${xlm(book.unreported)} of it are deposits not credited yet`}
-              </td>
-            </tr>
-            <tr className="total">
-              <td>Held, according to the token</td>
-              <td className="mono num">{xlm(book.held)}</td>
-              <td />
-            </tr>
-          </tbody>
-        </table>
+        <div className="table-wrap">
+          <table className="ledger">
+            <tbody>
+              <tr>
+                <td>
+                  <i className="dot bar-accounts" /> Account balances
+                </td>
+                <td className="mono num">{xlm(accounts)}</td>
+                <td>{snap.accounts.length} accounts, including the house account</td>
+              </tr>
+              <tr>
+                <td>
+                  <i className="dot bar-escrow" /> Held by invoices
+                </td>
+                <td className="mono num">{xlm(escrow)}</td>
+                <td>part payments, overpayments and late payments; {openInvoices} open</td>
+              </tr>
+              <tr>
+                <td>
+                  <i className="dot bar-pending" /> Waiting in the challenge window
+                </td>
+                <td className="mono num">{xlm(pending)}</td>
+                <td>accepted, not spendable yet</td>
+              </tr>
+              <tr className="total">
+                <td>Owed, added up here</td>
+                <td className="mono num">{xlm(explained)}</td>
+                <td>
+                  {explained === book.owed ? (
+                    <Chip tone="ok">equals what the contract reports</Chip>
+                  ) : (
+                    <Chip tone="wait">contract reports {xlm(book.owed)}, a moment behind</Chip>
+                  )}
+                </td>
+              </tr>
+              <tr>
+                <td>
+                  <i className="dot bar-surplus" /> Not credited to anyone
+                </td>
+                <td className="mono num">{xlm(book.surplus)}</td>
+                <td>
+                  {book.surplus === 0n
+                    ? 'nothing'
+                    : book.unreported === book.surplus
+                      ? 'deposits on the ledger that attesters have not reported, or the operator rejected'
+                      : `${xlm(book.unreported)} of it are deposits not credited yet`}
+                </td>
+              </tr>
+              <tr className="total">
+                <td>Held, according to the token</td>
+                <td className="mono num">{xlm(book.held)}</td>
+                <td />
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </Panel>
     </div>
   );

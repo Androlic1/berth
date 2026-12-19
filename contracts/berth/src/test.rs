@@ -8,8 +8,8 @@ use soroban_sdk::{
 };
 
 use crate::{
-    Account, AttestOutcome, Claim, Config, DataKey, Error, EventRef, InvoiceStatus, ReceiptStatus,
-    Rule, Share, Terms, Berth, BerthClient, HOUSE_ACCOUNT, INVOICE_FLAG, MAX_ACCOUNT_ID,
+    Account, AttestOutcome, Berth, BerthClient, Claim, Config, DataKey, Error, EventRef,
+    InvoiceStatus, ReceiptStatus, Rule, Share, Terms, HOUSE_ACCOUNT, INVOICE_FLAG, MAX_ACCOUNT_ID,
     MAX_INVOICE_NUMBER,
 };
 
@@ -175,7 +175,8 @@ fn accounts_get_sequential_ids_starting_at_one() {
         f.berth.account(&first),
         Some(Account {
             owner,
-            created_ledger: 1_000
+            created_ledger: 1_000,
+            handovers: 0,
         })
     );
     assert_eq!(f.berth.account(&3), None);
@@ -2228,4 +2229,133 @@ fn a_subscription_charge_is_income_for_the_merchant() {
     assert_eq!(f.berth.balance(&merchant, &f.token), 450);
     assert_eq!(f.berth.balance(&platform, &f.token), 50);
     assert_eq!(f.berth.liabilities(&f.token), 1_000);
+}
+
+/// A token whose `transfer` answers with a value, as tokens modelled on
+/// other chains do.
+mod odd {
+    use soroban_sdk::{contract, contractimpl, contracttype, Address, Env, MuxedAddress};
+    #[contracttype]
+    enum Key {
+        Balance(Address),
+    }
+    #[contract]
+    pub struct OddToken;
+    #[contractimpl]
+    impl OddToken {
+        pub fn mint(env: Env, to: Address, amount: i128) {
+            let key = Key::Balance(to);
+            let now: i128 = env.storage().persistent().get(&key).unwrap_or(0);
+            env.storage().persistent().set(&key, &(now + amount));
+        }
+        pub fn balance(env: Env, id: Address) -> i128 {
+            env.storage()
+                .persistent()
+                .get(&Key::Balance(id))
+                .unwrap_or(0)
+        }
+        // returns bool like an ERC-20
+        pub fn transfer(env: Env, from: Address, to: MuxedAddress, amount: i128) -> bool {
+            let to = to.address();
+            let have = Self::balance(env.clone(), from.clone());
+            assert!(have >= amount);
+            env.storage()
+                .persistent()
+                .set(&Key::Balance(from), &(have - amount));
+            Self::mint(env, to, amount);
+            true
+        }
+    }
+}
+
+#[test]
+fn a_token_whose_transfer_returns_a_value_is_still_accounted_for() {
+    let mut f = Fixture::new(config(1), 1);
+    let odd_id = f.env.register(odd::OddToken, ());
+    let odd = odd::OddTokenClient::new(&f.env, &odd_id);
+    let (shop, _) = f.open();
+    let wallet = Address::generate(&f.env);
+    f.berth
+        .set_rule(&shop, &rule(&f.env, &[], Some(wallet.clone())));
+    odd.mint(&f.berth.address, &600);
+    let claim = f.claim(&odd_id, shop, 600);
+    f.berth.attest(&f.attester(0), &claim);
+    // The money left, and the books say so.
+    assert_eq!(odd.balance(&wallet), 600);
+    assert_eq!(f.berth.balance(&shop, &odd_id), 0);
+    assert_eq!(f.berth.liabilities(&odd_id), 0);
+    assert_eq!(odd.balance(&f.berth.address), 0);
+}
+
+#[test]
+fn what_an_owner_allowed_stays_dead_when_the_account_comes_back() {
+    let mut f = Fixture::new(config(1), 1);
+    let (payer, first_owner) = f.open();
+    let (shop, _) = f.open();
+    f.deposit(payer, 1_000);
+    let number = f.berth.subscribe(&payer, &terms(&f, shop, 100, 60, 0));
+    let spender = Address::generate(&f.env);
+    f.berth.approve(&payer, &spender, &f.token, &500, &2_000);
+
+    let other = Address::generate(&f.env);
+    f.berth.set_owner(&payer, &other);
+    assert_eq!(
+        f.berth.try_charge(&payer, &number, &10),
+        Err(Ok(Error::SubscriptionEnded))
+    );
+
+    // Back to the address that agreed to both. Neither comes back to life.
+    f.berth.set_owner(&payer, &first_owner);
+    assert_eq!(f.berth.account(&payer).unwrap().handovers, 2);
+    assert_eq!(
+        f.berth.try_charge(&payer, &number, &10),
+        Err(Ok(Error::SubscriptionEnded))
+    );
+    assert_eq!(f.berth.chargeable(&payer, &number), 0);
+    assert_eq!(
+        f.berth
+            .try_transfer_from(&spender, &payer, &shop, &f.token, &10),
+        Err(Ok(Error::AllowanceExceeded))
+    );
+    assert_eq!(f.berth.balance(&payer, &f.token), 1_000);
+}
+
+#[test]
+fn a_subscription_charge_pays_the_same_fee_as_an_invoice() {
+    let mut f = Fixture::new(
+        Config {
+            fee_bps: 250,
+            ..config(1)
+        },
+        1,
+    );
+    let (payer, _) = f.open();
+    let (shop, _) = f.open();
+    f.deposit(payer, 1_000);
+    let number = f.berth.subscribe(&payer, &terms(&f, shop, 400, 60, 0));
+    f.berth.charge(&payer, &number, &400);
+    assert_eq!(f.berth.balance(&payer, &f.token), 600);
+    assert_eq!(f.berth.balance(&shop, &f.token), 390);
+    assert_eq!(f.berth.balance(&HOUSE_ACCOUNT, &f.token), 10);
+}
+
+#[test]
+fn every_direct_deposit_says_so_whatever_it_pays_for() {
+    let f = Fixture::new(config(1), 1);
+    let (shop, _) = f.open();
+    let invoice = f
+        .berth
+        .create_invoice(&shop, &f.token, &100, &0, &f.memo(), &false);
+    let payer = Address::generate(&f.env);
+    f.fund(&payer, 300);
+    let said_so = |f: &Fixture| std::format!("{:?}", f.env.events().all()).contains("deposited");
+    f.berth.deposit(&payer, &shop, &f.token, &50);
+    assert!(said_so(&f));
+    // Into an invoice, which publishes no `credited` with source 0.
+    f.berth.deposit(&payer, &invoice, &f.token, &100);
+    assert!(said_so(&f));
+    assert_eq!(
+        f.berth.invoice(&invoice).unwrap().status,
+        InvoiceStatus::Paid
+    );
 }

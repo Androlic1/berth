@@ -47,7 +47,7 @@ export interface NotifierOptions {
   store?: NotifierStore;
   /** First ledger to read when there is no saved cursor. */
   startLedger?: number;
-  /** Deliveries after which a notice is dropped. Default 12, about a day. */
+  /** Deliveries after which a notice is dropped. Default 30, about a day. */
   maxAttempts?: number;
   log?: (line: string) => void;
   /** Replaces `fetch` for reading events, mainly for tests. */
@@ -66,6 +66,8 @@ export interface NotifierRound {
   waiting: number;
   /** Given up for good. */
   dropped: number;
+  /** Set when the events could not be read this round. */
+  readError?: string;
 }
 
 /** Events a merchant usually wants to hear about. */
@@ -217,27 +219,42 @@ export class Notifier {
   async round(now = Date.now()): Promise<NotifierRound> {
     const { options } = this;
     const result: NotifierRound = { read: 0, delivered: 0, failed: 0, waiting: 0, dropped: 0 };
-    const page = await scanContractEvents({
-      rpcUrl: options.rpcUrl,
-      contractId: options.contractId,
-      cursor: this.state.cursor,
-      startLedger: options.startLedger ?? 1,
-      fetch: options.fetch,
-    });
-    const types = options.types ?? DEFAULT_TYPES;
-    const all = types.includes('*');
+    const started = Date.now();
     const queue = [...this.state.queue];
-    for (const event of page.decoded) {
-      if (!all && !types.includes(event.name)) continue;
-      queue.push({ notice: toNotice(options.contractId, event), attempts: 0, notBefore: 0 });
-      result.read += 1;
+    let cursor = this.state.cursor;
+    try {
+      const page = await scanContractEvents({
+        rpcUrl: options.rpcUrl,
+        contractId: options.contractId,
+        cursor,
+        startLedger: options.startLedger ?? 1,
+        fetch: options.fetch,
+      });
+      if (page.skippedTo !== undefined && cursor !== undefined) {
+        this.log(
+          `GAP      the RPC no longer keeps events before ledger ${page.skippedTo}; ` +
+            'anything that happened between the last run and that ledger was not sent',
+        );
+      }
+      const types = options.types ?? DEFAULT_TYPES;
+      const all = types.includes('*');
+      for (const event of page.decoded) {
+        if (!all && !types.includes(event.name)) continue;
+        queue.push({ notice: toNotice(options.contractId, event), attempts: 0, notBefore: 0 });
+        result.read += 1;
+      }
+      cursor = page.cursor;
+    } catch (error) {
+      // Reading failed. What is already queued is still delivered.
+      result.readError = error instanceof Error ? error.message : String(error);
+      this.log(`read failed: ${result.readError}`);
     }
     // Saved before anything is posted: a crash now repeats a delivery, it
     // never loses one.
-    this.state = { cursor: page.cursor, queue };
+    this.state = { cursor, queue };
     this.save();
 
-    const maxAttempts = options.maxAttempts ?? 12;
+    const maxAttempts = options.maxAttempts ?? 30;
     const left: Queued[] = [];
     for (const item of queue) {
       if (item.notBefore > now) {
@@ -245,7 +262,9 @@ export class Notifier {
         result.waiting += 1;
         continue;
       }
-      const problem = await this.deliver(item.notice, now);
+      // Signed with the time of this post, not of the start of the round:
+      // a long round must not produce signatures a receiver finds too old.
+      const problem = await this.deliver(item.notice, now + (Date.now() - started));
       if (problem === undefined) {
         result.delivered += 1;
         this.log(`delivered ${item.notice.type} ${item.notice.id}`);
@@ -265,7 +284,7 @@ export class Notifier {
         `failed   ${item.notice.type} ${item.notice.id}: ${problem}, next try in ${Math.round(pause / 1000)} s`,
       );
     }
-    this.state = { cursor: page.cursor, queue: left };
+    this.state = { cursor, queue: left };
     this.save();
     return result;
   }
@@ -299,11 +318,13 @@ export class Notifier {
         this.log(`round failed: ${String(error)}`);
       }
       await new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, intervalMs);
-        signal?.addEventListener('abort', () => {
+        const wake = () => {
           clearTimeout(timer);
+          signal?.removeEventListener('abort', wake);
           resolve();
-        });
+        };
+        const timer = setTimeout(wake, intervalMs);
+        signal?.addEventListener('abort', wake, { once: true });
       });
     }
   }

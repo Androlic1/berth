@@ -114,6 +114,7 @@ impl Berth {
             &Account {
                 owner: owner.clone(),
                 created_ledger: env.ledger().sequence(),
+                handovers: 0,
             },
         );
         AccountOpened { id, owner }.publish(&env);
@@ -129,6 +130,8 @@ impl Berth {
         let mut account = storage::account(&env, id).ok_or(Error::AccountNotFound)?;
         account.owner.require_auth();
         account.owner = new_owner.clone();
+        // Everything the old owner allowed ends here, for good.
+        account.handovers = account.handovers.saturating_add(1);
         storage::set_account(&env, id, &account);
         // A rule is the old owner's instruction about incoming money. It
         // must not keep sending the new owner's income somewhere else.
@@ -167,6 +170,13 @@ impl Berth {
         let received = client.balance(&this) - before;
         positive(received)?;
         storage::set_liabilities(&env, &token, storage::liabilities(&env, &token) + received);
+        Deposited {
+            to,
+            token: token.clone(),
+            amount: received,
+            from: from.clone(),
+        }
+        .publish(&env);
         credit(
             &env,
             to,
@@ -425,6 +435,7 @@ impl Berth {
             &token,
             &Allowance {
                 owner,
+                handovers: handovers_of(&env, id),
                 amount,
                 expiration_ledger,
             },
@@ -459,6 +470,7 @@ impl Berth {
         let mut allowance =
             storage::allowance(&env, from, &spender, &token).ok_or(Error::AllowanceExceeded)?;
         if allowance.owner != owner_of(&env, from)?
+            || allowance.handovers != handovers_of(&env, from)
             || allowance.expiration_ledger < env.ledger().sequence()
             || allowance.amount < amount
         {
@@ -590,7 +602,7 @@ impl Berth {
         positive(amount).map_err(|_| Error::InsufficientEscrow)?;
         inv.escrow = 0;
         storage::set_invoice(&env, invoice, &inv);
-        let fee = settle(&env, inv.merchant, &inv.token, amount);
+        let fee = settle(&env, inv.merchant, &inv.token, amount, source::INVOICE);
         InvoiceSwept {
             invoice,
             amount,
@@ -684,6 +696,7 @@ impl Berth {
                 charged_in_period: 0,
                 charged_total: 0,
                 owner,
+                handovers: handovers_of(&env, payer),
                 active: true,
             },
         );
@@ -714,6 +727,7 @@ impl Berth {
         let now = env.ledger().timestamp();
         if !sub.active
             || sub.owner != owner_of(&env, payer)?
+            || sub.handovers != handovers_of(&env, payer)
             || (sub.expires_at != 0 && now > sub.expires_at)
         {
             return Err(Error::SubscriptionEnded);
@@ -741,7 +755,9 @@ impl Berth {
             amount,
         }
         .publish(&env);
-        income(&env, sub.merchant, &sub.token, amount, source::SUBSCRIPTION);
+        // The same fee as on a settled invoice, so billing through a
+        // subscription is not a way around it.
+        settle(&env, sub.merchant, &sub.token, amount, source::SUBSCRIPTION);
         Ok(())
     }
 
@@ -895,8 +911,6 @@ impl Berth {
         }
     }
 
-    /// The invoice as stored, except that an open invoice past its expiry
-    /// is reported as expired.
     /// The account's rule for incoming money, if it has one.
     pub fn rule(env: Env, id: u64) -> Option<Rule> {
         storage::rule(&env, id)
@@ -923,6 +937,8 @@ impl Berth {
         }
     }
 
+    /// The invoice as stored, except that an open invoice past its expiry
+    /// is reported as expired.
     pub fn invoice(env: Env, invoice: u64) -> Option<Invoice> {
         let mut inv = storage::invoice(&env, invoice)?;
         if is_overdue(&env, &inv) {
@@ -1040,6 +1056,12 @@ fn owner_of(env: &Env, id: u64) -> Result<Address, Error> {
     Ok(storage::account(env, id)
         .ok_or(Error::AccountNotFound)?
         .owner)
+}
+
+/// How many times an account has changed owner. The house account belongs
+/// to the admin and is not handed over this way.
+fn handovers_of(env: &Env, id: u64) -> u32 {
+    storage::account(env, id).map_or(0, |account| account.handovers)
 }
 
 fn load_invoice(env: &Env, invoice: u64) -> Result<Invoice, Error> {
@@ -1182,7 +1204,7 @@ fn pay_invoice(env: &Env, id: u64, mut inv: Invoice, amount: i128, payer: &Payer
     }
     storage::set_invoice(env, id, &inv);
     if settled {
-        let fee = settle(env, inv.merchant, &inv.token, inv.amount);
+        let fee = settle(env, inv.merchant, &inv.token, inv.amount, source::INVOICE);
         InvoicePaid {
             invoice: id,
             merchant: inv.merchant,
@@ -1226,7 +1248,9 @@ fn try_pay_out(env: &Env, token: &Address, to: &Address, amount: i128) -> bool {
         return false;
     }
     let sent = token::TokenClient::new(env, token).try_transfer(&this, to, &amount);
-    if !matches!(sent, Ok(Ok(()))) {
+    // The outer result says whether the call went through. A token whose
+    // `transfer` returns a value has still moved the money.
+    if sent.is_err() {
         return false;
     }
     storage::set_liabilities(env, token, storage::liabilities(env, token) - amount);
@@ -1336,7 +1360,7 @@ fn income(env: &Env, id: u64, token: &Address, amount: i128, src: u32) {
 
 /// Credits invoice proceeds to the merchant and the fee to the fee
 /// account. Returns the fee.
-fn settle(env: &Env, merchant: u64, token: &Address, amount: i128) -> i128 {
+fn settle(env: &Env, merchant: u64, token: &Address, amount: i128, src: u32) -> i128 {
     let config = storage::config(env);
     let fee = portion(amount, config.fee_bps);
     if fee > 0 {
@@ -1349,7 +1373,7 @@ fn settle(env: &Env, merchant: u64, token: &Address, amount: i128) -> i128 {
         }
         .publish(env);
     }
-    income(env, merchant, token, amount - fee, source::INVOICE);
+    income(env, merchant, token, amount - fee, src);
     fee
 }
 
@@ -1367,7 +1391,8 @@ fn roll_period(sub: &mut Subscription, now: u64) {
 /// payer's balance. 0 when it has ended.
 fn chargeable_now(env: &Env, payer: u64, sub: &Subscription) -> i128 {
     let now = env.ledger().timestamp();
-    let owner_ok = matches!(owner_of(env, payer), Ok(owner) if owner == sub.owner);
+    let owner_ok = matches!(owner_of(env, payer), Ok(owner) if owner == sub.owner)
+        && sub.handovers == handovers_of(env, payer);
     if !sub.active || !owner_ok || (sub.expires_at != 0 && now > sub.expires_at) {
         return 0;
     }

@@ -1,4 +1,4 @@
-// A load test against testnet: `npm run load`. Takes about ten minutes.
+// A load test against testnet: `npm run load`. Takes about twelve minutes.
 //
 // It deploys a fresh contract with three attesters, two of which must
 // agree, and then does at once what the demo does one step at a time:
@@ -31,6 +31,7 @@ import {
   fundWithFriendbot,
   nativeToken,
   payToAddress,
+  scanContractEvents,
   scanDeposits,
   toUnits,
   uploadWasm,
@@ -149,7 +150,8 @@ await Promise.all(
     const specs = [
       { amount: 1n },
       { amount: 3n },
-      { amount: toUnits('10') },
+      // Exact: whatever is paid beyond 10 XLM must come back to the payer.
+      { amount: toUnits('10'), refundExcess: true },
       { amount: toUnits('5'), expiresAt: nowSec + 90n },
       { amount: 199n },
     ];
@@ -161,6 +163,16 @@ await Promise.all(
   }),
 );
 log(`${accounts.length} accounts, ${invoices.length} invoices`);
+
+// ---- rules: one merchant shares its income, another sends it straight out --
+const firstOf = (m) => accounts.find((a) => a.owner === m).id;
+await Promise.all([
+  berth.as(keys[merchants[0]]).setRule(firstOf(merchants[0]), {
+    shares: [{ to: firstOf(merchants[1]), percent: 25 }],
+  }),
+  berth.as(keys[merchants[2]]).setRule(firstOf(merchants[2]), { forward: keys[merchants[2]].publicKey() }),
+]);
+log('rules set: one account shares 25%, one forwards everything to a wallet');
 if (new Set(invoices.map((i) => i.id)).size !== invoices.length) problem('two invoices share an id');
 
 // ---- payment waves ------------------------------------------------------
@@ -283,6 +295,53 @@ if (quiet < 3) problem('the attesters did not settle');
 if (totals.some((t) => t.errors > 0)) problem('an attester round threw');
 if (totals.some((t) => t.refused > 0)) problem('an attester gave up on a real deposit');
 
+// ---- subscriptions: four merchants charge one payer at the same time -----
+{
+  const payer = berth.as(keys.p1);
+  const account = (await payer.openAccount()).value;
+  accounts.push({ id: account, owner: 'p1' });
+  await payer.deposit(account, xlm, toUnits('5'));
+  const numbers = [];
+  for (const m of merchants) {
+    numbers.push(
+      (
+        await payer.subscribe({
+          payer: account,
+          merchant: firstOf(m),
+          token: xlm,
+          limit: toUnits('1'),
+          periodSeconds: 3600,
+        })
+      ).value,
+    );
+  }
+  // Each merchant tries to take 0.4 three times. The limit is 1, so the
+  // third must be refused, whatever the others are doing to the same balance.
+  let refused = 0;
+  const charged = await Promise.allSettled(
+    merchants.map(async (m, i) => {
+      for (let n = 0; n < 3; n += 1) {
+        try {
+          await berth.as(keys[m]).charge(account, numbers[i], toUnits('0.4'));
+        } catch (error) {
+          if (error.errorName !== 'LimitExceeded') throw error;
+          refused += 1;
+        }
+      }
+    }),
+  );
+  for (const r of charged) if (r.status === 'rejected') problem(`a charge failed: ${r.reason.message}`);
+  let taken = 0n;
+  for (const number of numbers) taken += (await berth.subscription(account, number)).charged_total;
+  const left = await berth.balance(account, xlm);
+  log(
+    `subscriptions: ${taken} taken by 4 merchants, ${refused} charges refused, ${left} left with the payer`,
+  );
+  if (refused !== merchants.length) problem(`${refused} charges were refused, expected ${merchants.length}`);
+  if (taken !== toUnits('3.2')) problem('subscriptions took something other than 8 x 0.4');
+  if (left !== toUnits('5') - taken) problem('the payer lost something other than what was charged');
+}
+
 // ---- an attester restarted with no memory has nothing left to do --------
 const fresh = new Attester({ berth: berth.as(keys.att1), log: () => {} });
 const again = await fresh.round();
@@ -335,6 +394,13 @@ for (const invoice of invoices) {
     problem(`invoice ${invoice.id} is covered but still open`);
   }
 }
+const returned = (await scanContractEvents({ rpcUrl: network.rpcUrl, contractId: berth.contractId })).decoded;
+const count = (name) => returned.filter((e) => e.name === name).length;
+log(
+  `rules and returns: ${count('invoice_returned')} overpayments returned, ${count('forwarded')} amounts forwarded, ` +
+    `${count('forward_failed')} forwards failed, ${returned.filter((e) => e.name === 'credited' && Number(e.data.source) === 5).length} shares credited`,
+);
+if (count('forward_failed') > 0) problem('a forward to an ordinary wallet failed');
 const owed = await berth.liabilities(xlm);
 const book = report.books[0];
 log(`invoices: ${JSON.stringify(statuses)}`);

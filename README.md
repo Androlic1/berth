@@ -6,12 +6,24 @@ A payer sends a plain token transfer from any wallet to a `W...` address. No mem
 account to create per customer. The money lands in one contract, is credited to the right account or invoice, and
 the contract's books can be checked against the ledger by anyone, without a key.
 
-Berth is for anyone who takes payments from many people on Stellar: exchanges and custodians that today rely on
-memos, merchants and payment processors that issue invoices, marketplaces, and agents that need a fresh address
-per job.
+On top of that one mechanism it does what a payments product needs:
 
-It consists of a Soroban contract, a TypeScript SDK, an attester service, a command line and a browser demo. All of
-it runs on testnet today.
+- **Several attesters must agree** before a deposit is credited, and the contract never credits more than it
+  holds. One attester that lies gets nowhere. The demo shows it trying.
+- **Anyone can audit the books** against the ledger, from a public web page or one command, with no key.
+- **Subscriptions the payer limits.** The customer signs once: at most this much per period. The merchant charges
+  without asking again, and the contract refuses anything above the limit.
+- **Income that splits itself.** An account can pass a share of everything it earns to partners, or send it
+  straight out to a wallet, in the transaction that credits it.
+- **Exact invoices.** An overpayment or a late payment goes back to its sender by itself.
+- **Signed notices to your server**, repeated until it answers.
+
+Berth is for anyone who takes payments from many people on Stellar: exchanges and custodians that today rely on
+memos, merchants and payment processors that issue invoices, marketplaces that share revenue, services that bill
+every month, and programs or AI agents that pay for an API per call inside a budget.
+
+It consists of a Soroban contract, a TypeScript SDK, an attester, an auditor and a notifier, a command line, a
+browser app and a paid-API example. All of it runs on testnet today.
 
 ## Try it
 
@@ -29,11 +41,13 @@ npm install
 npm run demo
 ```
 
-This creates five fresh keys, funds them from the testnet faucet, deploys a new Berth with two attesters, and runs
+This creates six fresh keys, funds them from the testnet faucet, deploys a new Berth with two attesters, and runs
 the whole product: a customer pays a deposit address with an ordinary transfer, both attesters report it, an
-invoice is paid in two parts and settles with a fee, a mistaken extra payment is held apart and refunded, one
-attester lies and gets nowhere, the merchant withdraws, and the books are audited against the ledger. Every step
-prints its transaction hash with an explorer link.
+invoice is paid in two parts and settles with a fee, a mistaken extra payment is held apart and refunded, the
+merchant starts sharing 20% of its income with a partner, an exact invoice returns an overpayment by itself, a
+subscription is charged inside the customer's limit and refused above it, one attester lies and gets nowhere, the
+merchant withdraws, and the books are audited against the ledger. Every step prints its transaction hash with an
+explorer link.
 
 **In a browser:**
 
@@ -42,9 +56,16 @@ npm run web
 ```
 
 Open the address it prints (http://localhost:5173) and press "Start the sandbox". The page creates its own keys,
-deploys its own copy of the contract in about twenty seconds, and lets you play merchant, customer, attester and
-operator. A list of six things to try is on the right. Nothing is preconfigured and no secret is needed: the keys
-are made in your browser and hold test XLM only.
+deploys its own copy of the contract in about half a minute, and lets you play merchant, customer, partner,
+attester and operator. A list of eight things to try is on the right. Nothing is preconfigured and no secret is
+needed: the keys are made in your browser and hold test XLM only.
+
+The same app has two pages that need no sandbox and work for any Berth contract on testnet. Both only read the
+public ledger:
+
+- `#/pay/<W address>` is the page a payer gets: what is due, a QR code, a button for the Freighter wallet, live
+  progress, and a receipt in which every payment is checked against the ledger.
+- `#/audit/<contract id>` runs the audit in the visitor's browser and shows the verdict.
 
 **By hand**, after either of the above or with any deployment:
 
@@ -59,21 +80,24 @@ npm run berth -- audit
 
 A reference deployment, created by `npm run demo` from the code in this repository:
 
-| What                   | Value                                                              |
-| ---------------------- | ------------------------------------------------------------------ |
-| Contract               | `CCFIL6TNXM7KFA6TT4LZNQTE3L7XFZVSYPFSIZV4FNRBOBFNJ2S5IFDZ`         |
-| Code hash              | `6422ae44100dde75bb1b2bda34bf430014478ca41c819befde893e703d703dd7` |
-| Deployment             | `0506429a8aa557b565f075efb7d2f6b10e312e8d43c5c4357769f6bba0186e72` |
-| Payment to a W address | `6c5b9d65e16eb66df3d11105c4c5e6251abd2657026619dd4b4e10783450aad0` |
-| Refund from an invoice | `e955653931d80148542fd09388369c827d0c52b83e2152a76900f9bdd3364699` |
-| Withdrawal             | `dfe0c852c4b262cb3a409ef32f0a51c25591ea12a1e840b3e96d9e04eef550ee` |
+| What                          | Value                                                              |
+| ----------------------------- | ------------------------------------------------------------------ |
+| Contract                      | `CDZ4T4RXJNKWPLEOUQUU2Z24QD6MG74NH2JVPVPQMF5N4DFVVKYECSJF`         |
+| Code hash                     | `e2f9f08a4faf308795d96d2ed6a9c3809c36f06067391a45c38c4709c198649e` |
+| Deployment                    | `0f30fd07a72a262ada249aa1c19df96e761c71c5637d2fee3c2c753cd567a99a` |
+| Payment to a W address        | `8a7f9a0e932858e6b16e659d9e648911dee104ba664aafac8100c92a7823cc4a` |
+| Refund from an invoice        | `5fdfa008d66290b0f62d5ca78ea1ad5a0ff71aa2b193152e1dba70cd8bf8f806` |
+| Income rule set               | `d8758436f15168c6a6a385a355f98c0f4fb4e79b1e655e2b96d0e817daef18b7` |
+| Subscription charge           | `0a27f86282899651fc536a7abddd56289305a5b9eab83b063aa6e587b5266b81` |
+| Charge by the paid-API server | `351475019d7f389681d7d5be3cce90b35a12bf4b62330b2f4ca33ebf90f9c6b3` |
+| Withdrawal                    | `8a7918610ff666e4c1f4e59fbac7ec91acefcf6b1809497b06a290db7dd2f426` |
 
 Look at it without any key:
 
 ```
 npm run build
-BERTH_CONTRACT=CCFIL6TNXM7KFA6TT4LZNQTE3L7XFZVSYPFSIZV4FNRBOBFNJ2S5IFDZ npm run berth -- info
-BERTH_CONTRACT=CCFIL6TNXM7KFA6TT4LZNQTE3L7XFZVSYPFSIZV4FNRBOBFNJ2S5IFDZ npm run berth -- audit
+BERTH_CONTRACT=CDZ4T4RXJNKWPLEOUQUU2Z24QD6MG74NH2JVPVPQMF5N4DFVVKYECSJF npm run berth -- info
+BERTH_CONTRACT=CDZ4T4RXJNKWPLEOUQUU2Z24QD6MG74NH2JVPVPQMF5N4DFVVKYECSJF npm run berth -- audit
 ```
 
 Two things to know. Testnet is reset from time to time, which removes every contract on it; `npm run demo` makes a
@@ -149,16 +173,37 @@ Accounts
 - A deposit address per account, payable by plain transfer from any wallet, exchange or contract
 - Withdraw to any address, including another muxed address such as an exchange deposit address
 - Move balances between accounts inside the contract without touching the token
-- Allowances with an expiry, for a service that spends on an owner's behalf; they end when the account changes owner
+- Allowances with an expiry, for a service that spends on an owner's behalf; they end for good when the account
+  changes owner
 
 Invoices
 
 - An invoice with its own address, an amount, an optional expiry and a note
 - Part payments accumulate; the invoice settles when the amount is reached
-- A fee in basis points (at most 5%) on settlement, credited to a fee account
+- A fee in basis points (at most 5%) on settlement and on subscription charges, credited to a fee account
 - Overpayments and payments after settlement, expiry or cancellation are held apart; the merchant refunds them to
   any address or keeps them
 - Cancel an open invoice
+- Exact invoices: anything the invoice did not ask for goes back to its sender in the same transaction, with no
+  step for the merchant
+
+Rules for incoming money
+
+- An account can give up to eight other accounts a share of its income, in hundredths of a percent
+- It can also send what is left straight out of the contract to an address, so a merchant's wallet fills by itself
+- A rule applies to income only (deposits, settled invoices, subscription charges) and a share received through a
+  rule is never passed on again, so rules cannot loop
+- If the transfer out fails, the money stays in the account; a rule ends when the account changes owner
+
+Subscriptions
+
+- The payer sets every bound: the merchant account, the token, the most per period, the length of a period, and
+  optionally a total and an end date
+- The merchant's owner charges any amount inside those bounds without a signature from the payer
+- What was not charged in one period does not carry over
+- Either side ends it; it also ends for good when the paying account changes owner, even if the account later
+  returns to the same owner. If the merchant account changes owner, the new owner is the one who charges
+- `chargeable` tells the merchant what a charge could take right now
 
 Deposits
 
@@ -179,9 +224,11 @@ Operations
 Tooling
 
 - `@berth/sdk`: typed client, deposit address encoding, event scanning, local claim hashing
-- `@berth/attester`: the service that reports deposits, and the audit
+- `@berth/attester`: the service that reports deposits, the audit, and the notifier that posts signed notices to
+  a server and repeats them with growing pauses until it answers
 - `@berth/cli`: every function as a command, plus `demo`
-- `@berth/web`: the browser sandbox
+- `@berth/web`: the browser sandbox, the public payment page and the public audit page
+- `examples/paid-api`: an HTTP API that charges per call under a subscription, and a client with a budget
 
 ## Using the SDK
 
@@ -211,6 +258,39 @@ await payToAddress({
 });
 ```
 
+A subscription and a split:
+
+```ts
+// The customer, once: at most 10 XLM every 30 days to the merchant's account.
+const { value: number } = await berth.as(customerKey).subscribe({
+  payer: customerAccount,
+  merchant: account,
+  token: nativeToken(TESTNET),
+  limit: toUnits('10'),
+  periodSeconds: 30 * 24 * 3600,
+});
+
+// The merchant, whenever it is due. No signature from the customer.
+await berth.charge(customerAccount, number, toUnits('10'));
+
+// The merchant gives a partner 20% of everything account earns from now on.
+await berth.setRule(account, { shares: [{ to: partnerAccount, percent: 20 }] });
+```
+
+Telling your server, and checking that a notice is real:
+
+```ts
+import { Notifier, verifyNotice } from '@berth/attester';
+
+await new Notifier({ rpcUrl, contractId, url: 'https://shop.example/hook', secret, store }).run(5000);
+
+// In the receiving server:
+const ok = await verifyNotice(secret, request.headers['berth-signature'], rawBody);
+```
+
+A notice carries the event's id in `berth-delivery`. A receiver that has seen that id before can ignore the
+repeat, which makes delivery safe to retry.
+
 Running an attester:
 
 ```ts
@@ -230,18 +310,19 @@ costs no fees.
 ```
 contracts/berth     the contract (Rust, Soroban SDK 30)
 packages/sdk        TypeScript client
-packages/attester   attester service and audit
+packages/attester   attester service, audit and notifier
 packages/cli        command line, with the built contract in wasm/
-apps/web            browser sandbox (Vite, React)
+apps/web            browser sandbox, payment page, audit page (Vite, React)
 docs/DESIGN.md      storage, errors, events, decisions
-scripts             bindings generation, browser walkthrough
+examples/paid-api   an API that charges per call, and a client with a budget
+scripts             bindings generation, load test, browser walkthrough
 ```
 
 ## Tests
 
 ```
-cargo test          48 contract tests, including a randomised solvency invariant
-npm test            45 tests of the SDK, the attester, the audit and the command line
+cargo test          67 contract tests, including a randomised solvency invariant
+npm test            61 tests of the SDK, the attester, the audit, the notifier and the command line
 npm run demo        the whole flow against testnet
 npm run load        a load test against testnet, about ten minutes (see below)
 npm run web:e2e     the browser sandbox driven by Playwright (see the script for setup)
@@ -255,14 +336,17 @@ To rebuild the contract and regenerate the client from it, install the Stellar C
 ### Under load
 
 `npm run load` deploys a fresh contract on testnet with three attesters of which two must agree, and then leans on
-it: four merchants open accounts and create twenty invoices at the same time, twelve wallets pay in the same
-ledgers for six rounds (to accounts, to invoices, to ids that do not exist, in amounts down to one stroop), three
-attesters report every deposit while racing each other, and merchants move and withdraw money while that is going
-on. At the end every deposit must be credited exactly once and exactly as paid, the audit must pass, and balances
-plus escrow must equal what the contract owes and holds. The last run: 78 deposits, 78 credited, nothing lost or
-doubled, books equal to the stroop. A heavier run, `LOAD_PAYERS=24 LOAD_WAVES=8 npm run load`, put 246 deposits
-through with the same result; reporting them took the attesters about twenty minutes, which is the throughput
-limit described below.
+it: four merchants open accounts and create twenty invoices at the same time, some of them exact; one account
+shares a quarter of its income and another forwards everything to a wallet; twelve wallets pay in the same
+ledgers for six rounds (to accounts, to invoices, to ids that do not exist, in amounts down to one stroop); three
+attesters report every deposit while racing each other; merchants move and withdraw money while that is going on;
+and four merchants race to charge one payer whose limit lets only some of them through. At the end every deposit
+must be credited exactly once and exactly as paid, the audit must pass, the refused charges must be exactly the
+ones over the limit, and balances plus escrow must equal what the contract owes and holds. The last run: 72
+deposits, 72 credited, 6 overpayments returned, 7 amounts forwarded, 8 shares credited, 4 charges refused at the
+limit, nothing lost or doubled, books equal to the stroop. A heavier run,
+`LOAD_PAYERS=24 LOAD_WAVES=8 npm run load`, put 240 deposits through with the same result; reporting them took the
+attesters about twenty minutes, which is the throughput limit described below.
 
 The first runs of this test found two faults, both fixed. Accounts and invoices were numbered by one counter each,
 so two merchants creating an invoice in the same ledger collided and one transaction failed; now every account
@@ -285,12 +369,34 @@ ledger; now it simulates and sends it again.
 - Fee-on-transfer tokens work for direct deposits (the contract credits what it received) but an attested claim
   states the amount in the event, so the solvency cap, not the claim, is what protects the books there.
 
-- The fee is taken when an invoice settles or its escrow is swept. A merchant who cancels an invoice and refunds
+- The fee is taken when an invoice settles, when its escrow is swept, and on each subscription charge. A merchant who cancels an invoice and refunds
   the escrow to an address of their own pays none, and a fee smaller than one unit rounds down to zero. The fee is
   a default for cooperating merchants, not something the contract can force.
 - An allowance lets the spender move the amount to any account, including their own, and withdraw it from there.
-- The contract was reviewed once by a second, independent pass that tried to break it; what it found is fixed or
-  listed here. That is not an audit.
+- An exact invoice returns extra money to the address the transfer came from. If the payer used an exchange or
+  another custodian, that address is the custodian's, not the payer's, and getting it back from there is between
+  them. For such payers a merchant should use an ordinary invoice and refund by hand.
+- A subscription charges the payer's balance inside the contract. It cannot reach into a wallet, so a payer who
+  wants to be charged keeps the account funded.
+- Periods are measured with the ledger's clock, which closes a ledger about every five seconds.
+- The notifier delivers each notice at least once and gives up after thirty tries, about a day. A receiver must
+  treat a repeated `berth-delivery` id as already handled.
+- No request to the RPC waits longer than thirty seconds. A read is asked again; a write whose answer never came
+  is reported and not sent again, because it may have been applied.
+- The wallet button on the payment page uses `@stellar/freighter-api`. It was tried with the real extension, which
+  is now called Varial, on testnet: transaction
+  `9372eefb210e3ade621d6e873e48f0b37811683a9aec73942cd3af89104481c7`. The package is marked as superseded by
+  `@stellar/varial-sdk`; it still receives fixes and works, and moving to the new one is left for later. Before
+  asking for a signature the wallet once showed a warning about the fee that did not apply; the payment went
+  through.
+- This version must be deployed fresh. Stored accounts gained a field since earlier versions, so upgrading an
+  older deployment in place is not supported.
+- The contract and the code around it were reviewed three times by independent passes that tried to break them.
+  The third found only faults outside the contract (see docs/DESIGN.md). The second pass found that a payment made into an invoice through `deposit` would have been reported to
+  the attesters a second time (the solvency cap would have refused the credit, but it should never have been
+  asked for), that the notifier could stall on an old cursor, and that an allowance came back to life if an
+  account returned to an earlier owner. All of it is fixed and covered by tests; what remains is listed here.
+  That is not an audit.
 
 ## How this was built
 

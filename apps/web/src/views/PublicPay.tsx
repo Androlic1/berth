@@ -68,14 +68,31 @@ function Pay({ address, contractId, id }: { address: string; contractId: string;
     if (reading.current) return;
     reading.current = true;
     try {
-      const [invoice, account] = isInvoiceId(id)
-        ? [await berth.invoice(id), undefined]
-        : [undefined, await berth.account(id)];
-      const token = invoice?.token ?? XLM;
-      const [report, events] = await Promise.all([
-        audit({ berth, tokens: [token] }),
-        scanContractEvents({ rpcUrl: NETWORK.rpcUrl, contractId }),
-      ]);
+      const read = () =>
+        isInvoiceId(id)
+          ? berth.invoice(id).then((invoice) => [invoice, undefined] as const)
+          : berth.account(id).then((account) => [undefined, account] as const);
+      // Reading the payments takes a few seconds. If the invoice changed
+      // while that went on, the two would not belong together (a payment
+      // shown as credited next to an invoice still shown as open), so the
+      // payments are read again against the newer invoice.
+      const same = (x: Awaited<ReturnType<typeof read>>, y: Awaited<ReturnType<typeof read>>) =>
+        x[0]?.status === y[0]?.status && x[0]?.received === y[0]?.received;
+      let before = await read();
+      let [invoice, account] = before;
+      let report: AuditReport;
+      let events: Awaited<ReturnType<typeof scanContractEvents>>;
+      for (let attempt = 0; ; attempt += 1) {
+        const token = before[0]?.token ?? XLM;
+        [report, events] = await Promise.all([
+          audit({ berth, tokens: [token] }),
+          scanContractEvents({ rpcUrl: NETWORK.rpcUrl, contractId }),
+        ]);
+        const after = await read();
+        [invoice, account] = after;
+        if (same(before, after) || attempt >= 2) break;
+        before = after;
+      }
       const returned = events.decoded
         .filter((e) => e.name === 'invoice_returned' && e.topics[0] === id)
         .map((e) => ({ amount: (e.data as { amount: bigint }).amount, txHash: e.txHash }));
@@ -226,6 +243,7 @@ function InvoicePage(props: {
           amount={due}
           contractId={props.contractId}
           refresh={props.refresh}
+          settled={`${invoice.status}:${invoice.received}`}
           note={
             invoice.refund_excess
               ? 'This invoice is exact. If you send more than is due, the extra comes back to your wallet by itself.'
@@ -285,6 +303,7 @@ function AccountPage(props: {
         amount={units}
         contractId={props.contractId}
         refresh={props.refresh}
+        settled={String(props.payments.length)}
         note="The address itself says which account is credited. There is no memo to forget."
       />
       <Receipt payments={props.payments} returned={[]} token={XLM} paid={false} />
@@ -298,10 +317,22 @@ function HowToPay(props: {
   amount: bigint | undefined;
   contractId: string;
   refresh: () => Promise<void>;
+  /** Changes when the page sees the payment arrive. */
+  settled: string;
   note: string;
 }) {
   const [freighter, setFreighter] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
+  // A payment that was sent and has not shown up yet. Until it does, the
+  // buttons stay locked, so nobody pays a second time while waiting.
+  const [sent, setSent] = useState<string | null>(null);
+  useEffect(() => {
+    if (sent === null) return;
+    if (sent !== props.settled) return setSent(null);
+    const timer = setTimeout(() => setSent(null), 120_000);
+    return () => clearTimeout(timer);
+  }, [sent, props.settled]);
+  const locked = busy !== null || sent !== null;
   const [result, setResult] = useState<{ ok: boolean; text: string; hash?: string } | null>(null);
   // A sandbox made in this browser can pay its own contract's addresses.
   const sandbox = useMemo(() => {
@@ -318,7 +349,7 @@ function HowToPay(props: {
   }, []);
 
   const pay = async (how: 'freighter' | 'sandbox') => {
-    if (busy || !props.amount) return;
+    if (locked || !props.amount) return;
     setBusy(how);
     setResult(null);
     try {
@@ -331,7 +362,12 @@ function HowToPay(props: {
               amount: props.amount,
             })
           : await sandbox!.pay('customer', props.address, props.amount);
-      setResult({ ok: true, text: 'Payment sent. Attesters confirm it within a few ledgers.', hash });
+      setSent(props.settled);
+      setResult({
+        ok: true,
+        text: 'Payment sent. Attesters confirm it within a few ledgers; there is no need to pay again.',
+        hash,
+      });
       await props.refresh();
     } catch (error) {
       setResult({ ok: false, text: explain(error) });
@@ -354,7 +390,7 @@ function HowToPay(props: {
         <button
           type="button"
           className="btn btn-primary"
-          disabled={!freighter || !props.amount || busy !== null}
+          disabled={!freighter || !props.amount || locked}
           aria-busy={busy === 'freighter'}
           onClick={() => void pay('freighter')}
         >
@@ -365,7 +401,7 @@ function HowToPay(props: {
           <button
             type="button"
             className="btn btn-plain"
-            disabled={!props.amount || busy !== null}
+            disabled={!props.amount || locked}
             aria-busy={busy === 'sandbox'}
             onClick={() => void pay('sandbox')}
           >
@@ -375,8 +411,8 @@ function HowToPay(props: {
         )}
         {!freighter && (
           <span className="hint">
-            Freighter is not installed in this browser. Any wallet that can send to a W address works: copy
-            the address or scan the code.
+            Freighter (now called Varial) is not installed in this browser. Any wallet that can send to a W
+            address works: copy the address or scan the code.
           </span>
         )}
       </div>

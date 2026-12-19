@@ -1,3 +1,4 @@
+import { RPC_TIMEOUT_MS } from './networks.js';
 import { Buffer } from 'buffer';
 import { Address, scValToNative, xdr } from '@stellar/stellar-sdk';
 import type { Claim, EventRef } from './bindings.js';
@@ -42,6 +43,12 @@ export interface ScanResult {
   cursor: string;
   latestLedger: number;
   oldestLedger: number;
+  /**
+   * Set when the read could not start where it was asked to, because the
+   * RPC no longer keeps those ledgers: the ledger it started from instead.
+   * Events before it were not read.
+   */
+  skippedTo?: number;
 }
 
 /** A contract event exactly as the RPC returns it. */
@@ -70,6 +77,8 @@ export interface EventPage {
   cursor: string;
   latestLedger: number;
   oldestLedger: number;
+  /** As in `ScanResult`: the ledger the read was moved forward to. */
+  skippedTo?: number;
 }
 
 const symbol = (name: string) => xdr.ScVal.scvSymbol(name).toXDR('base64');
@@ -97,6 +106,7 @@ export async function readEvents(options: {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getEvents', params }),
+      signal: AbortSignal.timeout(RPC_TIMEOUT_MS),
     });
     if (!response.ok) throw new Error(`RPC answered ${response.status}`);
     return (await response.json()) as {
@@ -106,33 +116,52 @@ export async function readEvents(options: {
   };
 
   const limit = options.pageSize ?? 1000;
-  let cursor = options.cursor;
+  let cursor: string | undefined = options.cursor;
   let startLedger = options.startLedger ?? 1;
   const events: RawEvent[] = [];
+  let skippedTo: number | undefined;
   for (;;) {
     const params = cursor
       ? { filters, pagination: { cursor, limit } }
       : { startLedger, filters, pagination: { limit } };
     let reply = await call(params);
-    if (reply.error && !cursor) {
-      // "startLedger must be within the ledger range: A - B"
+    // "startLedger must be within the ledger range: A - B". The RPC keeps
+    // about a week of events. A start, or a saved cursor, from before
+    // that is moved to the oldest ledger it still has. That ledger moves
+    // on every few seconds, so the answer can be out of date by the time
+    // it is used; then it is asked again.
+    for (let attempt = 0; reply.error && attempt < 5; attempt += 1) {
       const range = /ledger range: (\d+) - (\d+)/.exec(reply.error.message);
-      if (range) {
-        startLedger = Math.min(Math.max(startLedger, Number(range[1])), Number(range[2]));
-        reply = await call({ startLedger, filters, pagination: { limit } });
-      }
+      if (!range) break;
+      const from = cursor ? cursorLedger(cursor) : startLedger;
+      // After the first miss, start a little above the oldest ledger.
+      const oldest = Number(range[1]) + attempt * 2;
+      const moved = Math.min(Math.max(from, oldest), Number(range[2]));
+      // Moved forward past history that is gone, or back because the
+      // network was reset and no longer has the ledger asked for.
+      if (moved !== from) skippedTo = moved;
+      startLedger = moved;
+      cursor = undefined;
+      reply = await call({ startLedger, filters, pagination: { limit } });
     }
     if (reply.error || !reply.result) {
       throw new Error(`getEvents failed: ${reply.error?.message ?? 'empty reply'}`);
     }
     const page = reply.result;
+    if (!page.cursor) throw new Error('getEvents failed: the RPC returned no cursor');
     events.push(...page.events);
+    // An RPC that hands back the same cursor with nothing new would be
+    // asked the same question forever.
+    const stuck = page.cursor === cursor && page.events.length === 0;
     cursor = page.cursor;
+    if (stuck) {
+      return { events, cursor, latestLedger: page.latestLedger, oldestLedger: page.oldestLedger, skippedTo };
+    }
     // One request covers a bounded stretch of ledgers, so a short page does
     // not mean the read is done. It is done when the cursor has reached the
     // tip of the ledger.
     if (page.events.length < limit && cursorLedger(cursor) >= page.latestLedger) {
-      return { events, cursor, latestLedger: page.latestLedger, oldestLedger: page.oldestLedger };
+      return { events, cursor, latestLedger: page.latestLedger, oldestLedger: page.oldestLedger, skippedTo };
     }
   }
 }
@@ -164,12 +193,12 @@ export async function scanDeposits(options: ScanOptions): Promise<ScanResult> {
     [symbol('mint'), to],
     [symbol('mint'), to, '*'],
   ].map((topics) => ({ type: 'contract', ...contractIds, topics: [topics] }));
-  // The contract's own record of what it credited, to recognise direct
+  // The contract's own record of every `deposit` call, to recognise direct
   // deposits. Read in the same request so both views cover the same ledgers.
   filters.push({
     type: 'contract',
     contractIds: [options.contractId],
-    topics: [[symbol('credited'), '*', '*']],
+    topics: [[symbol('deposited'), '*', '*']],
   });
   const page = await readEvents({ ...options, filters });
   const { deposits, direct } = sortDeposits(page.events, options.contractId);
@@ -179,6 +208,7 @@ export async function scanDeposits(options: ScanOptions): Promise<ScanResult> {
     cursor: page.cursor,
     latestLedger: page.latestLedger,
     oldestLedger: page.oldestLedger,
+    skippedTo: page.skippedTo,
   };
 }
 
@@ -187,9 +217,13 @@ export async function scanDeposits(options: ScanOptions): Promise<ScanResult> {
  * the contract already credited itself through `deposit`.
  *
  * A direct deposit is a transfer without a muxed id in a transaction where
- * the contract published `credited` with source 0 for the same token. Each
- * such record cancels exactly one transfer, the one with the same amount
- * if there is one.
+ * the contract published `deposited` for the same token. When the asset's
+ * issuer deposits, the asset reports a mint instead of a transfer, and that
+ * is cancelled the same way. Each such record
+ * cancels exactly one transfer, the one with the same amount if there is
+ * one. The contract publishes `deposited` for every `deposit`, whether it
+ * paid an account or an invoice; going by `credited` instead would miss
+ * the invoices, and their transfers would be reported a second time.
  */
 export function sortDeposits(
   events: RawEvent[],
@@ -201,12 +235,9 @@ export function sortDeposits(
     if (raw.contractId === contractId) {
       if (raw.inSuccessfulContractCall === false) continue;
       const topics = raw.topic.map((t) => scValToNative(xdr.ScVal.fromXDR(t, 'base64')) as unknown);
-      if (topics[0] !== 'credited') continue;
-      const data = scValToNative(xdr.ScVal.fromXDR(raw.value, 'base64')) as {
-        amount?: unknown;
-        source?: unknown;
-      };
-      if (Number(data.source) !== 0 || typeof data.amount !== 'bigint') continue;
+      if (topics[0] !== 'deposited') continue;
+      const data = scValToNative(xdr.ScVal.fromXDR(raw.value, 'base64')) as { amount?: unknown };
+      if (typeof data.amount !== 'bigint') continue;
       credits.push({
         txHash: raw.txHash,
         opIndex: raw.operationIndex ?? 0,
@@ -225,7 +256,6 @@ export function sortDeposits(
       (d) =>
         !direct.has(d) &&
         d.id === undefined &&
-        d.kind === 'transfer' &&
         d.token === credit.token &&
         d.event.txHash === credit.txHash &&
         d.event.opIndex === credit.opIndex,
@@ -257,6 +287,7 @@ export async function scanContractEvents(options: {
   const wanted = options.names ? new Set(options.names) : undefined;
   const decoded: DecodedEvent[] = [];
   for (const raw of page.events) {
+    if (raw.inSuccessfulContractCall === false) continue;
     const topics = raw.topic.map((t) => scValToNative(xdr.ScVal.fromXDR(t, 'base64')) as unknown);
     const name = String(topics[0]);
     if (wanted && !wanted.has(name)) continue;

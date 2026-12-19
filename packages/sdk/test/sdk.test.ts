@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Keypair, StrKey } from '@stellar/stellar-sdk';
+import { Address, Keypair, StrKey, xdr } from '@stellar/stellar-sdk';
+import type { RawEvent } from '../src/index.js';
 import {
   HOUSE_ACCOUNT,
   INVOICE_FLAG,
@@ -8,6 +9,7 @@ import {
   TransactionFailedError,
   Berth,
   BerthError,
+  isNetworkError,
   claimHash,
   cursorLedger,
   depositAddress,
@@ -27,7 +29,16 @@ import {
   toUnits,
 } from '../src/index.js';
 import { rethrow } from '../src/errors.js';
-import { PAYER, TOKEN, BERTH, creditedEvent, eventId, fakeRpc, transferEvent } from './fixtures.js';
+import {
+  PAYER,
+  TOKEN,
+  BERTH,
+  creditedEvent,
+  depositedEvent,
+  eventId,
+  fakeRpc,
+  transferEvent,
+} from './fixtures.js';
 
 test('a deposit address is the contract plus a 64-bit id', () => {
   for (const id of [0n, 1n, 42n, INVOICE_FLAG | 7n, (1n << 64n) - 1n]) {
@@ -126,14 +137,14 @@ test('events that are not deposits are ignored', () => {
   assert.equal(parseDeposit(transferEvent({ amount: 0n })), undefined);
   assert.equal(parseDeposit(transferEvent({ amount: -4n })), undefined);
   assert.equal(parseDeposit(transferEvent({ amount: 5n, failed: true })), undefined);
-  assert.equal(parseDeposit(creditedEvent({ amount: 5n, source: 0, txHash: 'ab'.repeat(32) })), undefined);
+  assert.equal(parseDeposit(depositedEvent({ amount: 5n, txHash: 'ab'.repeat(32) })), undefined);
 });
 
 test('a direct deposit is set aside and never attested', () => {
   const tx = 'cd'.repeat(32);
   const events = [
     transferEvent({ amount: 20n, txHash: tx, index: 0 }),
-    creditedEvent({ amount: 20n, source: 0, txHash: tx, index: 1 }),
+    depositedEvent({ amount: 20n, txHash: tx, index: 1 }),
     transferEvent({ amount: 20n, id: 4n, index: 2 }),
     transferEvent({ amount: 20n, index: 3 }),
   ];
@@ -152,7 +163,7 @@ test('one direct credit cancels exactly one transfer of the transaction', () => 
     transferEvent({ amount: 7n, txHash: tx, index: 0 }),
     transferEvent({ amount: 20n, txHash: tx, index: 1 }),
     transferEvent({ amount: 20n, txHash: tx, index: 2 }),
-    creditedEvent({ amount: 20n, source: 0, txHash: tx, index: 3 }),
+    depositedEvent({ amount: 20n, txHash: tx, index: 3 }),
   ];
   const { deposits, direct } = sortDeposits(events, BERTH);
   assert.deepEqual(
@@ -165,10 +176,92 @@ test('one direct credit cancels exactly one transfer of the transaction', () => 
   );
 });
 
-test('credits from attestations or invoices cancel nothing', () => {
+test('a direct deposit into an invoice is set aside too', () => {
+  // Paying an invoice through `deposit` publishes no `credited` with
+  // source 0, only `deposited` and the invoice's own events. Going by
+  // `credited` would report this transfer a second time, for the house.
+  const tx = '56'.repeat(32);
+  const invoice = invoiceId(2n, 1n);
+  const events = [
+    transferEvent({ amount: 100n, txHash: tx, index: 0 }),
+    depositedEvent({ amount: 100n, txHash: tx, index: 1, id: invoice }),
+    creditedEvent({ amount: 100n, source: 3, txHash: tx, index: 2, id: 2n }),
+  ];
+  const { deposits, direct } = sortDeposits(events, BERTH);
+  assert.equal(deposits.length, 0);
+  assert.equal(direct.length, 1);
+});
+
+test('a scan asks the RPC for the record of direct deposits', async () => {
+  // The fake RPC returns only what the filters ask for, as the real one
+  // does. A scan that forgot to ask for `deposited` would report this
+  // transfer as waiting for an attester.
+  const tx = '78'.repeat(32);
+  const rpc = fakeRpc(
+    [
+      transferEvent({ amount: 100n, txHash: tx, index: 0 }),
+      depositedEvent({ amount: 100n, txHash: tx, index: 1 }),
+      creditedEvent({ amount: 100n, source: 0, txHash: tx, index: 2 }),
+    ],
+    1010,
+  );
+  const scan = await scanDeposits({
+    rpcUrl: 'http://rpc',
+    contractId: BERTH,
+    startLedger: 1,
+    fetch: rpc.fetch,
+  });
+  assert.equal(scan.deposits.length, 0);
+  assert.equal(scan.direct.length, 1);
+});
+
+test('a deposit by the issuer of the asset shows as a mint and is set aside too', () => {
+  // The asset contract reports a transfer from its issuer as `mint`.
+  const tx = '9a'.repeat(32);
+  const transfer = transferEvent({ amount: 500n, txHash: tx, index: 0 });
+  const mint: RawEvent = {
+    ...transfer,
+    topic: [
+      xdr.ScVal.scvSymbol('mint').toXDR('base64'),
+      new Address(BERTH).toScVal().toXDR('base64'),
+      xdr.ScVal.scvString('USD:G...').toXDR('base64'),
+    ],
+  };
+  const { deposits, direct } = sortDeposits(
+    [mint, depositedEvent({ amount: 500n, txHash: tx, index: 1 })],
+    BERTH,
+  );
+  assert.equal(deposits.length, 0);
+  assert.equal(direct.length, 1);
+  assert.equal(direct[0]!.kind, 'mint');
+  // A mint that no `deposited` accounts for still needs an attester.
+  assert.equal(sortDeposits([mint], BERTH).deposits.length, 1);
+});
+
+test('a scan from the start still works while the oldest ledger kept moves on', async () => {
+  // Each answer names an oldest ledger that is already gone by the next request.
+  const rpc = fakeRpc([transferEvent({ amount: 9n, ledger: 950 })], 1000, 900, 1);
+  const scan = await scanDeposits({
+    rpcUrl: 'http://rpc',
+    contractId: BERTH,
+    startLedger: 1,
+    fetch: rpc.fetch,
+  });
+  assert.equal(scan.deposits.length, 1);
+  assert.ok(scan.skippedTo !== undefined && scan.skippedTo >= 900);
+});
+
+test('an amount too large for a token is refused when it is read', () => {
+  assert.equal(toUnits('17014118346046923173168730371588.4105727'), (1n << 127n) - 1n);
+  assert.throws(() => toUnits('17014118346046923173168730371588.4105728'), /too large/);
+  assert.throws(() => toUnits('9'.repeat(54)), /too large/);
+});
+
+test('credits alone cancel nothing, whatever their source', () => {
   const tx = '12'.repeat(32);
   const events = [
     transferEvent({ amount: 20n, txHash: tx, index: 0 }),
+    creditedEvent({ amount: 20n, source: 0, txHash: tx, index: 3 }),
     creditedEvent({ amount: 20n, source: 1, txHash: tx, index: 1 }),
     creditedEvent({ amount: 20n, source: 3, txHash: tx, index: 2 }),
   ];
@@ -181,7 +274,7 @@ test('a muxed transfer in a direct-deposit transaction still counts', () => {
   const tx = '34'.repeat(32);
   const events = [
     transferEvent({ amount: 20n, id: 9n, txHash: tx, index: 0 }),
-    creditedEvent({ amount: 20n, source: 0, txHash: tx, index: 1 }),
+    depositedEvent({ amount: 20n, txHash: tx, index: 1 }),
   ];
   const { deposits, direct } = sortDeposits(events, BERTH);
   assert.equal(direct.length, 0);
@@ -305,4 +398,49 @@ test('a call that keeps failing on the ledger is reported, not repeated forever'
     return true;
   });
   assert.equal(sent(), 8);
+});
+
+test('a read asks again when the connection fails, a write does not', async () => {
+  const berth = new Berth({ contractId: BERTH, network: TESTNET, signer: Keypair.random() });
+  const client = (berth as unknown as { client: Record<string, unknown> }).client;
+  let reads = 0;
+  client.paused = async () => {
+    reads += 1;
+    if (reads < 3) throw Object.assign(new Error('timeout of 30000ms exceeded'), { code: 'ECONNABORTED' });
+    return { result: true };
+  };
+  assert.equal(await berth.paused(), true);
+  assert.equal(reads, 3);
+
+  // A connection that stays down is reported after three tries.
+  reads = 0;
+  client.paused = async () => {
+    reads += 1;
+    throw new TypeError('fetch failed');
+  };
+  await assert.rejects(berth.paused(), /fetch failed/);
+  assert.equal(reads, 3);
+
+  // What the contract answers is never asked twice.
+  reads = 0;
+  client.paused = async () => {
+    reads += 1;
+    throw new Error('HostError: Error(Contract, #3)');
+  };
+  await assert.rejects(berth.paused(), BerthError);
+  assert.equal(reads, 1);
+
+  // A write whose answer never came may have been applied: it is not sent again.
+  let writes = 0;
+  client.open_account = async () => ({
+    signAndSend: async () => {
+      writes += 1;
+      throw new Error('socket hang up');
+    },
+  });
+  await assert.rejects(berth.openAccount(), /socket hang up/);
+  assert.equal(writes, 1);
+
+  assert.ok(isNetworkError(new Error('The operation was aborted due to timeout')));
+  assert.ok(!isNetworkError(new Error('Error(Contract, #5)')));
 });

@@ -1699,3 +1699,8 @@ summary {
   font-size: 14px;
   font-variant-numeric: tabular-nums;
 }
+
+/* A wide table scrolls inside its panel instead of widening the page. */
+.panel > * {
+  min-width: 0;
+}

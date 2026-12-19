@@ -39,11 +39,20 @@ function useHash(): string {
   return hash;
 }
 
+/** A link's last part as text. A mangled link is passed on as it is and shown as not valid. */
+function decoded(part: string): string {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return part;
+  }
+}
+
 export function App() {
   const hash = useHash();
   // Pages anyone can open with a link. They need no sandbox and no key.
-  if (hash.startsWith('/pay/')) return <PublicPay address={decodeURIComponent(hash.slice(5))} />;
-  if (hash.startsWith('/audit')) return <PublicAudit contract={decodeURIComponent(hash.slice(7))} />;
+  if (hash.startsWith('/pay/')) return <PublicPay address={decoded(hash.slice(5))} />;
+  if (hash.startsWith('/audit')) return <PublicAudit contract={decoded(hash.slice(7))} />;
   return <Home />;
 }
 

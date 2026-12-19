@@ -1,4 +1,4 @@
-import { Asset, Networks } from '@stellar/stellar-sdk';
+import { Asset, Networks, rpc } from '@stellar/stellar-sdk';
 
 export interface Network {
   name: string;
@@ -8,6 +8,27 @@ export interface Network {
   friendbotUrl?: string;
   /** Explorer link for a transaction hash. */
   explorerTx: (hash: string) => string;
+}
+
+/** No request to an RPC waits longer than this, in milliseconds. */
+export const RPC_TIMEOUT_MS = 30_000;
+
+/**
+ * A connection to the network's RPC whose requests time out. Without a
+ * limit, one request that the other side never answers would leave the
+ * caller waiting for ever.
+ */
+export function rpcServer(network: Network): rpc.Server {
+  return new rpc.Server(network.rpcUrl, { timeout: RPC_TIMEOUT_MS });
+}
+
+/** True for an error of the connection, not an answer from the network. */
+export function isNetworkError(error: unknown): boolean {
+  const e = error as { name?: string; code?: string; message?: string } | undefined;
+  const text = `${e?.name ?? ''} ${e?.code ?? ''} ${e?.message ?? ''}`;
+  return /timeout|timed out|aborted|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|socket hang up|fetch failed|network error/i.test(
+    text,
+  );
 }
 
 export const TESTNET: Network = {

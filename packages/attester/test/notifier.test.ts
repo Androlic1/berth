@@ -178,3 +178,50 @@ test('only the chosen kinds of events are sent', async () => {
   assert.deepEqual(await kinds(['invoice_paid']), ['invoice_paid']);
   assert.deepEqual(await kinds(['*']), ['invoice_paid', 'credited', 'attested']);
 });
+
+test('queued notices are still delivered while the events cannot be read', async () => {
+  const store = memory();
+  const down = receiver([500]);
+  await new Notifier({ ...base, fetch: fakeRpc([paid(1000)], 1010).fetch, post: down.post, store }).round(0);
+  const broken = (async () => new Response('nope', { status: 503 })) as unknown as typeof fetch;
+  const up = receiver();
+  const round = await new Notifier({ ...base, fetch: broken, post: up.post, store }).round(60_000);
+  assert.equal(round.delivered, 1);
+  assert.match(round.readError ?? '', /503/);
+  assert.equal(up.got.length, 1);
+});
+
+test('a notice is kept for about a day before it is given up', async () => {
+  const shop = receiver(Array.from({ length: 40 }, () => 500));
+  const notifier = new Notifier({ ...base, fetch: fakeRpc([paid(1000)], 1010).fetch, post: shop.post });
+  let now = 0;
+  let tries = 0;
+  for (; notifier.pending > 0 || tries === 0; tries += 1) {
+    const round = await notifier.round(now);
+    if (round.dropped) break;
+    now += 3_600_000;
+  }
+  // Pauses of 10 s, 20 s, 40 s ... up to an hour, thirty tries in all.
+  const waited = Array.from({ length: 29 }, (_, i) => Math.min(10 * 2 ** i, 3600)).reduce((a, b) => a + b, 0);
+  assert.equal(shop.calls(), 30);
+  assert.ok(waited > 20 * 3600 && waited < 26 * 3600, `${waited} s`);
+});
+
+test('a cursor from before the ledgers the RPC still keeps starts again from the oldest one', async () => {
+  const store = memory();
+  store.save({ cursor: '0000000004294967296-0000000000', queue: [] });
+  // The fake RPC keeps ledgers 900 and later; the saved cursor points at ledger 1.
+  const rpc = fakeRpc([paid(1000)], 1010, 900);
+  const lines: string[] = [];
+  const shop = receiver();
+  const round = await new Notifier({
+    ...base,
+    fetch: rpc.fetch,
+    post: shop.post,
+    store,
+    log: (line) => lines.push(line),
+  }).round(0);
+  assert.equal(round.readError, undefined);
+  assert.equal(round.delivered, 1);
+  assert.ok(lines.some((line) => line.startsWith('GAP')));
+});

@@ -60,6 +60,10 @@ pub struct Config {
 pub struct Account {
     pub owner: Address,
     pub created_ledger: u32,
+    /// How many times the account has changed owner. Permissions an owner
+    /// gave carry this number and die when it moves on, so they stay dead
+    /// even if the account later returns to the same address.
+    pub handovers: u32,
 }
 
 /// Position of one event on the ledger. It identifies a deposit uniquely.
@@ -222,6 +226,8 @@ pub struct Subscription {
     /// The owner who agreed to it. A subscription ends when the paying
     /// account changes hands.
     pub owner: Address,
+    /// The paying account's `handovers` when it was agreed.
+    pub handovers: u32,
     pub active: bool,
 }
 
@@ -232,6 +238,8 @@ pub struct Allowance {
     /// The owner who granted it. An allowance stops working when the
     /// account changes hands.
     pub owner: Address,
+    /// The account's `handovers` when it was granted.
+    pub handovers: u32,
     pub amount: i128,
     /// Last ledger at which the allowance can be used.
     pub expiration_ledger: u32,

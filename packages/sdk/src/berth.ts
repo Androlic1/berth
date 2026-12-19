@@ -25,7 +25,7 @@ import {
 } from './bindings.js';
 import { TransactionFailedError, BerthError, errorName, rethrow } from './errors.js';
 import { depositAddress, invoiceId } from './ids.js';
-import type { Network } from './networks.js';
+import { isNetworkError, rpcServer, type Network } from './networks.js';
 
 export interface BerthOptions {
   contractId: string;
@@ -100,6 +100,7 @@ export class Berth {
     this.client = new Client({
       contractId: options.contractId,
       rpcUrl: options.network.rpcUrl,
+      server: rpcServer(options.network),
       networkPassphrase: options.network.networkPassphrase,
       ...(options.signer
         ? {
@@ -122,56 +123,56 @@ export class Berth {
 
   // ---- reading -----------------------------------------------------------
 
-  admin = () => this.read(this.client.admin());
-  config = () => this.read(this.client.config());
-  attesters = () => this.read(this.client.attesters());
-  paused = () => this.read(this.client.paused());
-  accountCount = () => this.read(this.client.account_count());
+  admin = () => this.read(() => this.client.admin());
+  config = () => this.read(() => this.client.config());
+  attesters = () => this.read(() => this.client.attesters());
+  paused = () => this.read(() => this.client.paused());
+  accountCount = () => this.read(() => this.client.account_count());
   /** How many invoices the account has created, numbered from 1. */
-  invoiceCount = (account: bigint) => this.read(this.client.invoice_count({ account }));
+  invoiceCount = (account: bigint) => this.read(() => this.client.invoice_count({ account }));
 
   async account(id: bigint): Promise<BerthAccount | undefined> {
-    return (await this.read(this.client.account({ id }))) ?? undefined;
+    return (await this.read(() => this.client.account({ id }))) ?? undefined;
   }
 
   balance(id: bigint, token: string): Promise<bigint> {
-    return this.read(this.client.balance({ id, token }));
+    return this.read(() => this.client.balance({ id, token }));
   }
 
   allowance(id: bigint, spender: string, token: string): Promise<bigint> {
-    return this.read(this.client.allowance({ id, spender, token }));
+    return this.read(() => this.client.allowance({ id, spender, token }));
   }
 
   async invoice(invoice: bigint): Promise<Invoice | undefined> {
-    return (await this.read(this.client.invoice({ invoice }))) ?? undefined;
+    return (await this.read(() => this.client.invoice({ invoice }))) ?? undefined;
   }
 
   async receipt(event: EventRef): Promise<Receipt | undefined> {
-    return (await this.read(this.client.receipt({ event }))) ?? undefined;
+    return (await this.read(() => this.client.receipt({ event }))) ?? undefined;
   }
 
   /** The claim's hash as the contract computes it, hex encoded. */
   async claimHash(claim: Claim): Promise<string> {
-    return Buffer.from(await this.read(this.client.claim_hash({ claim }))).toString('hex');
+    return Buffer.from(await this.read(() => this.client.claim_hash({ claim }))).toString('hex');
   }
 
   /** Whether the admin rejected the claim with this hash (hex). */
   isRejected(claimHash: string): Promise<boolean> {
-    return this.read(this.client.is_rejected({ claim_hash: Buffer.from(claimHash, 'hex') }));
+    return this.read(() => this.client.is_rejected({ claim_hash: Buffer.from(claimHash, 'hex') }));
   }
 
   approvals(claim: Claim): Promise<string[]> {
-    return this.read(this.client.approvals({ claim }));
+    return this.read(() => this.client.approvals({ claim }));
   }
 
   /** Everything the contract owes in `token`. */
   liabilities(token: string): Promise<bigint> {
-    return this.read(this.client.liabilities({ token }));
+    return this.read(() => this.client.liabilities({ token }));
   }
 
   /** Tokens held beyond what is owed: deposits not credited yet. */
   surplus(token: string): Promise<bigint> {
-    return this.read(this.client.surplus({ token }));
+    return this.read(() => this.client.surplus({ token }));
   }
 
   // ---- accounts ----------------------------------------------------------
@@ -256,7 +257,7 @@ export class Berth {
 
   /** The account's rule for incoming money, if it has one. */
   async rule(id: bigint): Promise<Rule | undefined> {
-    return (await this.read(this.client.rule({ id }))) ?? undefined;
+    return (await this.read(() => this.client.rule({ id }))) ?? undefined;
   }
 
   /**
@@ -276,16 +277,16 @@ export class Berth {
 
   /** How many subscriptions the account has agreed to, numbered from 1. */
   subscriptionCount(payer: bigint): Promise<number> {
-    return this.read(this.client.subscription_count({ payer }));
+    return this.read(() => this.client.subscription_count({ payer }));
   }
 
   async subscription(payer: bigint, number: number): Promise<Subscription | undefined> {
-    return (await this.read(this.client.subscription({ payer, number }))) ?? undefined;
+    return (await this.read(() => this.client.subscription({ payer, number }))) ?? undefined;
   }
 
   /** What the merchant could charge right now: the limits left, capped by the payer's balance. */
   chargeable(payer: bigint, number: number): Promise<bigint> {
-    return this.read(this.client.chargeable({ payer, number }));
+    return this.read(() => this.client.chargeable({ payer, number }));
   }
 
   /**
@@ -369,11 +370,18 @@ export class Berth {
     return this.signer.publicKey();
   }
 
-  private async read<T>(tx: Promise<AssembledTransaction<T>>): Promise<Unwrapped<T>> {
-    try {
-      return unwrap((await tx).result);
-    } catch (error) {
-      rethrow(error);
+  /**
+   * Reads through a simulation. A read changes nothing, so when the
+   * connection fails or times out it is simply asked again.
+   */
+  private async read<T>(make: () => Promise<AssembledTransaction<T>>): Promise<Unwrapped<T>> {
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        return unwrap((await make()).result);
+      } catch (error) {
+        if (isNetworkError(error) && attempt < READ_ATTEMPTS) continue;
+        rethrow(error);
+      }
     }
   }
 
@@ -404,6 +412,9 @@ export class Berth {
     }
   }
 }
+
+/** How many times a read is asked before a failing connection is reported. */
+const READ_ATTEMPTS = 3;
 
 /** How many times a call is sent before a failure on the ledger is reported. */
 const WRITE_ATTEMPTS = 8;
@@ -448,7 +459,7 @@ export async function buildPayment(options: {
   amount: bigint;
 }): Promise<string> {
   const { network } = options;
-  const server = new rpc.Server(network.rpcUrl);
+  const server = rpcServer(network);
   const source = await server.getAccount(options.from);
   const call = new Contract(options.token).call(
     'transfer',
@@ -468,7 +479,7 @@ export async function buildPayment(options: {
 
 /** Sends a signed transaction and waits for it. Returns its hash. */
 export async function submitSigned(network: Network, signedXdr: string): Promise<string> {
-  const server = new rpc.Server(network.rpcUrl);
+  const server = rpcServer(network);
   const tx = TransactionBuilder.fromXDR(signedXdr, network.networkPassphrase);
   const sent = await server.sendTransaction(tx);
   if (sent.status === 'ERROR') {
@@ -502,7 +513,7 @@ export async function payToAddress(options: {
 
 /** The balance of `holder` in `token`, read from the token contract. */
 export async function tokenBalance(network: Network, token: string, holder: string): Promise<bigint> {
-  const server = new rpc.Server(network.rpcUrl);
+  const server = rpcServer(network);
   // A simulation is never submitted, so its source account does not have
   // to exist.
   const source = new Account(Keypair.random().publicKey(), '0');
@@ -523,7 +534,9 @@ export async function tokenBalance(network: Network, token: string, holder: stri
 /** Creates and funds an account on a test network. */
 export async function fundWithFriendbot(network: Network, publicKey: string): Promise<void> {
   if (!network.friendbotUrl) throw new Error(`${network.name} has no faucet`);
-  const response = await fetch(`${network.friendbotUrl}?addr=${publicKey}`);
+  const response = await fetch(`${network.friendbotUrl}?addr=${publicKey}`, {
+    signal: AbortSignal.timeout(60_000),
+  });
   if (!response.ok && response.status !== 400) {
     throw new Error(`friendbot answered ${response.status}`);
   }

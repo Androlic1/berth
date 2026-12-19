@@ -16,6 +16,20 @@ pub struct OwnerChanged {
     pub owner: Address,
 }
 
+/// `deposit` moved tokens into the contract and credited them in the same
+/// call. Off-chain readers use it to tell that transfer from one that
+/// still needs an attestation, whatever the deposit paid for.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Deposited {
+    #[topic]
+    pub to: u64,
+    #[topic]
+    pub token: Address,
+    pub amount: i128,
+    pub from: Address,
+}
+
 /// A balance went up. `source` says why: 0 direct deposit, 1 attested
 /// deposit, 2 internal transfer, 3 invoice settlement, 4 fee, 5 share of a
 /// split, 6 subscription charge, 7 excess returned by an invoice.

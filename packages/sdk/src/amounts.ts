@@ -7,7 +7,10 @@ export function toUnits(value: string, decimals = 7): bigint {
   if (!match) throw new Error(`not a decimal amount: ${value}`);
   const fraction = match[2] ?? '';
   if (fraction.length > decimals) throw new Error(`more than ${decimals} decimals: ${value}`);
-  return BigInt(match[1]! + fraction.padEnd(decimals, '0'));
+  const units = BigInt(match[1]! + fraction.padEnd(decimals, '0'));
+  // Token amounts are 128-bit signed numbers; nothing larger can be sent.
+  if (units >= 1n << 127n) throw new Error(`too large for a token amount: ${value}`);
+  return units;
 }
 
 /** Converts smallest units back to a decimal string without trailing zeros. */

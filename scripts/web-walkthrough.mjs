@@ -95,9 +95,21 @@ try {
   await customerPage.goto(new URL(await page.locator('.open-page').getAttribute('href'), url).href);
   await customerPage.reload();
   await customerPage.getByRole('button', { name: 'Pay from the sandbox customer wallet' }).click();
-  await customerPage.getByText('paid in full').waitFor({ timeout: 180_000 });
+  // From the moment the payment is sent until the page shows it, the pay
+  // button must never be clickable again, or a payer could pay twice.
+  const payAgain = customerPage.getByRole('button', { name: 'Pay from the sandbox customer wallet' });
+  let sent = false;
+  for (const until = Date.now() + 180_000; Date.now() < until;) {
+    if (await customerPage.getByText('paid in full').count()) break;
+    sent ||= (await customerPage.getByText('Payment sent').count()) > 0;
+    if (sent && (await payAgain.count()) && (await payAgain.isEnabled())) {
+      throw new Error('the pay button unlocked before the payment showed as paid');
+    }
+    await customerPage.waitForTimeout(250);
+  }
+  await customerPage.getByText('paid in full').waitFor({ timeout: 10_000 });
   await customerPage.getByText('credited exactly as paid').waitFor({ timeout: 60_000 });
-  step('an invoice paid from its public page settles there without a reload');
+  step('an invoice paid from its public page settles there without a reload, the button locked meanwhile');
 
   await customerPage.goto(
     new URL(

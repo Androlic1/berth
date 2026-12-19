@@ -237,11 +237,13 @@ export class Attester {
         this.log(`round failed: ${String(error)}`);
       }
       await new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, intervalMs);
-        signal?.addEventListener('abort', () => {
+        const wake = () => {
           clearTimeout(timer);
+          signal?.removeEventListener('abort', wake);
           resolve();
-        });
+        };
+        const timer = setTimeout(wake, intervalMs);
+        signal?.addEventListener('abort', wake, { once: true });
       });
     }
   }

@@ -33,7 +33,15 @@ export {
   invoiceLabel,
 } from './ids.js';
 export { toUnits, fromUnits } from './amounts.js';
-export { TESTNET, MAINNET, nativeToken, assetToken } from './networks.js';
+export {
+  TESTNET,
+  MAINNET,
+  nativeToken,
+  assetToken,
+  rpcServer,
+  isNetworkError,
+  RPC_TIMEOUT_MS,
+} from './networks.js';
 export type { Network } from './networks.js';
 export { BerthError, WrongSignerError, TransactionFailedError, errorName } from './errors.js';
 export { AttestOutcome, InvoiceStatus, ReceiptStatus, Errors } from './bindings.js';
