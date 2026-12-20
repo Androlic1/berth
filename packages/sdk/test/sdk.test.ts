@@ -706,9 +706,13 @@ test('a payment with no answer to its send or to anything after says so, with th
   try {
     await assert.rejects(submitSigned(TESTNET, world.xdr, { silence: 1 }), (error: unknown) => {
       const text = (error as Error).message;
-      assert.match(text, /^transaction [0-9a-f]{64} was handed to the network and no answer came back/);
+      assert.match(
+        text,
+        /^transaction [0-9a-f]{64} was sent and no answer came back, to the send or to anything asked since/,
+      );
       assert.match(text, /It may have gone through: look it up before paying again/);
       assert.doesNotMatch(text, /[Nn]othing was paid/);
+      assert.ok(text.length <= 220, 'short enough for the page to show whole');
       return true;
     });
   } finally {

@@ -1263,7 +1263,7 @@ export async function submitSigned(
     }
     if (unanswered && !heard && Date.now() > silence) {
       throw new Error(
-        `transaction ${hash} was handed to the network and no answer came back, to the send or to any question since. It may have gone through: look it up before paying again`,
+        `transaction ${hash} was sent and no answer came back, to the send or to anything asked since. It may have gone through: look it up before paying again`,
       );
     }
     if (Date.now() > giveUp) {
