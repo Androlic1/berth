@@ -1,6 +1,6 @@
 import QRCode from 'qrcode';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { BerthError, toUnits } from '@berth/sdk';
+import { BerthError, errorText, toUnits } from '@berth/sdk';
 import { NETWORK } from './sandbox';
 import { learnTokens, tokenName } from './tokens';
 
@@ -42,7 +42,7 @@ export function explain(error: unknown): string {
     };
     return known[error.errorName] ?? `The contract refused: ${error.errorName}.`;
   }
-  const raw = error instanceof Error ? error.message : String(error);
+  const raw = errorText(error);
   // A sentence starts with a capital, a name such as xBull keeps its own spelling.
   const named = /^[a-z]+[A-Z]/.test(raw);
   const text = named ? raw : raw.charAt(0).toUpperCase() + raw.slice(1);

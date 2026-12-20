@@ -10,11 +10,13 @@ import {
   Berth,
   BerthError,
   isNetworkError,
+  isServerAnswer,
   claimHash,
   cursorLedger,
   depositAddress,
   dropAddress,
   errorName,
+  errorText,
   fromUnits,
   invoiceId,
   invoiceParts,
@@ -507,4 +509,33 @@ test('a transaction the network refuses is explained in words, whatever its code
     'the network refused the transaction (its code: txSomethingNew). Nothing was paid; start again',
   );
   assert.equal(networkRefusal(''), 'the network refused the transaction. Nothing was paid; start again');
+});
+
+test('an error a server sends as a plain object is still told in words', () => {
+  // What the Stellar SDK throws when the RPC answers a request with an error of its own.
+  const busy = { code: -32603, message: 'internal error: too many requests' };
+  assert.equal(errorText(busy), 'internal error: too many requests');
+  assert.equal(errorText(new Error('plain')), 'plain');
+  assert.equal(errorText('text'), 'text');
+  assert.equal(errorText({ error: { message: 'nested' } }), 'nested');
+  assert.equal(errorText({ error: 'short' }), 'short');
+  assert.doesNotMatch(errorText({ code: 7 }), /object Object/);
+  assert.match(errorText({ code: 7 }), /"code":7/);
+  assert.equal(errorText(undefined), 'undefined');
+
+  assert.equal(isServerAnswer(busy), true);
+  assert.equal(isServerAnswer(new Error('HostError: Error(Contract, #13)')), false);
+  assert.equal(isServerAnswer('text'), false);
+  assert.equal(isServerAnswer(null), false);
+
+  // Passed through `rethrow` it becomes an Error with that sentence, never the bare object.
+  assert.throws(
+    () => rethrow(busy),
+    (error: unknown) => error instanceof Error && error.message === 'internal error: too many requests',
+  );
+  // A contract's refusal inside such an object is still recognised.
+  assert.throws(
+    () => rethrow({ code: -32603, message: 'HostError: Error(Contract, #6)' }),
+    (error: unknown) => error instanceof BerthError && error.code === 6,
+  );
 });

@@ -5,7 +5,9 @@ export {
   buildCollect,
   networkRefusal,
   submitSigned,
+  SEND_MARGIN,
   tokenBalance,
+  tokenBalanceAt,
   fundWithFriendbot,
 } from './berth.js';
 export type { BerthOptions, Sent, NewInvoice, NewRule, NewSubscription } from './berth.js';
@@ -30,6 +32,8 @@ export type {
   DecodedEvent,
 } from './deposits.js';
 export { claimHash } from './claims.js';
+export { readDue, StillChanging } from './due.js';
+export type { Due, DueReads, At } from './due.js';
 export {
   INVOICE_FLAG,
   HOUSE_ACCOUNT,
@@ -53,7 +57,14 @@ export {
   RPC_TIMEOUT_MS,
 } from './networks.js';
 export type { Network } from './networks.js';
-export { BerthError, WrongSignerError, TransactionFailedError, errorName } from './errors.js';
+export {
+  BerthError,
+  WrongSignerError,
+  TransactionFailedError,
+  errorName,
+  errorText,
+  isServerAnswer,
+} from './errors.js';
 export { AttestOutcome, InvoiceStatus, ReceiptStatus, Errors } from './bindings.js';
 export type {
   Account,

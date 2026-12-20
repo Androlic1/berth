@@ -1167,3 +1167,8 @@ td,
 .pay-actions > .hint {
   flex-basis: 100%;
 }
+
+/* The last minute a wallet has to answer. */
+.answer-clock-late {
+  color: var(--wait);
+}

@@ -8,6 +8,7 @@ import {
   nativeToScVal,
   rpc,
   scValToNative,
+  xdr,
 } from '@stellar/stellar-sdk';
 import { basicNodeSigner } from '@stellar/stellar-sdk/contract';
 import type { AssembledTransaction } from '@stellar/stellar-sdk/contract';
@@ -23,9 +24,21 @@ import {
   type Rule,
   type Subscription,
 } from './bindings.js';
-import { TransactionFailedError, BerthError, errorName, rethrow } from './errors.js';
+import { claimHash } from './claims.js';
+import { scanDeposits, toClaim, toEventRef } from './deposits.js';
+import { readDue, type At, type Due, type DueReads } from './due.js';
+import {
+  TransactionFailedError,
+  BerthError,
+  errorName,
+  errorText,
+  isServerAnswer,
+  rethrow,
+} from './errors.js';
 import { depositAddress, dropAddress, invoiceId } from './ids.js';
 import { isNetworkError, rpcServer, type Network } from './networks.js';
+
+const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 export interface BerthOptions {
   contractId: string;
@@ -170,6 +183,11 @@ export class Berth {
   /** Everything the contract owes in `token`. */
   liabilities(token: string): Promise<bigint> {
     return this.read(() => this.client.liabilities({ token }));
+  }
+
+  /** The same, with the ledger it was read from: to set beside a balance read from that same ledger. */
+  liabilitiesAt(token: string): Promise<At<bigint>> {
+    return this.readAt(() => this.client.liabilities({ token }));
   }
 
   /** Tokens held beyond what is owed: deposits not credited yet. */
@@ -351,6 +369,50 @@ export class Berth {
     return this.write(() => this.client.collect({ to: id, token }));
   }
 
+  /**
+   * What is left to pay on an invoice right now, counting money that is
+   * already on its way to it: waiting at its drop address, or sent to its
+   * W address and not credited yet. Ask this right before sending a
+   * payment; what a page showed some seconds ago may have been paid since.
+   * See `readDue` for how the separate reads are kept consistent.
+   *
+   * Pass `drop` when it is already known whether drop addresses are on.
+   */
+  async due(id: bigint, options: { drop?: boolean } = {}): Promise<Due> {
+    const drop = options.drop ?? (await this.dropCode()) !== undefined;
+    return readDue(this.dueReads(id, drop));
+  }
+
+  /** The reads `due` is made of, each with the ledger it was answered from. */
+  dueReads(id: bigint, drop: boolean): DueReads {
+    return {
+      invoice: async () => {
+        const read = await this.readAt(() => this.client.invoice({ invoice: id }));
+        return { value: read.value ?? undefined, ledger: read.ledger };
+      },
+      deposits: async () => {
+        const scan = await scanDeposits({
+          rpcUrl: this.network.rpcUrl,
+          contractId: this.contractId,
+          startLedger: await this.since(),
+        });
+        return { value: scan.deposits.filter((deposit) => deposit.id === id), ledger: scan.latestLedger };
+      },
+      atDrop: (token) =>
+        drop
+          ? this.readAt(() => this.client.collectable({ id, token }))
+          : Promise.resolve({ value: 0n, ledger: 0 }),
+      receipt: async (deposit) => {
+        const read = await this.readAt(() => this.client.receipt({ event: toEventRef(deposit.event) }));
+        return { value: read.value ?? undefined, ledger: read.ledger };
+      },
+      rejected: (deposit) =>
+        this.readAt(() =>
+          this.client.is_rejected({ claim_hash: Buffer.from(claimHash(toClaim(deposit)), 'hex') }),
+        ),
+    };
+  }
+
   /** The code hash drops run, or undefined while drop addresses are off. */
   async dropCode(): Promise<string | undefined> {
     try {
@@ -449,11 +511,25 @@ export class Berth {
    * connection fails or times out it is simply asked again.
    */
   private async read<T>(make: () => Promise<AssembledTransaction<T>>): Promise<Unwrapped<T>> {
+    return (await this.readAt(make)).value;
+  }
+
+  /** A read, together with the ledger the server answered it from. */
+  private async readAt<T>(make: () => Promise<AssembledTransaction<T>>): Promise<At<Unwrapped<T>>> {
     for (let attempt = 1; ; attempt += 1) {
       try {
-        return unwrap((await make()).result);
+        const assembled = await make();
+        const ledger = (assembled.simulation as { latestLedger?: number } | undefined)?.latestLedger;
+        return { value: unwrap(assembled.result), ledger: ledger ?? 0 };
       } catch (error) {
-        if (isNetworkError(error) && attempt < READ_ATTEMPTS) continue;
+        if (attempt < READ_ATTEMPTS) {
+          if (isNetworkError(error)) continue;
+          // A server too busy to answer says so itself; a moment later it can.
+          if (isServerAnswer(error)) {
+            await pause(400 * attempt);
+            continue;
+          }
+        }
         rethrow(error);
       }
     }
@@ -537,7 +613,7 @@ export async function buildPayment(options: {
   const { network } = options;
   const server = rpcServer(network);
   try {
-    const source = await server.getAccount(options.from);
+    const source = await payingAccount(server, options.from);
     const call = new Contract(options.token).call(
       'transfer',
       new Address(options.from).toScVal(),
@@ -551,9 +627,65 @@ export async function buildPayment(options: {
       .addOperation(call)
       .setTimeout(options.validFor ?? 120)
       .build();
-    return (await server.prepareTransaction(tx)).toXDR();
+    return (await prepared(server, tx)).toXDR();
   } catch (error) {
     throw transferRefused(error, network);
+  }
+}
+
+/**
+ * The paying account with its sequence number.
+ *
+ * The Stellar SDK answers "account not found" for any failure of this
+ * lookup, a dropped connection included. Told that, a payer would go and
+ * fund an account that is funded. So on that answer the ledger is asked
+ * directly whether the account is there: an empty answer is a real "no";
+ * anything else was a failed read, and the lookup is made once more.
+ */
+async function payingAccount(server: rpc.Server, address: string): Promise<Account> {
+  try {
+    return await server.getAccount(address);
+  } catch (missing) {
+    const key = xdr.LedgerKey.account(
+      new xdr.LedgerKeyAccount({ accountId: Keypair.fromPublicKey(address).xdrPublicKey() }),
+    );
+    let found: Awaited<ReturnType<rpc.Server['getLedgerEntries']>>;
+    try {
+      found = await server.getLedgerEntries(key);
+    } catch (error) {
+      throw new Error(
+        `the paying account could not be read from the ledger just now (${errorText(error)}). Nothing was paid; try again in a moment`,
+      );
+    }
+    if (found.entries.length === 0) throw missing;
+    try {
+      return await server.getAccount(address);
+    } catch {
+      // The ledger has the account; it is the lookup that keeps failing.
+      throw new Error(
+        'the paying account could not be read from the ledger just now. Nothing was paid; try again in a moment',
+      );
+    }
+  }
+}
+
+/**
+ * Simulates a transaction and fits it with what the simulation says it
+ * needs. A simulation changes nothing, so when the connection drops or the
+ * server answers that it cannot do it just now, it is asked again. A
+ * simulation that ran and failed is an answer, and is passed on at once.
+ */
+async function prepared<T extends Parameters<rpc.Server['prepareTransaction']>[0]>(
+  server: rpc.Server,
+  tx: T,
+): ReturnType<rpc.Server['prepareTransaction']> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await server.prepareTransaction(tx);
+    } catch (error) {
+      if (attempt >= 3 || !(isNetworkError(error) || isServerAnswer(error))) throw error;
+      await pause(500 * attempt);
+    }
   }
 }
 
@@ -563,7 +695,7 @@ export async function buildPayment(options: {
  * meets, as the Stellar asset contract numbers them.
  */
 function transferRefused(error: unknown, network: Network): Error {
-  const text = error instanceof Error ? error.message : String(error);
+  const text = errorText(error);
   if (/account not found/i.test(text)) {
     return new Error(
       `the paying account does not exist on ${network.name} yet: it has never held XLM. Fund it and try again`,
@@ -577,6 +709,13 @@ function transferRefused(error: unknown, network: Network): Error {
   };
   if (code && known[code]) return new Error(known[code]);
   if (code) return new Error(`the token refused the transfer (its error ${code})`);
+  // Not a refusal at all: the server could not be asked. Said as that, so
+  // the payer knows the payment itself is fine and can simply be tried again.
+  if (isServerAnswer(error) || isNetworkError(error)) {
+    return new Error(
+      `the payment could not be prepared: the server did not answer properly just now (${text}). Nothing was paid; try again in a moment`,
+    );
+  }
   return error instanceof Error ? error : new Error(text);
 }
 
@@ -597,32 +736,38 @@ export async function buildCollect(options: {
 }): Promise<string> {
   const { network } = options;
   const server = rpcServer(network);
-  const source = await server.getAccount(options.from);
-  const call = new Contract(options.contractId).call(
-    'collect',
-    nativeToScVal(options.id, { type: 'u64' }),
-    new Address(options.token).toScVal(),
-  );
-  const tx = new TransactionBuilder(source, {
-    fee: '10000000',
-    networkPassphrase: network.networkPassphrase,
-  })
-    .addOperation(call)
-    .setTimeout(options.validFor ?? 120)
-    .build();
   try {
-    return (await server.prepareTransaction(tx)).toXDR();
+    const source = await payingAccount(server, options.from);
+    const call = new Contract(options.contractId).call(
+      'collect',
+      nativeToScVal(options.id, { type: 'u64' }),
+      new Address(options.token).toScVal(),
+    );
+    const tx = new TransactionBuilder(source, {
+      fee: '10000000',
+      networkPassphrase: network.networkPassphrase,
+    })
+      .addOperation(call)
+      .setTimeout(options.validFor ?? 120)
+      .build();
+    return (await prepared(server, tx)).toXDR();
   } catch (error) {
+    if (/account not found/i.test(errorText(error))) {
+      throw new Error(
+        `the account that would pay for the transaction does not exist on ${network.name} yet: it has never held XLM. Fund it and try again`,
+      );
+    }
     rethrow(error);
   }
 }
 
 /** True when a call failed because the deployed code has no such function. */
 function isMissingFunction(error: unknown): boolean {
-  return /non-existent contract function|MissingValue/.test(String((error as Error)?.message ?? error));
+  return /non-existent contract function|MissingValue/.test(errorText(error));
 }
 
-const TOO_LATE = 'the transaction expired before it was signed and sent. Nothing was paid; start again';
+const TOO_LATE =
+  'the transaction was signed too late to be sent before it expires. Nothing was paid; start again';
 
 /**
  * What to tell the sender when the network refuses a transaction outright,
@@ -660,16 +805,49 @@ export function networkRefusal(code: string): string {
   );
 }
 
-/** Sends a signed transaction and waits for it. Returns its hash. */
-export async function submitSigned(network: Network, signedXdr: string): Promise<string> {
+/**
+ * Seconds a transaction must still be valid for to be worth sending. The
+ * network takes a transaction into a ledger that closes before its time
+ * runs out, and ledgers close about five seconds apart. Measured on
+ * testnet: sent with fifteen seconds or more left it was included every
+ * time, with ten it sometimes was not, and with six the network refused it.
+ */
+export const SEND_MARGIN = 15;
+
+/**
+ * Sends a signed transaction and waits for it. Returns its hash.
+ *
+ * It says "nothing was paid" only when that is known: the network refused
+ * the transaction, or a ledger has closed after the transaction's time ran
+ * out and the transaction is in none of them. Until one of those is seen
+ * it keeps looking; a payer told too early that a payment failed would
+ * send it twice.
+ */
+export async function submitSigned(
+  network: Network,
+  signedXdr: string,
+  /** `margin`: seconds of validity below which it is not sent at all. `SEND_MARGIN` unless given. */
+  options: { margin?: number } = {},
+): Promise<string> {
   const server = rpcServer(network);
   const tx = TransactionBuilder.fromXDR(signedXdr, network.networkPassphrase);
   const expires = Number((tx as { timeBounds?: { maxTime?: string } }).timeBounds?.maxTime ?? 0);
-  const left = expires > 0 ? Math.ceil(expires - Date.now() / 1000) : 0;
-  // A signer that took longer than the transaction is valid for: the
-  // network would refuse it, so it is not sent at all.
-  if (expires > 0 && left <= 0) throw new Error(TOO_LATE);
-  const sent = await server.sendTransaction(tx);
+  const left = expires > 0 ? expires - Date.now() / 1000 : Infinity;
+  // A signer that took too long: sent now it would run out before a ledger
+  // takes it, or be refused outright. It is not sent at all, and the
+  // answer is immediate instead of a wait for something that will not come.
+  if (left < (options.margin ?? SEND_MARGIN)) throw new Error(TOO_LATE);
+  let sent = await server.sendTransaction(tx);
+  // A busy network asks to be tried again; the transaction is in no queue yet.
+  for (let again = 0; sent.status === 'TRY_AGAIN_LATER' && again < 3; again += 1) {
+    await pause(2000);
+    sent = await server.sendTransaction(tx);
+  }
+  if (sent.status === 'TRY_AGAIN_LATER') {
+    throw new Error(
+      'the network is too busy to take the transaction right now. Nothing was paid; try again in a moment',
+    );
+  }
   if (sent.status === 'ERROR') {
     let code = '';
     try {
@@ -683,19 +861,44 @@ export async function submitSigned(network: Network, signedXdr: string): Promise
     }
     throw new Error(networkRefusal(code));
   }
-  // Wait for as long as the network may still take it. Giving up sooner
-  // would report a payment as failed that can land a moment later, and the
-  // payer would send it twice.
-  const final = await server.pollTransaction(sent.hash, { attempts: Math.max(60, left + 15) });
-  if (final.status === rpc.Api.GetTransactionStatus.NOT_FOUND) {
-    throw new Error(
-      `transaction ${sent.hash} was not included before it expired; nothing was paid and it can be sent again`,
-    );
+  // With no time limit there is nothing to prove a miss by: look for a minute.
+  const giveUp = Date.now() + (expires > 0 ? left + 120 : 60) * 1000;
+  let closedAfter = 0;
+  for (;;) {
+    let seen: rpc.Api.GetTransactionResponse | undefined;
+    try {
+      seen = await server.getTransaction(sent.hash);
+    } catch {
+      // A read that failed, for whatever reason, says nothing about the
+      // transaction. It was sent, so it is looked for again; stopping here
+      // would report a payment as failed that may be on the ledger.
+    }
+    if (seen?.status === rpc.Api.GetTransactionStatus.SUCCESS) return sent.hash;
+    if (seen?.status === rpc.Api.GetTransactionStatus.FAILED) {
+      throw new Error(
+        `transaction ${sent.hash} was taken into a ledger and failed there. Nothing was paid; check the balance and start again`,
+      );
+    }
+    // A ledger that closed after the transaction's time ran out cannot hold
+    // it, and neither can any later one. The server answering has read that
+    // ledger and does not know the transaction: it was not included. Seen
+    // twice, so one answer taken between two of the server's writes does
+    // not decide it.
+    if (seen && expires > 0 && Number(seen.latestLedgerCloseTime) > expires) {
+      closedAfter += 1;
+      if (closedAfter >= 2) {
+        throw new Error(
+          `transaction ${sent.hash} was not included before it expired; nothing was paid and it can be sent again`,
+        );
+      }
+    }
+    if (Date.now() > giveUp) {
+      throw new Error(
+        `transaction ${sent.hash} was sent and the server does not show it yet. It may still go through: look it up before paying again`,
+      );
+    }
+    await pause(1000);
   }
-  if (final.status !== rpc.Api.GetTransactionStatus.SUCCESS) {
-    throw new Error(`transaction ${sent.hash} ended as ${final.status}`);
-  }
-  return sent.hash;
 }
 
 /**
@@ -711,14 +914,19 @@ export async function payToAddress(options: {
   amount: bigint;
 }): Promise<string> {
   const { network, signer } = options;
-  const xdr = await buildPayment({ ...options, from: signer.publicKey() });
-  const tx = TransactionBuilder.fromXDR(xdr, network.networkPassphrase);
+  const built = await buildPayment({ ...options, from: signer.publicKey() });
+  const tx = TransactionBuilder.fromXDR(built, network.networkPassphrase);
   tx.sign(signer);
   return submitSigned(network, tx.toXDR());
 }
 
 /** The balance of `holder` in `token`, read from the token contract. */
 export async function tokenBalance(network: Network, token: string, holder: string): Promise<bigint> {
+  return (await tokenBalanceAt(network, token, holder)).value;
+}
+
+/** The balance of `holder` in `token`, with the ledger it was read from. */
+export async function tokenBalanceAt(network: Network, token: string, holder: string): Promise<At<bigint>> {
   const server = rpcServer(network);
   // A simulation is never submitted, so its source account does not have
   // to exist.
@@ -734,7 +942,7 @@ export async function tokenBalance(network: Network, token: string, holder: stri
   if (!rpc.Api.isSimulationSuccess(sim) || !sim.result) {
     throw new Error(`could not read the balance of ${holder} in ${token}`);
   }
-  return scValToNative(sim.result.retval) as bigint;
+  return { value: scValToNative(sim.result.retval) as bigint, ledger: sim.latestLedger ?? 0 };
 }
 
 /** Creates and funds an account on a test network. */

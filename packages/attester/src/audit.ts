@@ -6,7 +6,8 @@ import {
   scanDeposits,
   toClaim,
   toEventRef,
-  tokenBalance,
+  tokenBalanceAt,
+  type At,
   type Deposit,
   type Berth,
 } from '@berth/sdk';
@@ -62,6 +63,9 @@ export interface AuditReport {
   problems: string[];
 }
 
+/** How many more times the books of a token are read to get both sides from one ledger. */
+const BOOK_READS = 8;
+
 /**
  * Checks a Berth contract against the ledger without trusting its
  * attesters. Needs no key: everything it reads is public.
@@ -77,15 +81,24 @@ export async function audit(options: {
   startLedger?: number;
   /** Replaces the global `fetch` for event reads, mainly for tests. */
   fetch?: typeof fetch;
-  /** Replaces the token balance lookup, mainly for tests. */
-  balanceOf?: (token: string, holder: string) => Promise<bigint>;
+  /**
+   * Replaces the token balance lookup, mainly for tests. It may answer with
+   * the ledger the balance was read from; the audit then sets it beside
+   * liabilities read from that same ledger only.
+   */
+  balanceOf?: (token: string, holder: string) => Promise<bigint | At<bigint>>;
 }): Promise<AuditReport> {
   const { berth } = options;
   const rpcUrl = berth.network.rpcUrl;
   const contractId = berth.contractId;
   const startLedger = options.startLedger ?? (await berth.since());
-  const balanceOf =
-    options.balanceOf ?? ((token: string, holder: string) => tokenBalance(berth.network, token, holder));
+  // With the ledger each amount was read from. A lookup given from outside
+  // may name no ledger; its answer is then taken as it comes.
+  const balanceAt = async (token: string, holder: string): Promise<{ value: bigint; ledger?: number }> => {
+    if (!options.balanceOf) return tokenBalanceAt(berth.network, token, holder);
+    const answer = await options.balanceOf(token, holder);
+    return typeof answer === 'bigint' ? { value: answer } : answer;
+  };
 
   const scan = await scanDeposits({ rpcUrl, contractId, startLedger, fetch: options.fetch });
   const receipts = await scanContractEvents({
@@ -123,6 +136,10 @@ export async function audit(options: {
   const unexplained: AuditReport['unexplained'] = [];
   const seen = new Set<string>();
   for (const event of receipts.decoded) {
+    // The receipts were read a moment after the deposits. A receipt from a
+    // ledger the deposits were not read up to belongs to a deposit that is
+    // not in the list yet, not to no deposit at all.
+    if (event.ledger > scan.latestLedger) continue;
     const hash = Buffer.from(event.topics[0] as Uint8Array).toString('hex');
     if (known.has(hash) || seen.has(hash)) continue;
     seen.add(hash);
@@ -149,10 +166,26 @@ export async function audit(options: {
   for (const deposit of [...scan.deposits, ...scan.direct]) tokens.add(deposit.token);
   const books: TokenBooks[] = [];
   for (const token of tokens) {
-    const [held, owed] = await Promise.all([balanceOf(token, contractId), berth.liabilities(token)]);
+    // What the contract holds and what it owes are two reads. A withdrawal
+    // that lands between them leaves the balance without the money and the
+    // debt still with it: a solvent contract would look short for a moment.
+    // So the pair counts only when both were read from the same ledger;
+    // otherwise both are read again.
+    let read = await Promise.all([balanceAt(token, contractId), berth.liabilitiesAt(token)]);
+    const together = () => read[0].ledger === undefined || read[0].ledger === read[1].ledger;
+    for (let again = 0; !together() && again < BOOK_READS; again += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      read = await Promise.all([balanceAt(token, contractId), berth.liabilitiesAt(token)]);
+    }
+    const [held, owed] = [read[0].value, read[1].value];
     books.push({ token, held, owed, surplus: held - owed, unreported: unreported.get(token) ?? 0n });
     if (held < owed) {
-      problems.push(`the contract owes ${owed} of ${token} but holds only ${held}`);
+      problems.push(
+        together()
+          ? `the contract owes ${owed} of ${token} but holds only ${held}`
+          : `the contract owes ${owed} of ${token} and holds ${held}, but the two were read from different ledgers ` +
+              `(${read[1].ledger} and ${read[0].ledger}): run the audit again before believing it`,
+      );
     }
   }
 

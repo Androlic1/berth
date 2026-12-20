@@ -1,4 +1,4 @@
-import { scanContractEvents, invoiceLabel, isInvoiceId, type DecodedEvent } from '@berth/sdk';
+import { errorText, scanContractEvents, invoiceLabel, isInvoiceId, type DecodedEvent } from '@berth/sdk';
 
 /**
  * What a merchant's server receives when something happens in the contract.
@@ -246,7 +246,7 @@ export class Notifier {
       cursor = page.cursor;
     } catch (error) {
       // Reading failed. What is already queued is still delivered.
-      result.readError = error instanceof Error ? error.message : String(error);
+      result.readError = errorText(error);
       this.log(`read failed: ${result.readError}`);
     }
     // Saved before anything is posted: a crash now repeats a delivery, it
@@ -305,7 +305,7 @@ export class Notifier {
       });
       return response.ok ? undefined : `receiver answered ${response.status}`;
     } catch (error) {
-      return error instanceof Error ? error.message : String(error);
+      return errorText(error);
     }
   }
 
@@ -315,7 +315,7 @@ export class Notifier {
       try {
         await this.round();
       } catch (error) {
-        this.log(`round failed: ${String(error)}`);
+        this.log(`round failed: ${errorText(error)}`);
       }
       await new Promise<void>((resolve) => {
         const wake = () => {

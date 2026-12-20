@@ -110,6 +110,13 @@ class FakeBerth {
   async liabilities() {
     return this.owed;
   }
+
+  /** Set by a test to answer from another ledger, or with other amounts, read by read. */
+  liabilitiesAnswers?: { value: bigint; ledger: number }[];
+
+  async liabilitiesAt() {
+    return this.liabilitiesAnswers?.shift() ?? { value: this.owed, ledger: this.ledger };
+  }
 }
 
 const asBerth = (fake: FakeBerth) => fake as unknown as Berth;
@@ -379,4 +386,97 @@ test('the audit catches a contract that owes more than it holds', async () => {
   });
   assert.equal(report.ok, false);
   assert.match(report.problems[0]!, /owes 10 .* holds only 4/);
+});
+
+test('the audit does not call a contract short over a withdrawal that lands between its two reads', async () => {
+  const fake = new FakeBerth();
+  const events = [transferEvent({ amount: 100n, id: 1n })];
+  fake.held = 100n;
+  await new Attester({ berth: asBerth(fake), fetch: fakeRpc(events, 1500).fetch }).round();
+  assert.equal(fake.owed, 100n);
+  // Ten are withdrawn. The balance is read after the withdrawal, from the
+  // newer ledger; what is owed was read before it, from the older one. Set
+  // side by side they would say: owes 100, holds 90.
+  fake.liabilitiesAnswers = [{ value: 100n, ledger: 1500 }];
+  fake.owed = 90n;
+  fake.ledger = 1501;
+  let balanceReads = 0;
+  const report = await audit({
+    berth: asBerth(fake),
+    fetch: fakeRpc(events, 1501).fetch,
+    balanceOf: async () => {
+      balanceReads += 1;
+      return { value: 90n, ledger: 1501 };
+    },
+  });
+  assert.ok(report.ok, report.problems.join('; '));
+  assert.deepEqual(report.books, [{ token: TOKEN, held: 90n, owed: 90n, surplus: 0n, unreported: 0n }]);
+  assert.equal(balanceReads, 2, 'both sides were read again, from one ledger');
+});
+
+test('books that cannot be read from one ledger are reported as that, not as a shortfall', async () => {
+  const fake = new FakeBerth();
+  const events = [transferEvent({ amount: 100n, id: 1n })];
+  fake.held = 100n;
+  await new Attester({ berth: asBerth(fake), fetch: fakeRpc(events, 1500).fetch }).round();
+  // A server that is always one ledger behind for one of the two reads.
+  fake.liabilitiesAnswers = Array.from({ length: 20 }, () => ({ value: 100n, ledger: 1500 }));
+  const report = await audit({
+    berth: asBerth(fake),
+    fetch: fakeRpc(events, 1501).fetch,
+    balanceOf: async () => ({ value: 90n, ledger: 1501 }),
+  });
+  assert.equal(report.ok, false);
+  assert.match(
+    report.problems.join('; '),
+    /read from different ledgers \(1500 and 1501\): run the audit again/,
+  );
+  assert.doesNotMatch(report.problems.join('; '), /holds only/);
+
+  // A real shortfall, both sides from one ledger, is still called what it is.
+  const short = new FakeBerth();
+  short.held = 100n;
+  await new Attester({ berth: asBerth(short), fetch: fakeRpc(events, 1500).fetch }).round();
+  const real = await audit({
+    berth: asBerth(short),
+    fetch: fakeRpc(events, 1500).fetch,
+    balanceOf: async () => ({ value: 90n, ledger: short.ledger }),
+  });
+  assert.equal(real.ok, false);
+  assert.match(real.problems.join('; '), /owes 100 of .* but holds only 90/);
+});
+
+test('a receipt from a ledger the deposits were not read up to is not called unexplained', async () => {
+  const fake = new FakeBerth();
+  const first = transferEvent({ amount: 10n, id: 1n });
+  const second = transferEvent({ amount: 20n, id: 2n, ledger: 1502 });
+  fake.held = 30n;
+  await new Attester({ berth: asBerth(fake), fetch: fakeRpc([first, second], 1503).fetch }).round();
+  const receipts = [...fake.receipts.values()];
+  assert.equal(receipts.length, 2);
+  // The deposits are read up to ledger 1501. Then the second deposit lands
+  // in 1502 and is credited in 1503, and the receipts are read up to there.
+  const upTo1501 = fakeRpc([first], 1501);
+  const upTo1503 = fakeRpc(
+    [
+      first,
+      second,
+      receiptEvent('receipt_credited', receipts[0]!, 'c1'.repeat(32), 1200),
+      receiptEvent('receipt_credited', receipts[1]!, 'c2'.repeat(32), 1503),
+    ],
+    1503,
+  );
+  const asksForReceipts = xdr.ScVal.scvSymbol('receipt_credited').toXDR('base64');
+  const report = await audit({
+    berth: asBerth(fake),
+    fetch: ((input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) =>
+      (String(init?.body ?? '').includes(asksForReceipts) ? upTo1503 : upTo1501).fetch(
+        input,
+        init,
+      )) as typeof fetch,
+    balanceOf: async () => fake.held,
+  });
+  assert.equal(report.toLedger, 1501);
+  assert.deepEqual(report.unexplained, []);
+  assert.ok(report.ok, report.problems.join('; '));
 });

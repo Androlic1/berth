@@ -589,17 +589,45 @@ const COMMANDS: Record<string, Handler> = {
     if (action === 'show') {
       const invoice = await c.berth.invoice(id);
       if (!invoice) throw new UsageError(`there is no ${c.describeId(id)}`);
-      const due = invoice.amount - invoice.received;
-      c.print({ id, address: c.berth.addressOf(id), ...invoice, status: InvoiceStatus[invoice.status] }, [
-        `${c.describeId(id)}: ${InvoiceStatus[invoice.status]}${invoice.memo ? `  "${invoice.memo}"` : ''}`,
-        `merchant  ${c.describeId(invoice.merchant)}`,
-        `amount    ${c.show(invoice.amount, invoice.token)}`,
-        `received  ${c.show(invoice.received, invoice.token)}${due > 0n ? `, ${c.show(due)} still due` : ''}`,
-        `escrow    ${c.show(invoice.escrow, invoice.token)}`,
-        `extra     ${invoice.refund_excess ? 'sent back to the sender' : 'kept in escrow for a refund or sweep'}`,
-        `expires   ${invoice.expires_at === 0n ? 'never' : new Date(Number(invoice.expires_at) * 1000).toISOString()}`,
-        `pay to    ${c.berth.addressOf(id)}`,
-      ]);
+      const open = invoice.status === InvoiceStatus.Open;
+      const due = invoice.amount > invoice.received ? invoice.amount - invoice.received : 0n;
+      // For an open invoice: what is already on its way to it, so that
+      // nobody pays on top of money that only has to be credited.
+      const now = open && due > 0n ? await c.berth.due(id) : undefined;
+      const coming = now && (now.atDrop > 0n || now.onWay > 0n) ? now : undefined;
+      c.print(
+        {
+          id,
+          address: c.berth.addressOf(id),
+          ...invoice,
+          status: InvoiceStatus[invoice.status],
+          ...(now ? { atDrop: now.atDrop, onWay: now.onWay, left: now.left } : {}),
+        },
+        [
+          `${c.describeId(id)}: ${InvoiceStatus[invoice.status]}${invoice.memo ? `  "${invoice.memo}"` : ''}`,
+          `merchant  ${c.describeId(invoice.merchant)}`,
+          `amount    ${c.show(invoice.amount, invoice.token)}`,
+          `received  ${c.show(invoice.received, invoice.token)}${open && due > 0n ? `, ${c.show(due, invoice.token)} still due` : ''}`,
+          ...(coming
+            ? [
+                `coming    ${[
+                  coming.atDrop > 0n
+                    ? `${c.show(coming.atDrop, invoice.token)} waiting at the drop address`
+                    : '',
+                  coming.onWay > 0n ? `${c.show(coming.onWay, invoice.token)} sent and not credited yet` : '',
+                ]
+                  .filter(Boolean)
+                  .join(', ')}`,
+                `left      ${c.show(coming.left, invoice.token)} to pay once that is credited`,
+              ]
+            : []),
+          ...(open ? [] : ['closed    it takes no more payments']),
+          `escrow    ${c.show(invoice.escrow, invoice.token)}`,
+          `extra     ${invoice.refund_excess ? 'sent back to the sender' : 'kept in escrow for a refund or sweep'}`,
+          `expires   ${invoice.expires_at === 0n ? 'never' : new Date(Number(invoice.expires_at) * 1000).toISOString()}`,
+          `pay to    ${c.berth.addressOf(id)}`,
+        ],
+      );
     } else if (action === 'cancel') {
       const sent = await c.signing.cancelInvoice(id);
       c.print({ hash: sent.hash }, [`${c.describeId(id)} cancelled`, c.tx(sent.hash)]);

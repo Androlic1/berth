@@ -199,13 +199,25 @@ function PayPage({ sandbox, snap, invoice }: ViewProps & { invoice: Row }) {
   // with every refresh of the page and once more at each click.
   const [dropped, setDropped] = useState<{ id: bigint; units: bigint }>();
   const [unread, setUnread] = useState<bigint>();
+  // The invoice on the page was read a moment before its drop address. If
+  // it was credited in between, the two do not belong together: an invoice
+  // shown as unpaid beside a drop address that has just been emptied into
+  // it. The invoice is looked at once more, and when it has moved on, paying
+  // waits for the page to catch up.
+  const [behind, setBehind] = useState<bigint>();
+  const { status, received } = invoice;
   useEffect(() => {
     let live = true;
-    sandbox.berth.collectable(invoice.id, token).then(
-      (units) => {
+    (async () => {
+      const units = await sandbox.berth.collectable(invoice.id, token);
+      const fresh = await sandbox.berth.invoice(invoice.id);
+      return { units, moved: !fresh || fresh.status !== status || fresh.received !== received };
+    })().then(
+      ({ units, moved }) => {
         if (!live) return;
         setDropped({ id: invoice.id, units });
         setUnread(undefined);
+        setBehind(moved ? invoice.id : undefined);
       },
       // A read that failed is not a zero: the last amount stays on the page
       // and paying waits until a read works again.
@@ -214,7 +226,7 @@ function PayPage({ sandbox, snap, invoice }: ViewProps & { invoice: Row }) {
     return () => {
       live = false;
     };
-  }, [sandbox, invoice.id, token, snap.at]);
+  }, [sandbox, invoice.id, token, status, received, snap.at]);
   const atDrop = dropped?.id === invoice.id ? dropped.units : 0n;
   /** What is left to pay once the money at the drop address is collected. */
   const owed = due > atDrop ? due - atDrop : 0n;
@@ -242,7 +254,8 @@ function PayPage({ sandbox, snap, invoice }: ViewProps & { invoice: Row }) {
   // Another tab of this browser may be paying the same invoice.
   const elsewhere = usePayingElsewhere(sandbox.contractId, invoice.id);
   const dropUnread = unread === invoice.id;
-  const onItsWay = sent !== undefined || waiting.length > 0 || elsewhere || dropUnread;
+  const pageBehind = behind === invoice.id;
+  const onItsWay = sent !== undefined || waiting.length > 0 || elsewhere || dropUnread || pageBehind;
   const send = (key: string, done: string, work: () => Promise<string | void>) => {
     // Asked again at the click: the other tab may have started a moment ago.
     if (payingElsewhere(sandbox.contractId, invoice.id)) return Promise.resolve();
@@ -453,9 +466,11 @@ function PayPage({ sandbox, snap, invoice }: ViewProps & { invoice: Row }) {
               <span className="hint">
                 {dropUnread
                   ? 'What waits at the drop address of this invoice could not be read just now. The buttons return once it is known'
-                  : elsewhere && waiting.length === 0 && sent === undefined
-                    ? 'This invoice is being paid from another tab of this browser. The buttons return when it is credited'
-                    : 'A payment is on its way. The buttons return when it is credited'}
+                  : pageBehind
+                    ? 'This invoice changed on the ledger a moment ago. The buttons return when the page has read it again'
+                    : elsewhere && waiting.length === 0 && sent === undefined
+                      ? 'This invoice is being paid from another tab of this browser. The buttons return when it is credited'
+                      : 'A payment is on its way. The buttons return when it is credited'}
                 , so the same invoice is not paid twice by accident.
               </span>
             )}

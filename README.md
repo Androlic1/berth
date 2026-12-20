@@ -401,7 +401,7 @@ scripts             bindings generation, load test, browser walkthrough
 
 ```
 cargo test          77 contract tests, including a randomised solvency invariant
-npm test            73 tests of the SDK, the attester, the audit, the notifier and the command line
+npm test            90 tests of the SDK, the attester, the audit, the notifier and the command line
 npm run demo        the whole flow against testnet
 npm run load        a load test against testnet, about ten minutes (see below)
 npm run web:e2e     the browser sandbox driven by Playwright (see the script for setup)
@@ -454,6 +454,10 @@ ledger; now it simulates and sends it again.
   does for a `W...` address.
 - The attester and the audit read events from an RPC that keeps about seven days. An attester must not be offline
   longer than that, or it needs an archive source of events. The audit of older history has the same limit.
+- The audit reads what the contract holds and what it owes in two requests, and sets them side by side only
+  when both were answered from the same ledger; otherwise it reads both again. A withdrawal that lands between
+  the two would otherwise make a solvent contract look short for one run. If the two cannot be read from one
+  ledger after several tries, the audit says exactly that instead of reporting a shortfall.
 - Amounts in the command line and the demo assume 7 decimals, which every Stellar asset has. The contract itself
   makes no assumption.
 - Fee-on-transfer tokens work for direct deposits (the contract credits what it received) but an attested claim
@@ -497,14 +501,20 @@ ledger; now it simulates and sends it again.
 - One invoice open in several places. The payment page locks its buttons while a payment of the invoice is on
   its way. Tabs of one browser take turns: the paying tab holds a lock of the browser for as long as the wallet
   takes to answer, and a second tab waits. What is due is read from the ledger again before anything is sent,
-  after the wallet has signed too. Money waiting at the invoice's drop address counts as paid, and so does a
-  payment to its `W...` address that is on the ledger and not credited yet. If one of those reads fails the
-  page does not guess: it sends nothing and says so. Two different browsers or devices cannot warn each other
-  before either payment is on the ledger. If both pay, the contract credits the invoice once and holds the
-  second amount apart until the merchant returns it.
-- A transaction the page builds for a wallet is valid for five minutes, and the page counts them down. A
-  wallet that answers later is told the transaction expired and nothing was paid. From the command line a
-  transaction is valid for two minutes.
+  after the wallet has signed too (`Berth.due` in the SDK). Money waiting at the invoice's drop address counts
+  as paid, and so does a payment to its `W...` address that is on the ledger and not credited yet. Those are
+  separate reads and the ledger moves between them, so the invoice is read first and last: the answer is used
+  only when both reads agree and the last one comes from a ledger at least as new as the reads in between.
+  Otherwise everything is read again, and if a read fails or the invoice keeps changing the page does not
+  guess: it sends nothing and says so. Two different browsers or devices cannot warn each other before either
+  payment is on the ledger. If both pay, the contract credits the invoice once and holds the second amount
+  apart until the merchant returns it.
+- A wallet has five minutes to answer a request from the page, and the page counts them down. The transaction
+  itself stays valid thirty seconds longer, so an answer given in the last second can still be checked and
+  taken into a ledger; an answer after the five minutes is not sent. A transaction with less than fifteen
+  seconds left is never sent: measured on testnet, with ten seconds left it sometimes missed its last ledger.
+  A payment is reported as not made only once that is known: the network refused it, or a ledger has closed
+  after its time ran out without it. From the command line a transaction is valid for two minutes.
 - This version must be deployed fresh. Stored accounts gained a field since earlier versions, so upgrading an
   older deployment in place is not supported.
 - The contract and the code around it were reviewed four times by independent passes that tried to break them.

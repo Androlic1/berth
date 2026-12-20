@@ -4,6 +4,7 @@ import {
   ReceiptStatus,
   BerthError,
   claimHash,
+  errorText,
   scanDeposits,
   toClaim,
   toEventRef,
@@ -193,7 +194,7 @@ export class Attester {
             this.log(`REFUSED  ${label}: ${error.errorName}`);
           }
         } else {
-          again(deposit, String(error), label);
+          again(deposit, errorText(error), label);
         }
       }
     }
@@ -210,7 +211,7 @@ export class Attester {
       } catch (error) {
         stillMaturing.push(deposit);
         if (!(error instanceof BerthError && error.errorName === 'NotMature')) {
-          this.log(`finalize ${deposit.event.txHash.slice(0, 8)}: ${String(error)}`);
+          this.log(`finalize ${deposit.event.txHash.slice(0, 8)}: ${errorText(error)}`);
         }
       }
     }
@@ -234,7 +235,7 @@ export class Attester {
       try {
         await this.round({ rescan: rescanEvery > 0 && count % rescanEvery === 0 });
       } catch (error) {
-        this.log(`round failed: ${String(error)}`);
+        this.log(`round failed: ${errorText(error)}`);
       }
       await new Promise<void>((resolve) => {
         const wake = () => {

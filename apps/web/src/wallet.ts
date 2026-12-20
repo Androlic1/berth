@@ -213,11 +213,31 @@ export async function connectWallet(wallet: Wallet, network: Network): Promise<C
 }
 
 /**
- * Seconds a wallet has to answer a request to sign. The transaction is
- * valid for that long: time to unlock a device and read what is asked,
- * and no longer, so an answer forgotten for an hour cannot pay.
+ * Seconds a wallet has to answer a request to sign: time to unlock a
+ * device and read what is asked, and no longer, so an answer forgotten for
+ * an hour cannot pay. The page counts these down.
  */
 export const ANSWER_TIME = 300;
+
+/**
+ * Seconds the transaction stays valid beyond that. An answer given in the
+ * last second of its time still has to be checked against the ledger and
+ * taken into a ledger before the transaction runs out, so the transaction
+ * outlives the time the wallet is given by this much.
+ */
+const SEND_RESERVE = 30;
+
+/** Asks the wallet to sign, and refuses an answer that comes after the time the page gave it. */
+async function signInTime(from: Connected, network: Network, xdr: string): Promise<string> {
+  const asked = Date.now();
+  const signed = await from.wallet.sign(network, from.address, xdr);
+  if (Date.now() - asked > ANSWER_TIME * 1000) {
+    throw new Error(
+      `${from.wallet.name} answered after the request had expired, so nothing was sent and nothing was paid. Press the button again to start a new request.`,
+    );
+  }
+  return signed;
+}
 
 /**
  * Pays `amount` of `token` to a deposit address from a connected wallet.
@@ -229,8 +249,9 @@ export async function payWithWallet(
   /** Called after the wallet signed and before the payment is sent; throws to call it off. */
   beforeSending?: () => Promise<void>,
 ): Promise<string> {
-  const xdr = await buildPayment({ ...options, from: from.address, validFor: ANSWER_TIME });
-  const signed = await from.wallet.sign(options.network, from.address, xdr);
+  const validFor = ANSWER_TIME + SEND_RESERVE;
+  const xdr = await buildPayment({ ...options, from: from.address, validFor });
+  const signed = await signInTime(from, options.network, xdr);
   // A wallet can take minutes to answer, and the invoice may have been paid
   // some other way by then. A signed transfer that is not sent moves nothing.
   await beforeSending?.();
@@ -245,6 +266,7 @@ export async function collectWithWallet(
   from: Connected,
   options: { network: Network; contractId: string; id: bigint; token: string },
 ): Promise<string> {
-  const xdr = await buildCollect({ ...options, from: from.address, validFor: ANSWER_TIME });
-  return submitSigned(options.network, await from.wallet.sign(options.network, from.address, xdr));
+  const validFor = ANSWER_TIME + SEND_RESERVE;
+  const xdr = await buildCollect({ ...options, from: from.address, validFor });
+  return submitSigned(options.network, await signInTime(from, options.network, xdr));
 }
