@@ -478,3 +478,33 @@ test('a drop address is a contract address fixed by the contract, the id and the
   assert.notEqual(dropAddress(TOKEN, 1n, testnet), a);
   assert.throws(() => dropAddress(BERTH, 1n << 64n, testnet), RangeError);
 });
+
+test('a transaction the network refuses is explained in words, whatever its code', async () => {
+  const { networkRefusal } = await import('../src/index.js');
+  const codes = [
+    'txTooLate',
+    'txTooEarly',
+    'txBadSeq',
+    'txInsufficientBalance',
+    'txInsufficientFee',
+    'txNoAccount',
+    'txBadAuth',
+    'txBadAuthExtra',
+    'txMalformed',
+    'txSorobanInvalid',
+    'txFailed',
+    'txInternalError',
+  ];
+  for (const code of codes) {
+    const text = networkRefusal(code);
+    assert.ok(/Nothing was paid/.test(text), `${code}: says nothing was paid`);
+    assert.ok(!/\btx[A-Z]/.test(text), `${code}: no bare code in "${text}"`);
+    assert.ok(!/[{}"]/.test(text), `${code}: no JSON in "${text}"`);
+  }
+  // A code nobody listed is still a sentence, with the code for whoever looks it up.
+  assert.equal(
+    networkRefusal('txSomethingNew'),
+    'the network refused the transaction (its code: txSomethingNew). Nothing was paid; start again',
+  );
+  assert.equal(networkRefusal(''), 'the network refused the transaction. Nothing was paid; start again');
+});

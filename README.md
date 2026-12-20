@@ -401,7 +401,7 @@ scripts             bindings generation, load test, browser walkthrough
 
 ```
 cargo test          77 contract tests, including a randomised solvency invariant
-npm test            72 tests of the SDK, the attester, the audit, the notifier and the command line
+npm test            73 tests of the SDK, the attester, the audit, the notifier and the command line
 npm run demo        the whole flow against testnet
 npm run load        a load test against testnet, about ten minutes (see below)
 npm run web:e2e     the browser sandbox driven by Playwright (see the script for setup)
@@ -497,11 +497,14 @@ ledger; now it simulates and sends it again.
 - One invoice open in several places. The payment page locks its buttons while a payment of the invoice is on
   its way. Tabs of one browser take turns: the paying tab holds a lock of the browser for as long as the wallet
   takes to answer, and a second tab waits. What is due is read from the ledger again before anything is sent,
-  after the wallet has signed too, and money waiting at the invoice's drop address counts as paid. Two
-  different browsers or devices cannot warn each other. If both pay, the contract credits the invoice once and
-  holds the second amount apart until the merchant returns it.
-- A transaction the page builds is valid for two minutes. A wallet that answers later is told the transaction
-  expired and nothing was paid.
+  after the wallet has signed too. Money waiting at the invoice's drop address counts as paid, and so does a
+  payment to its `W...` address that is on the ledger and not credited yet. If one of those reads fails the
+  page does not guess: it sends nothing and says so. Two different browsers or devices cannot warn each other
+  before either payment is on the ledger. If both pay, the contract credits the invoice once and holds the
+  second amount apart until the merchant returns it.
+- A transaction the page builds for a wallet is valid for five minutes, and the page counts them down. A
+  wallet that answers later is told the transaction expired and nothing was paid. From the command line a
+  transaction is valid for two minutes.
 - This version must be deployed fresh. Stored accounts gained a field since earlier versions, so upgrading an
   older deployment in place is not supported.
 - The contract and the code around it were reviewed four times by independent passes that tried to break them.

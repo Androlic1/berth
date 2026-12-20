@@ -213,6 +213,13 @@ export async function connectWallet(wallet: Wallet, network: Network): Promise<C
 }
 
 /**
+ * Seconds a wallet has to answer a request to sign. The transaction is
+ * valid for that long: time to unlock a device and read what is asked,
+ * and no longer, so an answer forgotten for an hour cannot pay.
+ */
+export const ANSWER_TIME = 300;
+
+/**
  * Pays `amount` of `token` to a deposit address from a connected wallet.
  * The wallet shows the transfer and signs it. Returns the transaction hash.
  */
@@ -222,7 +229,7 @@ export async function payWithWallet(
   /** Called after the wallet signed and before the payment is sent; throws to call it off. */
   beforeSending?: () => Promise<void>,
 ): Promise<string> {
-  const xdr = await buildPayment({ ...options, from: from.address });
+  const xdr = await buildPayment({ ...options, from: from.address, validFor: ANSWER_TIME });
   const signed = await from.wallet.sign(options.network, from.address, xdr);
   // A wallet can take minutes to answer, and the invoice may have been paid
   // some other way by then. A signed transfer that is not sent moves nothing.
@@ -238,6 +245,6 @@ export async function collectWithWallet(
   from: Connected,
   options: { network: Network; contractId: string; id: bigint; token: string },
 ): Promise<string> {
-  const xdr = await buildCollect({ ...options, from: from.address });
+  const xdr = await buildCollect({ ...options, from: from.address, validFor: ANSWER_TIME });
   return submitSigned(options.network, await from.wallet.sign(options.network, from.address, xdr));
 }

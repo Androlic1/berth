@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { InvoiceStatus, invoiceLabel, toUnits } from '@berth/sdk';
+import { UNREADABLE, leftToPay, type Due } from '../due';
 import { payingAlone, payingElsewhere, usePayingElsewhere } from '../paying';
 import type { ViewProps } from '../App';
 import { XLM, type Snapshot } from '../sandbox';
@@ -197,11 +198,18 @@ function PayPage({ sandbox, snap, invoice }: ViewProps & { invoice: Row }) {
   // paying the whole amount on top of it would pay twice. It is read again
   // with every refresh of the page and once more at each click.
   const [dropped, setDropped] = useState<{ id: bigint; units: bigint }>();
+  const [unread, setUnread] = useState<bigint>();
   useEffect(() => {
     let live = true;
     sandbox.berth.collectable(invoice.id, token).then(
-      (units) => live && setDropped({ id: invoice.id, units }),
-      () => undefined,
+      (units) => {
+        if (!live) return;
+        setDropped({ id: invoice.id, units });
+        setUnread(undefined);
+      },
+      // A read that failed is not a zero: the last amount stays on the page
+      // and paying waits until a read works again.
+      () => live && setUnread(invoice.id),
     );
     return () => {
       live = false;
@@ -233,7 +241,8 @@ function PayPage({ sandbox, snap, invoice }: ViewProps & { invoice: Row }) {
   }, [sent, mark]);
   // Another tab of this browser may be paying the same invoice.
   const elsewhere = usePayingElsewhere(sandbox.contractId, invoice.id);
-  const onItsWay = sent !== undefined || waiting.length > 0 || elsewhere;
+  const dropUnread = unread === invoice.id;
+  const onItsWay = sent !== undefined || waiting.length > 0 || elsewhere || dropUnread;
   const send = (key: string, done: string, work: () => Promise<string | void>) => {
     // Asked again at the click: the other tab may have started a moment ago.
     if (payingElsewhere(sandbox.contractId, invoice.id)) return Promise.resolve();
@@ -243,21 +252,29 @@ function PayPage({ sandbox, snap, invoice }: ViewProps & { invoice: Row }) {
       () =>
         payingAlone(sandbox.contractId, invoice.id, async () => {
           if (open) {
-            // The page may be a few seconds behind the ledger: the invoice
-            // and its drop address are read once more before anything is sent.
-            const [now, units] = await Promise.all([
-              sandbox.berth.invoice(invoice.id),
-              sandbox.berth.collectable(invoice.id, token),
-            ]);
-            if (!now || now.status !== invoice.status || now.received !== invoice.received) {
+            // The page may be a few seconds behind the ledger: the invoice,
+            // its drop address and payments still on their way are read
+            // once more before anything is sent.
+            let now: Due;
+            try {
+              now = await leftToPay(sandbox.berth, invoice.id, true);
+            } catch {
+              throw new Error(UNREADABLE);
+            }
+            if (now.atDrop !== atDrop) setDropped({ id: invoice.id, units: now.atDrop });
+            if (now.invoice.status !== invoice.status || now.invoice.received !== invoice.received) {
               throw new Error(
                 'This invoice changed on the ledger a moment ago, so nothing was sent. The page now shows what is left to pay.',
               );
             }
-            if (units !== atDrop) {
-              setDropped({ id: invoice.id, units });
+            if (now.atDrop !== atDrop) {
               throw new Error(
-                `${show(units)} is now waiting at the drop address of this invoice, so nothing was sent. The page now shows what is left to pay.`,
+                `${show(now.atDrop)} is now waiting at the drop address of this invoice, so nothing was sent. The page now shows what is left to pay.`,
+              );
+            }
+            if (now.onWay > 0n) {
+              throw new Error(
+                `${show(now.onWay)} for this invoice is on the ledger and waiting to be credited, so nothing was sent.`,
               );
             }
           }
@@ -272,7 +289,11 @@ function PayPage({ sandbox, snap, invoice }: ViewProps & { invoice: Row }) {
     send(key, done, () => sandbox.pay('customer', invoice.address, amount, token));
   const percent =
     invoice.amount === 0n ? 0 : Math.min(100, Number((invoice.received * 100n) / invoice.amount));
-  const command = `stellar contract invoke --network testnet --source YOUR_KEY --id ${token} -- transfer --from YOUR_ADDRESS --to ${invoice.address} --amount ${due || invoice.amount}`;
+  // Offered only while something is left to pay and nothing is on its way, for exactly that amount.
+  const command =
+    open && owed > 0n && !onItsWay
+      ? `stellar contract invoke --network testnet --source YOUR_KEY --id ${token} -- transfer --from YOUR_ADDRESS --to ${invoice.address} --amount ${owed}`
+      : undefined;
 
   return (
     <Panel className="pay">
@@ -337,11 +358,17 @@ function PayPage({ sandbox, snap, invoice }: ViewProps & { invoice: Row }) {
           <a className="link open-page" href={`#/pay/${invoice.address}`} target="_blank" rel="noreferrer">
             Open the page the customer gets ↗
           </a>
-          <details>
-            <summary>Pay from your own terminal instead</summary>
-            <code className="command">{command}</code>
-            <Copy text={command} label="copy command" />
-          </details>
+          {command && (
+            <details>
+              <summary>Pay from your own terminal instead</summary>
+              <code className="command">{command}</code>
+              <Copy text={command} label="copy command" />
+              <p className="hint">
+                The amount is what is left to pay right now, {show(owed)}, in the token’s smallest units. Copy
+                it again if the invoice changes before you run it.
+              </p>
+            </details>
+          )}
         </div>
       </div>
 
@@ -424,10 +451,12 @@ function PayPage({ sandbox, snap, invoice }: ViewProps & { invoice: Row }) {
             </Button>
             {onItsWay && (
               <span className="hint">
-                {elsewhere && waiting.length === 0 && sent === undefined
-                  ? 'This invoice is being paid from another tab of this browser. '
-                  : 'A payment is on its way. '}
-                The buttons return when it is credited, so the same invoice is not paid twice by accident.
+                {dropUnread
+                  ? 'What waits at the drop address of this invoice could not be read just now. The buttons return once it is known'
+                  : elsewhere && waiting.length === 0 && sent === undefined
+                    ? 'This invoice is being paid from another tab of this browser. The buttons return when it is credited'
+                    : 'A payment is on its way. The buttons return when it is credited'}
+                , so the same invoice is not paid twice by accident.
               </span>
             )}
           </>

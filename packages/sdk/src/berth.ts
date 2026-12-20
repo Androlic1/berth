@@ -531,6 +531,8 @@ export async function buildPayment(options: {
   /** A `W...` deposit address, or any other address the token accepts. */
   to: string;
   amount: bigint;
+  /** Seconds the signer has to sign and send it. Two minutes unless given. */
+  validFor?: number;
 }): Promise<string> {
   const { network } = options;
   const server = rpcServer(network);
@@ -547,7 +549,7 @@ export async function buildPayment(options: {
       networkPassphrase: network.networkPassphrase,
     })
       .addOperation(call)
-      .setTimeout(120)
+      .setTimeout(options.validFor ?? 120)
       .build();
     return (await server.prepareTransaction(tx)).toXDR();
   } catch (error) {
@@ -590,6 +592,8 @@ export async function buildCollect(options: {
   from: string;
   id: bigint;
   token: string;
+  /** Seconds the signer has to sign and send it. Two minutes unless given. */
+  validFor?: number;
 }): Promise<string> {
   const { network } = options;
   const server = rpcServer(network);
@@ -604,7 +608,7 @@ export async function buildCollect(options: {
     networkPassphrase: network.networkPassphrase,
   })
     .addOperation(call)
-    .setTimeout(120)
+    .setTimeout(options.validFor ?? 120)
     .build();
   try {
     return (await server.prepareTransaction(tx)).toXDR();
@@ -618,8 +622,43 @@ function isMissingFunction(error: unknown): boolean {
   return /non-existent contract function|MissingValue/.test(String((error as Error)?.message ?? error));
 }
 
-const TOO_LATE =
-  'the transaction expired before it was signed: it is valid for two minutes. Nothing was paid; start again';
+const TOO_LATE = 'the transaction expired before it was signed and sent. Nothing was paid; start again';
+
+/**
+ * What to tell the sender when the network refuses a transaction outright,
+ * by the network's own code for the refusal (`txBadSeq`, `txTooLate`, ...).
+ * Nothing was paid in any of these cases.
+ */
+export function networkRefusal(code: string): string {
+  const known: Record<string, string> = {
+    txTooLate: TOO_LATE,
+    txTooEarly: 'the network refused the transaction: it is not valid yet. Nothing was paid; start again',
+    txBadSeq:
+      'the network refused the transaction: another transaction of the same account went through first. Nothing was paid; start again',
+    txInsufficientBalance:
+      'the network refused the transaction: the account does not hold enough XLM for the fee. Nothing was paid',
+    txInsufficientFee:
+      'the network refused the transaction: its fee is too low right now. Nothing was paid; try again',
+    txNoAccount:
+      'the network refused the transaction: the paying account does not exist on this network. Nothing was paid; fund the account, or check that the wallet is on the same network as this page',
+    txBadAuth:
+      'the network refused the transaction: it is not signed by the paying account, or it was signed for another network. Nothing was paid; check the account and the network chosen in the wallet',
+    txBadAuthExtra:
+      'the network refused the transaction: it carries a signature it does not need. Nothing was paid; sign it with the paying account only',
+    txMalformed:
+      'the network refused the transaction as malformed. Nothing was paid; start again, and if it repeats the wallet changed the transaction before signing it',
+    txSorobanInvalid:
+      'the network refused the transaction: what it declares it will read and pay for no longer fits. Nothing was paid; start again',
+    txFailed:
+      'the network tried the transaction and it failed. Nothing was paid; check the amount and the balance and start again',
+    txInternalError:
+      'the network had an internal error with the transaction. Nothing was paid; try again in a moment',
+  };
+  return (
+    known[code] ??
+    `the network refused the transaction${code ? ` (its code: ${code})` : ''}. Nothing was paid; start again`
+  );
+}
 
 /** Sends a signed transaction and waits for it. Returns its hash. */
 export async function submitSigned(network: Network, signedXdr: string): Promise<string> {
@@ -642,18 +681,7 @@ export async function submitSigned(network: Network, signedXdr: string): Promise
     } catch {
       // The result could not be read; the plain status is reported.
     }
-    const known: Record<string, string> = {
-      txTooLate: TOO_LATE,
-      txBadSeq:
-        'the network refused the transaction: another transaction of the same account went through first. Nothing was paid; start again',
-      txInsufficientBalance:
-        'the network refused the transaction: the account does not hold enough XLM for the fee. Nothing was paid',
-      txInsufficientFee:
-        'the network refused the transaction: its fee is too low right now. Nothing was paid; try again',
-    };
-    throw new Error(
-      known[code] ?? `transaction rejected by the network: ${code || sent.status}. Nothing was paid`,
-    );
+    throw new Error(networkRefusal(code));
   }
   // Wait for as long as the network may still take it. Giving up sooner
   // would report a payment as failed that can land a moment later, and the

@@ -98,7 +98,7 @@ Two pages work without the sandbox, for any Berth contract on testnet: `#/audit/
 ## Tests
 
 ```
-npm test             # SDK, attester, audit, command line: 72 tests, no network
+npm test             # SDK, attester, audit, command line: 73 tests, no network
 cargo test           # contract: 77 tests, about a minute
 ```
 

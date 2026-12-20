@@ -29,8 +29,10 @@ import {
   useCountdown,
   useTokenNames,
 } from '../ui';
+import { UNREADABLE, leftToPay, whyNot, type Due } from '../due';
 import { payingAlone, payingElsewhere, usePayingElsewhere } from '../paying';
 import {
+  ANSWER_TIME,
   WALLETS,
   collectWithWallet,
   connectWallet,
@@ -50,6 +52,8 @@ interface State {
   drop?: string;
   /** What waits at the drop address, by token. Only tokens with something waiting. */
   waiting: Record<string, bigint>;
+  /** The last read of the drop address failed, so `waiting` may be out of date. */
+  unread: boolean;
   /** Credited through the contract itself: collected from the drop address, or deposited directly. */
   direct: Direct[];
   at: number;
@@ -105,6 +109,8 @@ function Pay({ address, contractId, id }: { address: string; contractId: string;
   const reading = useRef(false);
   // Whether drop addresses are on never changes back, so it is asked until it is yes.
   const drops = useRef(false);
+  // What was last read at the drop address, by token.
+  const lastHeld = useRef<Record<string, bigint>>({});
 
   const refresh = useCallback(async () => {
     if (reading.current) return;
@@ -125,6 +131,7 @@ function Pay({ address, contractId, id }: { address: string; contractId: string;
       let before = await read();
       let [invoice, account] = before;
       let waiting: State['waiting'] = {};
+      let unread = false;
       let report: AuditReport;
       let events: Awaited<ReturnType<typeof scanContractEvents>>;
       for (let attempt = 0; ; attempt += 1) {
@@ -133,15 +140,22 @@ function Pay({ address, contractId, id }: { address: string; contractId: string;
         const tokens = [...new Set([before[0]?.token ?? XLM, ...(ownSandbox(contractId)?.tokens ?? [])])];
         // An invoice takes one token. An account takes any, so each is looked at.
         const dropTokens = !drop ? [] : before[0] ? [before[0].token] : tokens;
-        let held: bigint[];
+        let held: (bigint | undefined)[];
         [report, events, held] = await Promise.all([
           audit({ berth, tokens }),
           scanContractEvents({ rpcUrl: NETWORK.rpcUrl, contractId, startLedger: await berth.since() }),
-          Promise.all(dropTokens.map((token) => berth.collectable(id, token).catch(() => 0n))),
+          Promise.all(dropTokens.map((token) => berth.collectable(id, token).catch(() => undefined))),
         ]);
         waiting = {};
+        unread = false;
         dropTokens.forEach((token, i) => {
-          if (held[i]! > 0n) waiting[token] = held[i]!;
+          // A read that failed is not a zero: the last amount that was read
+          // stays on the page and paying waits until the next read works.
+          const units = held[i];
+          if (units === undefined) unread = true;
+          else lastHeld.current[token] = units;
+          const shown = units ?? lastHeld.current[token] ?? 0n;
+          if (shown > 0n) waiting[token] = shown;
         });
         const after = await read();
         [invoice, account] = after;
@@ -162,7 +176,7 @@ function Pay({ address, contractId, id }: { address: string; contractId: string;
             drop: data.from === drop,
           };
         });
-      setState({ invoice, account, report, returned, drop, waiting, direct, at: Date.now() });
+      setState({ invoice, account, report, returned, drop, waiting, unread, direct, at: Date.now() });
       setProblem(null);
     } catch (error) {
       setProblem(explain(error));
@@ -204,6 +218,7 @@ function Pay({ address, contractId, id }: { address: string; contractId: string;
             returned={state.returned}
             drop={state.drop}
             waiting={state.waiting}
+            unread={state.unread}
             direct={state.direct}
             contractId={contractId}
             refresh={refresh}
@@ -252,23 +267,18 @@ function InvoicePage(props: {
   returned: State['returned'];
   drop?: string;
   waiting: State['waiting'];
+  unread: boolean;
   direct: Direct[];
   contractId: string;
   refresh: () => Promise<void>;
 }) {
   const { invoice, payments } = props;
   const { contractId, id, drop } = props;
-  // What is left to pay at this moment: the invoice and its drop address, read from the ledger.
-  const dueNow = useCallback(async () => {
-    const berth = new Berth({ contractId, network: NETWORK });
-    const [now, held] = await Promise.all([
-      berth.invoice(id),
-      drop ? berth.collectable(id, invoice.token).catch(() => 0n) : 0n,
-    ]);
-    if (!now || now.status !== InvoiceStatus.Open) return 0n;
-    const due = now.amount > now.received ? now.amount - now.received : 0n;
-    return due > held ? due - held : 0n;
-  }, [contractId, id, drop, invoice.token]);
+  // What is left to pay at this moment, read from the ledger again.
+  const dueNow = useCallback(
+    () => leftToPay(new Berth({ contractId, network: NETWORK }), id, drop !== undefined),
+    [contractId, id, drop],
+  );
   const left = useCountdown(invoice.expires_at);
   const paid = invoice.status === InvoiceStatus.Paid;
   const open = invoice.status === InvoiceStatus.Open;
@@ -351,6 +361,7 @@ function InvoicePage(props: {
           // the button asks only for the rest.
           amount={due > atDrop ? due - atDrop : due}
           payable={open && due > atDrop}
+          unread={props.unread}
           inFlight={waiting.length > 0}
           dueNow={dueNow}
           contractId={props.contractId}
@@ -463,7 +474,9 @@ function HowToPay(props: {
   /** A payment of this invoice is on the ledger and not credited yet. */
   inFlight?: boolean;
   /** For an invoice: what is left to pay right now, read from the ledger. */
-  dueNow?: () => Promise<bigint>;
+  dueNow?: () => Promise<Due>;
+  /** The drop address could not be read; what waits there is not known. */
+  unread?: boolean;
   contractId: string;
   refresh: () => Promise<void>;
   /** Changes when the page sees the payment arrive. */
@@ -492,7 +505,7 @@ function HowToPay(props: {
   // Another tab of this browser may be paying the same id; an account takes
   // any number of deposits, an invoice should be paid once.
   const elsewhere = usePayingElsewhere(props.contractId, props.id) && isInvoiceId(props.id);
-  const waits = elsewhere || props.inFlight === true;
+  const waits = elsewhere || props.inFlight === true || props.unread === true;
   const locked = busy !== null || sent !== null || waits;
   const [result, setResult] = useState<{ ok: boolean; text: string; hash?: string } | null>(null);
   // A sandbox made in this browser can pay its own contract's addresses.
@@ -547,14 +560,17 @@ function HowToPay(props: {
       // The page may be behind the ledger, and a wallet can take minutes to
       // answer: what is due is read again before anything is sent.
       const stillDue = async () => {
-        const due = await props.dueNow?.();
-        if (due !== undefined && due < amount) {
+        if (!props.dueNow) return;
+        let now: Due;
+        try {
+          now = await props.dueNow();
+        } catch {
+          throw new Error(UNREADABLE);
+        }
+        const reason = whyNot(now, amount, (units) => money(units, props.token));
+        if (reason) {
           void props.refresh();
-          throw new Error(
-            due === 0n
-              ? 'This invoice was paid in the meantime, so nothing was sent.'
-              : 'Less is due on this invoice than a moment ago, so nothing was sent. The page now shows what is left to pay.',
-          );
+          throw new Error(reason);
         }
       };
       const send = async () => {
@@ -789,6 +805,9 @@ function HowToPay(props: {
                 Pay from the sandbox customer wallet
               </button>
             )}
+            {wallet && (busy === 'wallet' || busy === 'collect-wallet') && (
+              <AnswerClock name={wallet.wallet.name} />
+            )}
             {wallet && via === 'w' && !wallet.wallet.muxed && (
               <span className="hint">
                 {wallet.wallet.name} cannot read a W address yet: its transaction decoder is older than the
@@ -798,10 +817,12 @@ function HowToPay(props: {
             )}
             {waits && busy === null && sent === null && (
               <span className="hint">
-                {elsewhere
-                  ? 'This invoice is being paid from another tab of this browser. '
-                  : 'A payment of this invoice is on the ledger and waiting to be credited. '}
-                The buttons return once it is, so the invoice is not paid twice by accident.
+                {props.unread
+                  ? 'What waits at the drop address of this invoice could not be read just now. The page is trying again; the buttons return once it knows'
+                  : elsewhere
+                    ? 'This invoice is being paid from another tab of this browser. The buttons return once it is'
+                    : 'A payment of this invoice is on the ledger and waiting to be credited. The buttons return once it is'}
+                , so the invoice is not paid twice by accident.
               </span>
             )}
             {!wallet && (
@@ -926,5 +947,25 @@ export function PublicShell(props: { contractId?: string; children: React.ReactN
         from the public ledger.
       </footer>
     </div>
+  );
+}
+
+/** Counts down the time a wallet has to answer a request to sign. */
+function AnswerClock({ name }: { name: string }) {
+  const [left, setLeft] = useState(ANSWER_TIME);
+  useEffect(() => {
+    const started = Date.now();
+    const timer = setInterval(
+      () => setLeft(Math.max(0, ANSWER_TIME - Math.floor((Date.now() - started) / 1000))),
+      1000,
+    );
+    return () => clearInterval(timer);
+  }, []);
+  return (
+    <span className="hint answer-clock">
+      {left > 0
+        ? `Waiting for ${name} to answer. The request is good for ${clock(left)} more; after that nothing is paid and you can start again.`
+        : `The request to ${name} has expired. If it answers now nothing is paid; you can start again.`}
+    </span>
   );
 }
