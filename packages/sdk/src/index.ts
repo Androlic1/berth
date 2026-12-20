@@ -62,6 +62,7 @@ export {
   WrongSignerError,
   TransactionFailedError,
   NotSentError,
+  OutcomeUnknownError,
   errorName,
   errorText,
   isServerAnswer,

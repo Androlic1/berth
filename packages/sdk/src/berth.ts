@@ -31,6 +31,7 @@ import {
   TransactionFailedError,
   BerthError,
   NotSentError,
+  OutcomeUnknownError,
   errorName,
   errorText,
   isServerAnswer,
@@ -549,7 +550,41 @@ export class Berth {
     for (let attempt = 1; ; attempt += 1) {
       try {
         const assembled = await make();
-        const sent = await assembled.signAndSend({ watcher: dropWatcher(this.network, assembled) });
+        const watch = dropWatcher(this.network, assembled);
+        let sent: Awaited<ReturnType<typeof assembled.signAndSend>>;
+        try {
+          sent = await assembled.signAndSend({ watcher: watch });
+        } catch (error) {
+          if (error instanceof Dropped) throw error;
+          // A send that was not answered at all may have arrived: the
+          // transaction is signed and nothing says the network refused it.
+          const unanswered = !watch.hash();
+          if (unanswered && (notTaken(error) || !watch.adopt())) throw error;
+          // The transaction is in a queue, or may be, and the wait for it
+          // broke: the send or a read of its status failed, or the SDK
+          // stopped waiting. That says nothing about the transaction, which
+          // may be applied any moment. Reporting a failure here would have
+          // the caller do it again and get it twice, so the same
+          // transaction is followed to its end.
+          let seen: rpc.Api.GetTransactionResponse;
+          try {
+            seen = await watch.follow(unanswered);
+          } catch (gone) {
+            // It ran out, and the network may never have had it: not a
+            // collision with another transaction, so not made again here.
+            if (unanswered && gone instanceof Dropped && !gone.outrun) {
+              throw new NotSentError(
+                'the network did not take the transaction before it ran out. Nothing changed; try again',
+              );
+            }
+            throw gone;
+          }
+          if (seen.status !== rpc.Api.GetTransactionStatus.SUCCESS) {
+            throw new TransactionFailedError(watch.hash(), String(seen.status));
+          }
+          const parse = (assembled.options as { parseResultXdr: (value: unknown) => T }).parseResultXdr;
+          return { value: unwrap(parse(seen.returnValue)), hash: watch.hash() };
+        }
         const hash = sent.sendTransactionResponse?.hash ?? '';
         const status = sent.getTransactionResponse?.status;
         if (status !== rpc.Api.GetTransactionStatus.SUCCESS) {
@@ -630,6 +665,12 @@ function markingSigner(signer: Keypair, networkPassphrase: string) {
 
 /** How many different marks there are: every second up to September 2020, long past for any ledger. */
 const MARKS = 1_600_000_000;
+
+/**
+ * Seconds without any answer from the server, after a send that was not
+ * answered either, before the outcome is reported as unknown.
+ */
+const SILENCE = 30;
 
 /** A transaction that was sent and is proven never to be applied. */
 class Dropped extends Error {
@@ -728,18 +769,82 @@ function spends(tx: unknown): { source: string; sequence: bigint; expires: numbe
  * after the five minutes the SDK would give it.
  */
 function dropWatcher(network: Network, assembled: { signed?: unknown }) {
+  const server = rpcServer(network);
   let hash = '';
+  let expires = 0;
   let proof: DropProof | undefined;
+  const note = (answer: rpc.Api.GetTransactionResponse) => {
+    if (answer.status !== rpc.Api.GetTransactionStatus.NOT_FOUND) return;
+    const gone = proof?.note(answer);
+    if (gone) throw new Dropped(hash, gone === 'outrun');
+  };
+  const watchFor = (its: string) => {
+    hash = its;
+    const spent = spends(assembled.signed);
+    if (!spent) return;
+    expires = spent.expires;
+    proof = new DropProof(server, spent.source, spent.sequence, spent.expires);
+  };
   return {
-    onSubmitted: (response?: { hash?: string }) => {
-      hash = response?.hash ?? '';
-      const spent = spends(assembled.signed);
-      if (spent) proof = new DropProof(rpcServer(network), spent.source, spent.sequence, spent.expires);
+    onSubmitted: (response?: { hash?: string }) => watchFor(response?.hash ?? ''),
+    /**
+     * Takes up the signed transaction when its send was never answered, so
+     * that it can be followed by its own hash. False when nothing was signed.
+     */
+    adopt: (): boolean => {
+      const signed = assembled.signed as { hash?: () => Uint8Array } | undefined;
+      if (typeof signed?.hash !== 'function') return false;
+      watchFor(Buffer.from(signed.hash()).toString('hex'));
+      return hash !== '';
     },
     onProgress: (answer?: rpc.Api.GetTransactionResponse) => {
-      if (!answer || answer.status !== rpc.Api.GetTransactionStatus.NOT_FOUND) return;
-      const gone = proof?.note(answer);
-      if (gone) throw new Dropped(hash, gone === 'outrun');
+      if (answer) note(answer);
+    },
+    /** The hash of the transaction once a server took it into its queue; empty before that. */
+    hash: () => hash,
+    /**
+     * Looks for the transaction until the ledger has applied it, or it is
+     * proven gone (`Dropped`). A read that fails is made again. When its
+     * time has long run out and no read has worked since, the outcome is
+     * not known, and that is what is reported, with the hash to look up.
+     */
+    follow: async (unanswered = false): Promise<rpc.Api.GetTransactionResponse> => {
+      const giveUp = (expires > 0 ? expires * 1000 : Date.now() + 300_000) + 120_000;
+      const silence = Date.now() + SILENCE * 1000;
+      let heard = false;
+      // With a send that was not answered the transaction may be in no
+      // queue at all. Handing over the same signed transaction again cannot
+      // apply it twice, so that is done until a server answers for it.
+      let handOver = unanswered ? 3 : 0;
+      for (;;) {
+        let answer: rpc.Api.GetTransactionResponse | undefined;
+        try {
+          answer = await server.getTransaction(hash);
+          heard = true;
+        } catch {
+          // Says nothing about the transaction; asked again.
+        }
+        if (answer && answer.status !== rpc.Api.GetTransactionStatus.NOT_FOUND) return answer;
+        if (answer && handOver > 0) {
+          handOver -= 1;
+          try {
+            const again = await server.sendTransaction(
+              assembled.signed as Parameters<typeof server.sendTransaction>[0],
+            );
+            if (again.status !== 'TRY_AGAIN_LATER') handOver = 0;
+          } catch {
+            // Not answered again; the next round tries once more.
+          }
+        }
+        if (answer) note(answer);
+        // No answer to the send and none to any read since: the server
+        // cannot be reached, and waiting out the transaction's time would
+        // tell nothing more.
+        if (Date.now() > giveUp || (unanswered && !heard && Date.now() > silence)) {
+          throw new OutcomeUnknownError(hash);
+        }
+        await pause(1000);
+      }
     },
   };
 }
@@ -1048,8 +1153,13 @@ export const SEND_MARGIN = 15;
 export async function submitSigned(
   network: Network,
   signedXdr: string,
-  /** `margin`: seconds of validity below which it is not sent at all. `SEND_MARGIN` unless given. */
-  options: { margin?: number } = {},
+  /**
+   * `margin`: seconds of validity below which it is not sent at all,
+   * `SEND_MARGIN` unless given. `silence`: seconds without any answer from
+   * the server, after a send that was not answered either, before the
+   * outcome is reported as unknown; thirty unless given.
+   */
+  options: { margin?: number; silence?: number } = {},
 ): Promise<string> {
   const server = rpcServer(network);
   const tx = TransactionBuilder.fromXDR(signedXdr, network.networkPassphrase);
@@ -1060,20 +1170,33 @@ export async function submitSigned(
   // answer is immediate instead of a wait for something that will not come.
   const margin = options.margin ?? SEND_MARGIN;
   if (left < margin) throw new Error(TOO_LATE);
-  let sent = await server.sendTransaction(tx);
+  const hash = Buffer.from(tx.hash()).toString('hex');
+  // A send with no answer may have arrived all the same. From then on the
+  // transaction may be in a queue whatever a later send says, so nothing
+  // below reports it as not paid without proof from the ledger.
+  let unanswered = false;
+  const send = async () => {
+    try {
+      return await server.sendTransaction(tx);
+    } catch {
+      unanswered = true;
+      return undefined;
+    }
+  };
+  let sent = await send();
   // A busy network asks to be tried again; the transaction is in no queue yet.
-  for (let again = 0; sent.status === 'TRY_AGAIN_LATER' && again < 3; again += 1) {
+  for (let again = 0; sent?.status === 'TRY_AGAIN_LATER' && again < 3; again += 1) {
     await pause(2000);
     // Waiting used up validity. The same floor holds for every try, not only the first.
     if (expires > 0 && expires - Date.now() / 1000 < margin) throw new Error(BUSY_TOO_LONG);
-    sent = await server.sendTransaction(tx);
+    sent = await send();
   }
-  if (sent.status === 'TRY_AGAIN_LATER') {
+  if (!unanswered && sent?.status === 'TRY_AGAIN_LATER') {
     throw new Error(
       'the network is too busy to take the transaction right now. Nothing was paid; try again in a moment',
     );
   }
-  if (sent.status === 'ERROR') {
+  if (!unanswered && sent?.status === 'ERROR') {
     let code = '';
     try {
       // The result is an XDR union; its code is `result.type` in this SDK
@@ -1090,19 +1213,27 @@ export async function submitSigned(
   const giveUp = Date.now() + (expires > 0 ? left + 120 : 60) * 1000;
   const spent = spends(tx);
   const proof = spent ? new DropProof(server, spent.source, spent.sequence, expires) : undefined;
+  // After a send without an answer the transaction may be in no queue at
+  // all. Once a server answers that it does not know it, the same signed
+  // transaction is handed over again, a few times: sent twice it still
+  // cannot be applied twice.
+  let handOver = unanswered && (!sent || sent.status === 'TRY_AGAIN_LATER') ? 3 : 0;
+  let heard = sent !== undefined;
+  const silence = Date.now() + (options.silence ?? SILENCE) * 1000;
   for (;;) {
     let seen: rpc.Api.GetTransactionResponse | undefined;
     try {
-      seen = await server.getTransaction(sent.hash);
+      seen = await server.getTransaction(hash);
+      heard = true;
     } catch {
       // A read that failed, for whatever reason, says nothing about the
       // transaction. It was sent, so it is looked for again; stopping here
       // would report a payment as failed that may be on the ledger.
     }
-    if (seen?.status === rpc.Api.GetTransactionStatus.SUCCESS) return sent.hash;
+    if (seen?.status === rpc.Api.GetTransactionStatus.SUCCESS) return hash;
     if (seen?.status === rpc.Api.GetTransactionStatus.FAILED) {
       throw new Error(
-        `transaction ${sent.hash} was taken into a ledger and failed there. Nothing was paid; check the balance and start again`,
+        `transaction ${hash} was taken into a ledger and failed there. Nothing was paid; check the balance and start again`,
       );
     }
     // A ledger that closed after the transaction's time ran out cannot hold
@@ -1113,17 +1244,31 @@ export async function submitSigned(
     const gone = seen?.status === rpc.Api.GetTransactionStatus.NOT_FOUND ? proof?.note(seen) : undefined;
     if (gone === 'expired') {
       throw new Error(
-        `transaction ${sent.hash} was not included before it expired; nothing was paid and it can be sent again`,
+        `transaction ${hash} was not included before it expired; nothing was paid and it can be sent again`,
       );
     }
     if (gone === 'outrun') {
       throw new Error(
-        `transaction ${sent.hash} was not included: another transaction of the same account went through first. Nothing was paid; start again`,
+        `transaction ${hash} was not included: another transaction of the same account went through first. Nothing was paid; start again`,
+      );
+    }
+    if (
+      seen?.status === rpc.Api.GetTransactionStatus.NOT_FOUND &&
+      handOver > 0 &&
+      (expires === 0 || expires - Date.now() / 1000 >= margin)
+    ) {
+      handOver -= 1;
+      const again = await send();
+      if (again && again.status !== 'TRY_AGAIN_LATER') handOver = 0;
+    }
+    if (unanswered && !heard && Date.now() > silence) {
+      throw new Error(
+        `transaction ${hash} was handed to the network and no answer came back, to the send or to any question since. It may have gone through: look it up before paying again`,
       );
     }
     if (Date.now() > giveUp) {
       throw new Error(
-        `transaction ${sent.hash} was sent and the server does not show it yet. It may still go through: look it up before paying again`,
+        `transaction ${hash} was sent and the server does not show it yet. It may still go through: look it up before paying again`,
       );
     }
     await pause(1000);

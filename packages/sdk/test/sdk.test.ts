@@ -19,6 +19,7 @@ import {
   TESTNET,
   TransactionFailedError,
   NotSentError,
+  OutcomeUnknownError,
   SEND_MARGIN,
   submitSigned,
   Berth,
@@ -538,7 +539,7 @@ function sentPayment(answers: {
   const proto = rpc.Server.prototype as unknown as Record<string, unknown>;
   const real = { send: proto.sendTransaction, get: proto.getTransaction, entries: proto.getLedgerEntries };
   let polls = 0;
-  proto.sendTransaction = async () => ({ status: 'PENDING', hash: 'cafe' });
+  proto.sendTransaction = async () => ({ status: 'PENDING' });
   proto.getTransaction = async () => {
     polls += 1;
     return { latestLedgerCloseTime: '1', ...answers.seen(polls) };
@@ -555,7 +556,7 @@ function sentPayment(answers: {
     proto.getTransaction = real.get;
     proto.getLedgerEntries = real.entries;
   };
-  return { xdr: tx.toXDR(), restore, polls: () => polls };
+  return { xdr: tx.toXDR(), hash: Buffer.from(tx.hash()).toString('hex'), restore, polls: () => polls };
 }
 
 test('a sent transaction whose sequence number another one used is reported at once, not after it expires', async () => {
@@ -569,7 +570,7 @@ test('a sent transaction whose sequence number another one used is reported at o
   try {
     await assert.rejects(
       submitSigned(TESTNET, world.xdr),
-      /cafe was not included: another transaction of the same account went through first\. Nothing was paid/,
+      /transaction [0-9a-f]{64} was not included: another transaction of the same account went through first\. Nothing was paid/,
     );
   } finally {
     world.restore();
@@ -587,7 +588,7 @@ test('a sequence number used by the transaction itself is not taken for a miss',
     account: () => ({ sequence: 6n, ledger: 105 }),
   });
   try {
-    assert.equal(await submitSigned(TESTNET, world.xdr), 'cafe');
+    assert.equal(await submitSigned(TESTNET, world.xdr), world.hash);
   } finally {
     world.restore();
   }
@@ -601,7 +602,7 @@ test('a transaction still waiting its turn is waited for', async () => {
     account: () => ({ sequence: 5n, ledger: 100 }),
   });
   try {
-    assert.equal(await submitSigned(TESTNET, world.xdr), 'cafe');
+    assert.equal(await submitSigned(TESTNET, world.xdr), world.hash);
   } finally {
     world.restore();
   }
@@ -645,6 +646,291 @@ test('two calls that are alike in everything are still two transactions', async 
     assert.equal(tx.signatures.length, 1);
     assert.ok(key.verify(tx.hash(), tx.signatures[0]!.signature as unknown as Buffer));
   }
+});
+
+test('a payment whose send got no answer is not reported as failed: it is handed over again and found', async () => {
+  const world = sentPayment({
+    seen: (poll) => ({ status: poll < 2 ? 'NOT_FOUND' : 'SUCCESS', latestLedger: 100 + poll }),
+    account: () => ({ sequence: 5n, ledger: 100 }),
+  });
+  const proto = rpc.Server.prototype as unknown as Record<string, unknown>;
+  let sends = 0;
+  proto.sendTransaction = async () => {
+    sends += 1;
+    // The first send reaches nobody, as far as this program can tell.
+    if (sends === 1) throw new Error('socket hang up');
+    return { status: 'PENDING' };
+  };
+  try {
+    const hash = await submitSigned(TESTNET, world.xdr);
+    assert.match(hash, /^[0-9a-f]{64}$/);
+  } finally {
+    world.restore();
+  }
+  assert.equal(sends, 2);
+});
+
+test('after a send without an answer a refusal of the next send proves nothing: the ledger is asked', async () => {
+  // The first send arrived and was applied. The server asked first is a ledger behind and does not
+  // know it yet; handed over again, the transaction is refused because its sequence number is spent.
+  const world = sentPayment({
+    seen: (poll) => ({ status: poll < 2 ? 'NOT_FOUND' : 'SUCCESS', latestLedger: 100 + poll }),
+    account: () => ({ sequence: 6n, ledger: 101 }),
+  });
+  const proto = rpc.Server.prototype as unknown as Record<string, unknown>;
+  let sends = 0;
+  proto.sendTransaction = async () => {
+    sends += 1;
+    if (sends === 1) throw new Error('timeout');
+    return { status: 'ERROR', errorResult: { result: { type: 'txBadSeq' } } };
+  };
+  try {
+    assert.match(await submitSigned(TESTNET, world.xdr), /^[0-9a-f]{64}$/, 'reported as paid, which it is');
+  } finally {
+    world.restore();
+  }
+  assert.equal(sends, 2, 'handed over once more, and refused');
+});
+
+test('a payment with no answer to its send or to anything after says so, with the hash, and does not say it failed', async () => {
+  const world = sentPayment({
+    seen: () => ({ status: 'NOT_FOUND', latestLedger: 100 }),
+    account: () => ({ sequence: 5n, ledger: 100 }),
+  });
+  const proto = rpc.Server.prototype as unknown as Record<string, unknown>;
+  const down = async () => {
+    throw new Error('no connection');
+  };
+  proto.sendTransaction = down;
+  proto.getTransaction = down;
+  try {
+    await assert.rejects(submitSigned(TESTNET, world.xdr, { silence: 1 }), (error: unknown) => {
+      const text = (error as Error).message;
+      assert.match(text, /^transaction [0-9a-f]{64} was handed to the network and no answer came back/);
+      assert.match(text, /It may have gone through: look it up before paying again/);
+      assert.doesNotMatch(text, /[Nn]othing was paid/);
+      return true;
+    });
+  } finally {
+    world.restore();
+  }
+});
+
+/**
+ * A Berth whose `open_account` call is taken into a queue and whose wait
+ * then breaks with `broke`, as when a read of the status fails. What the
+ * ledger says about the transaction afterwards is set by the test.
+ */
+function berthWhoseWaitBreaks(answers: {
+  /** What `getTransaction` does on each poll: an answer, or an error to throw. */
+  seen: (
+    poll: number,
+    hash: string,
+  ) => { status: string; latestLedger: number; returnValue?: unknown } | Error;
+  /** The account's sequence number on the ledger; the transactions spend number 6. */
+  sequence?: bigint;
+  /** Seconds since 1970 at which the transactions run out; far ahead unless given. */
+  expires?: number;
+  /** How many sends break; later ones succeed in the ordinary way. */
+  breaks?: number;
+  /**
+   * The send itself gets no answer, so the SDK never learns a hash. What a
+   * later hand-over of the same signed transaction is answered with.
+   */
+  unanswered?: (handOver: number) => { status: string } | Error;
+}) {
+  const key = Keypair.random();
+  const berth = new Berth({ contractId: BERTH, network: TESTNET, signer: key });
+  const client = (berth as unknown as { client: Record<string, unknown> }).client;
+  let sends = 0;
+  let polls = 0;
+  client.open_account = async () => {
+    const tx = new TransactionBuilder(new StellarAccount(key.publicKey(), '5'), {
+      fee: '100',
+      networkPassphrase: TESTNET.networkPassphrase,
+      timebounds: { minTime: 0, maxTime: answers.expires ?? 4_000_000_000 },
+    })
+      .addOperation(Operation.payment({ destination: PAYER, asset: Asset.native(), amount: '1' }))
+      .build();
+    tx.sign(key);
+    return {
+      signed: tx,
+      options: { parseResultXdr: (value: unknown) => value },
+      signAndSend: async ({ watcher }: { watcher: { onSubmitted: (r: { hash: string }) => void } }) => {
+        sends += 1;
+        if (sends > (answers.breaks ?? 1)) {
+          return {
+            sendTransactionResponse: { hash: `tx${sends}` },
+            getTransactionResponse: { status: 'SUCCESS' },
+            result: 8n,
+          };
+        }
+        if (answers.unanswered) throw new Error('no answer to the send');
+        watcher.onSubmitted({ hash: `tx${sends}` });
+        throw new Error('the read of the status failed');
+      },
+    };
+  };
+  const proto = rpc.Server.prototype as unknown as Record<string, unknown>;
+  const real = { get: proto.getTransaction, entries: proto.getLedgerEntries, send: proto.sendTransaction };
+  let handOvers = 0;
+  proto.sendTransaction = async () => {
+    handOvers += 1;
+    const answer = answers.unanswered!(handOvers);
+    if (answer instanceof Error) throw answer;
+    return answer;
+  };
+  proto.getTransaction = async (hash: string) => {
+    polls += 1;
+    const answer = answers.seen(polls, hash);
+    if (answer instanceof Error) throw answer;
+    return { latestLedgerCloseTime: '1', ...answer };
+  };
+  proto.getLedgerEntries = async () => ({
+    entries: [{ val: { type: 'account', value: { seqNum: answers.sequence ?? 5n } } }],
+    latestLedger: 100,
+  });
+  const restore = () => {
+    proto.getTransaction = real.get;
+    proto.getLedgerEntries = real.entries;
+    proto.sendTransaction = real.send;
+  };
+  return { berth, restore, sends: () => sends, polls: () => polls, handOvers: () => handOvers };
+}
+
+test('a read that fails while a call waits does not fail the call: the same transaction is followed', async () => {
+  // The read fails once more, then the transaction is not there yet, then it is applied.
+  const world = berthWhoseWaitBreaks({
+    seen: (poll) =>
+      poll === 1
+        ? new Error('still no connection')
+        : poll === 2
+          ? { status: 'NOT_FOUND', latestLedger: 100 }
+          : { status: 'SUCCESS', latestLedger: 101, returnValue: 7n },
+  });
+  try {
+    assert.deepEqual(await world.berth.openAccount(), { value: 7n, hash: 'tx1' });
+  } finally {
+    world.restore();
+  }
+  assert.equal(world.sends(), 1, 'nothing was sent a second time');
+});
+
+test('a followed transaction that failed on the ledger is made again, like any other', async () => {
+  const world = berthWhoseWaitBreaks({ seen: () => ({ status: 'FAILED', latestLedger: 101 }) });
+  try {
+    assert.deepEqual(await world.berth.openAccount(), { value: 8n, hash: 'tx2' });
+  } finally {
+    world.restore();
+  }
+  assert.equal(world.sends(), 2);
+});
+
+test('a followed transaction that another one pushed aside is made again', async () => {
+  const world = berthWhoseWaitBreaks({
+    seen: (poll) => ({ status: 'NOT_FOUND', latestLedger: 100 + poll }),
+    sequence: 6n,
+  });
+  try {
+    assert.deepEqual(await world.berth.openAccount(), { value: 8n, hash: 'tx2' });
+  } finally {
+    world.restore();
+  }
+  assert.equal(world.sends(), 2);
+});
+
+test('when nothing can be read about a sent transaction the call says so, with the hash, and sends nothing more', async () => {
+  // Its time ran out long ago and every read fails: it may have been applied.
+  const world = berthWhoseWaitBreaks({ seen: () => new Error('no connection'), expires: 1000 });
+  try {
+    await assert.rejects(world.berth.openAccount(), (error: unknown) => {
+      assert.ok(error instanceof OutcomeUnknownError);
+      assert.equal(error.hash, 'tx1');
+      assert.match(
+        error.message,
+        /tx1 was sent and its outcome could not be read\. It may have been applied/,
+      );
+      return true;
+    });
+  } finally {
+    world.restore();
+  }
+  assert.equal(world.sends(), 1);
+});
+
+test('a send that gets no answer may have arrived: the signed transaction is followed by its own hash', async () => {
+  // The server does not know it at first, so it is handed over once more, and then it is applied.
+  const world = berthWhoseWaitBreaks({
+    unanswered: () => ({ status: 'PENDING' }),
+    seen: (poll) =>
+      poll === 1
+        ? { status: 'NOT_FOUND', latestLedger: 100 }
+        : { status: 'SUCCESS', latestLedger: 101, returnValue: 7n },
+  });
+  try {
+    const made = await world.berth.openAccount();
+    assert.equal(made.value, 7n);
+    assert.match(made.hash, /^[0-9a-f]{64}$/, "the hash is the signed transaction's own");
+  } finally {
+    world.restore();
+  }
+  assert.equal(world.sends(), 1, 'the call was not built a second time');
+  assert.equal(world.handOvers(), 1, 'the same signed transaction was handed over once more');
+});
+
+test('a send that gets no answer and was applied all the same is found, not sent as a new call', async () => {
+  const world = berthWhoseWaitBreaks({
+    unanswered: () => new Error('must not be asked'),
+    seen: () => ({ status: 'SUCCESS', latestLedger: 101, returnValue: 9n }),
+  });
+  try {
+    assert.equal((await world.berth.openAccount()).value, 9n);
+  } finally {
+    world.restore();
+  }
+  assert.deepEqual([world.sends(), world.handOvers()], [1, 0]);
+});
+
+test('a send the network never takes, to the end of its time, is reported as not sent and not made again', async () => {
+  // Every hand-over finds the network busy, and ledgers close past the transaction's time.
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const world = berthWhoseWaitBreaks({
+    unanswered: () => ({ status: 'TRY_AGAIN_LATER' }),
+    seen: (poll) =>
+      ({ status: 'NOT_FOUND', latestLedger: 100 + poll, latestLedgerCloseTime: String(nowSeconds) }) as never,
+    expires: nowSeconds - 60,
+  });
+  try {
+    await assert.rejects(world.berth.openAccount(), (error: unknown) => {
+      assert.ok(error instanceof NotSentError);
+      assert.match(error.message, /did not take the transaction before it ran out\. Nothing changed/);
+      return true;
+    });
+  } finally {
+    world.restore();
+  }
+  assert.equal(world.sends(), 1);
+  assert.ok(world.handOvers() >= 1 && world.handOvers() <= 3, 'handed over again, three times at most');
+});
+
+test('with no answer to the send and none to anything after, a call says its outcome is unknown within half a minute', async () => {
+  const world = berthWhoseWaitBreaks({
+    unanswered: () => new Error('no connection'),
+    seen: () => new Error('no connection'),
+  });
+  const began = Date.now();
+  try {
+    await assert.rejects(world.berth.openAccount(), (error: unknown) => {
+      assert.ok(error instanceof OutcomeUnknownError);
+      assert.match(error.hash, /^[0-9a-f]{64}$/);
+      return true;
+    });
+  } finally {
+    world.restore();
+  }
+  const took = (Date.now() - began) / 1000;
+  assert.ok(took > 29 && took < 40, `waited ${took} s`);
+  assert.equal(world.sends(), 1);
 });
 
 test('a call that keeps failing on the ledger is reported, not repeated forever', async () => {

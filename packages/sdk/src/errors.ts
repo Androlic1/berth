@@ -55,6 +55,20 @@ export class NotSentError extends Error {
 }
 
 /**
+ * A transaction was sent and what became of it could not be read, for as
+ * long as it could still be applied and two minutes more. It may have been
+ * applied. Look the hash up before making the call again.
+ */
+export class OutcomeUnknownError extends Error {
+  constructor(readonly hash: string) {
+    super(
+      `transaction ${hash} was sent and its outcome could not be read. It may have been applied: look it up before making this call again`,
+    );
+    this.name = 'OutcomeUnknownError';
+  }
+}
+
+/**
  * The sentence inside whatever was thrown. Most failures are an `Error`.
  * A server that answers a request with an error of its own is passed on by
  * the Stellar SDK as the plain object the server sent (`{ code, message }`),

@@ -313,3 +313,35 @@ test('where drop addresses are off nothing is read there and nothing waits there
   assert.deepEqual([now.atDrop, now.onWay, now.left], [0n, 20_000_000n, AMOUNT - 20_000_000n]);
   assert.equal(world.count.atDrop, undefined);
 });
+
+test('each of the two reads about a deposit is held to the bounds, not only the newer one', async () => {
+  // The invoice already holds the 2.5 XLM this deposit paid. A receipt read
+  // from before the first read of the invoice does not show that yet, and
+  // would have the same money counted as received and as still coming.
+  for (const behind of ['receipt', 'rejected'] as const) {
+    const world = ledgerWith({ received: 75_000_000n });
+    const deposit = world.sent(25_000_000n);
+    world.state.receipts.set(deposit, ReceiptStatus.Credited);
+    const real = world.reads[behind];
+    let asked = 0;
+    (world.reads[behind] as unknown) = async (...args: [Deposit]) => {
+      asked += 1;
+      if (asked > 1) return real(...args);
+      await real(...args);
+      // What a server one ledger behind says: no receipt, not refused.
+      return { value: behind === 'receipt' ? undefined : false, ledger: world.state.ledger - 1 };
+    };
+    if (behind === 'rejected') {
+      // The receipt read is fresh and empty only while the deposit is unreported.
+      world.state.receipts.delete(deposit);
+      world.state.received = 50_000_000n;
+    }
+    const now = await quick(world.reads);
+    assert.equal(asked >= 2, true, `${behind}: everything was read again`);
+    if (behind === 'receipt') {
+      assert.deepEqual([now.onWay, now.left], [0n, 50_000_000n]);
+    } else {
+      assert.deepEqual([now.onWay, now.left], [25_000_000n, 50_000_000n]);
+    }
+  }
+});

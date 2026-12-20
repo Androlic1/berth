@@ -401,7 +401,7 @@ scripts             bindings generation, load test, browser walkthrough
 
 ```
 cargo test          77 contract tests, including a randomised solvency invariant
-npm test            102 tests of the SDK, the attester, the audit, the notifier and the command line
+npm test            114 tests of the SDK, the attester, the audit, the notifier and the command line
 npm run demo        the whole flow against testnet
 npm run load        a load test against testnet, about ten minutes (see below)
 npm run web:e2e     the browser sandbox driven by Playwright (see the script for setup)
@@ -478,9 +478,17 @@ ledger; now it simulates and sends it again.
 - Periods are measured with the ledger's clock, which closes a ledger about every five seconds.
 - The notifier delivers each notice at least once and gives up after thirty tries, about a day. A receiver must
   treat a repeated `berth-delivery` id as already handled.
-- No request to the RPC waits longer than thirty seconds. A read is asked again; a write whose answer never came
-  is reported and not sent again, because it may have been applied. A write is sent again only when it is known
-  not to have been applied: the network did not take it (too busy, or it refused it), or it was taken into a
+- No request to the RPC waits longer than thirty seconds. A read is asked again. A write is one signed
+  transaction, and once it is signed the SDK follows that transaction to its end: a read of its status that
+  fails is made again and does not fail the call, so the caller is not led to make the call twice. A send
+  that gets no answer may have arrived all the same, so the same signed transaction is handed over again,
+  which cannot apply it twice, and then looked for by its hash. On testnet, calls and payments whose status
+  reads failed, whose answer to the send was thrown away, or whose first send never arrived each ended as
+  one transaction on the ledger with its result returned. A call ends with `OutcomeUnknownError`, which
+  carries the hash to look up, only when the server answers nothing at all for thirty seconds after an
+  unanswered send, or nothing can be read until two minutes after the transaction ran out; a payment then
+  says that it may have gone through. A new transaction is made only when the first is known not to have
+  been applied: the network did not take it (too busy, or it refused it), or it was taken into a
   queue and then pushed aside by another transaction of the same key. The second case is proven from the
   ledger: the key's sequence number has moved past the transaction's while no ledger holds the transaction.
   Measured on testnet with two programs using one key at the same moment, the one that lost used to wait five
@@ -527,7 +535,8 @@ ledger; now it simulates and sends it again.
   itself stays valid thirty seconds longer, so an answer given in the last second can still be checked and
   taken into a ledger; an answer after the five minutes is not sent. When the five minutes are over the page
   stops waiting, closes the wallet's window if it has one, and gives the buttons back, so a wallet that never
-  answers cannot hold the page. A transaction with less than fifteen seconds left is never sent, on the first
+  answers cannot hold the page. The same holds when a wallet is asked for its address: a window left open is
+  closed after five minutes and the wallet buttons come back. A transaction with less than fifteen seconds left is never sent, on the first
   try or on a later one after the network said it was busy: measured on testnet, with ten seconds left it
   sometimes missed its last ledger. A payment is reported as not made only once that is known: the network
   refused it, a ledger has closed after its time ran out without it, or another transaction of the same account

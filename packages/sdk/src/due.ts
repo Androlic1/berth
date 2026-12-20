@@ -74,23 +74,24 @@ export async function readDue(reads: DueReads, attempts = 4, pauseMs = 500): Pro
       Promise.all(
         scan.value
           .filter((deposit) => deposit.token === token)
-          .map(async (deposit): Promise<At<bigint>> => {
+          .map(async (deposit): Promise<{ value: bigint; ledgers: number[] }> => {
             const receipt = await reads.receipt(deposit);
             if (receipt.value) {
               const pending = receipt.value.status === ReceiptStatus.Pending;
-              return { value: pending ? deposit.amount : 0n, ledger: receipt.ledger };
+              return { value: pending ? deposit.amount : 0n, ledgers: [receipt.ledger] };
             }
             // A deposit the operator refused stays uncredited; it is not on its way.
             const rejected = await reads.rejected(deposit);
+            // Both reads decided this, so both are held to the bounds below.
             return {
               value: rejected.value ? 0n : deposit.amount,
-              ledger: Math.max(receipt.ledger, rejected.ledger),
+              ledgers: [receipt.ledger, rejected.ledger],
             };
           }),
       ),
     ]);
     const last = await reads.invoice();
-    const between = [scan.ledger, ...(drop ? [drop.ledger] : []), ...waiting.map((read) => read.ledger)];
+    const between = [scan.ledger, ...(drop ? [drop.ledger] : []), ...waiting.flatMap((read) => read.ledgers)];
     const invoice = last.value;
     if (
       invoice &&

@@ -25,7 +25,19 @@ if (!process.env.BERTH_WEB_URL) {
     cwd: new URL('../apps/web', import.meta.url),
     stdio: 'ignore',
   });
-  await new Promise((resolve) => setTimeout(resolve, 3000));
+  // The server needs a moment, longer on a slow machine: wait until it answers.
+  for (let tries = 0; ; tries += 1) {
+    const up = await fetch(url).then(
+      (response) => response.ok,
+      () => false,
+    );
+    if (up) break;
+    if (tries >= 120) {
+      server.kill();
+      throw new Error(`the preview server did not answer at ${url} within a minute`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
 }
 
 const proxy = process.env.HTTPS_PROXY
