@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { InvoiceStatus, invoiceLabel, toUnits } from '@berth/sdk';
-import { clearPaying, claimPaying, payingElsewhere, usePayingElsewhere } from '../paying';
+import { payingAlone, payingElsewhere, usePayingElsewhere } from '../paying';
 import type { ViewProps } from '../App';
 import { XLM, type Snapshot } from '../sandbox';
 import {
@@ -192,8 +192,32 @@ function PayPage({ sandbox, snap, invoice }: ViewProps & { invoice: Row }) {
   const closed = invoice.status !== InvoiceStatus.Open;
   const mine = snap.report.deposits.filter((d) => d.deposit.id === invoice.id);
   const waiting = mine.filter((d) => d.verdict === 'unreported' || d.verdict === 'pending');
+  // Money somebody already sent to the invoice's drop address and nobody has
+  // collected yet. It is not credited, so the invoice still reads as unpaid;
+  // paying the whole amount on top of it would pay twice. It is read again
+  // with every refresh of the page and once more at each click.
+  const [dropped, setDropped] = useState<{ id: bigint; units: bigint }>();
+  useEffect(() => {
+    let live = true;
+    sandbox.berth.collectable(invoice.id, token).then(
+      (units) => live && setDropped({ id: invoice.id, units }),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [sandbox, invoice.id, token, snap.at]);
+  const atDrop = dropped?.id === invoice.id ? dropped.units : 0n;
+  /** What is left to pay once the money at the drop address is collected. */
+  const owed = due > atDrop ? due - atDrop : 0n;
   const stage =
-    invoice.status === InvoiceStatus.Paid ? 3 : waiting.length > 0 ? 1 : invoice.received > 0n ? 2 : 0;
+    invoice.status === InvoiceStatus.Paid
+      ? 3
+      : waiting.length > 0 || atDrop > 0n
+        ? 1
+        : invoice.received > 0n
+          ? 2
+          : 0;
   // Every way to pay this invoice shares one lock, so a second payment cannot
   // start beside the first. The lock then holds until the page has read the
   // result, and while a payment is still on its way to being credited: until
@@ -216,20 +240,31 @@ function PayPage({ sandbox, snap, invoice }: ViewProps & { invoice: Row }) {
     return run(
       `${lock}-${key}`,
       done,
-      async () => {
-        const started = await claimPaying(sandbox.contractId, invoice.id);
-        if (started === undefined) {
-          throw new Error('this invoice is being paid from another tab of this browser');
-        }
-        try {
+      () =>
+        payingAlone(sandbox.contractId, invoice.id, async () => {
+          if (open) {
+            // The page may be a few seconds behind the ledger: the invoice
+            // and its drop address are read once more before anything is sent.
+            const [now, units] = await Promise.all([
+              sandbox.berth.invoice(invoice.id),
+              sandbox.berth.collectable(invoice.id, token),
+            ]);
+            if (!now || now.status !== invoice.status || now.received !== invoice.received) {
+              throw new Error(
+                'This invoice changed on the ledger a moment ago, so nothing was sent. The page now shows what is left to pay.',
+              );
+            }
+            if (units !== atDrop) {
+              setDropped({ id: invoice.id, units });
+              throw new Error(
+                `${show(units)} is now waiting at the drop address of this invoice, so nothing was sent. The page now shows what is left to pay.`,
+              );
+            }
+          }
           const hash = await work();
           setSent(mark);
           return hash;
-        } catch (error) {
-          clearPaying(sandbox.contractId, invoice.id, started);
-          throw error;
-        }
-      },
+        }),
       lock,
     );
   };
@@ -312,16 +347,49 @@ function PayPage({ sandbox, snap, invoice }: ViewProps & { invoice: Row }) {
 
       <div className="pay-actions">
         <span className="who">as the customer</span>
-        {open && due > 0n && (
+        {atDrop > 0n && (
+          <div className="notice notice-wait drop-waiting">
+            <span>
+              <strong>{show(atDrop)}</strong> is waiting at the drop address of this invoice, sent there and
+              not collected yet. Anyone can bring it in.
+              {open && owed > 0n && ` After that ${show(owed)} is left to pay.`}
+              {open && owed === 0n && ' It covers the invoice, so there is nothing more to pay.'}
+              {!open && ' The invoice has closed, so it will be held apart as a late payment.'}
+            </span>
+            <span className="drop-actions">
+              <Button
+                kind="primary"
+                small
+                action={`pay-${invoice.number}-collect`}
+                lock={lock}
+                onClick={() =>
+                  run(
+                    `pay-${invoice.number}-collect`,
+                    'Collected and credited with no attester',
+                    async () => {
+                      const hash = await sandbox.collect('customer', invoice.id, token);
+                      setSent(mark);
+                      return hash;
+                    },
+                    lock,
+                  )
+                }
+              >
+                Collect
+              </Button>
+            </span>
+          </div>
+        )}
+        {open && owed > 0n && (
           <>
             <Button
               kind="primary"
               action={`pay-${invoice.number}-full`}
               lock={lock}
               disabled={onItsWay}
-              onClick={() => pay('full', due, 'Payment sent')}
+              onClick={() => pay('full', owed, 'Payment sent')}
             >
-              Pay {show(due)}
+              Pay {show(owed)}
             </Button>
             <Button
               action={`pay-${invoice.number}-drop`}
@@ -330,18 +398,18 @@ function PayPage({ sandbox, snap, invoice }: ViewProps & { invoice: Row }) {
               title="A plain transfer to the invoice's drop address, collected right away. No attester sees it."
               onClick={() =>
                 send('drop', 'Paid and credited with no attester', () =>
-                  sandbox.payDrop('customer', invoice.id, due, token),
+                  sandbox.payDrop('customer', invoice.id, owed, token),
                 )
               }
             >
               Pay with no attester
             </Button>
-            {due > 1n && (
+            {owed > 1n && (
               <Button
                 action={`pay-${invoice.number}-half`}
                 lock={lock}
                 disabled={onItsWay}
-                onClick={() => pay('half', due / 2n, 'Part payment sent')}
+                onClick={() => pay('half', owed / 2n, 'Part payment sent')}
               >
                 Pay half
               </Button>
@@ -350,7 +418,7 @@ function PayPage({ sandbox, snap, invoice }: ViewProps & { invoice: Row }) {
               action={`pay-${invoice.number}-over`}
               lock={lock}
               disabled={onItsWay}
-              onClick={() => pay('over', due + ONE, 'Overpayment sent')}
+              onClick={() => pay('over', owed + ONE, 'Overpayment sent')}
             >
               Overpay by {show(ONE)}
             </Button>

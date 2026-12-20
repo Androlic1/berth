@@ -495,9 +495,13 @@ ledger; now it simulates and sends it again.
     is a window closed without an answer; the buttons return in both cases. The xBull extension and other
     wallets were not tried.
 - One invoice open in several places. The payment page locks its buttons while a payment of the invoice is on
-  its way, and tabs of one browser tell each other through the browser's storage, so a second tab waits. Two
+  its way. Tabs of one browser take turns: the paying tab holds a lock of the browser for as long as the wallet
+  takes to answer, and a second tab waits. What is due is read from the ledger again before anything is sent,
+  after the wallet has signed too, and money waiting at the invoice's drop address counts as paid. Two
   different browsers or devices cannot warn each other. If both pay, the contract credits the invoice once and
   holds the second amount apart until the merchant returns it.
+- A transaction the page builds is valid for two minutes. A wallet that answers later is told the transaction
+  expired and nothing was paid.
 - This version must be deployed fresh. Stored accounts gained a field since earlier versions, so upgrading an
   older deployment in place is not supported.
 - The contract and the code around it were reviewed four times by independent passes that tried to break them.

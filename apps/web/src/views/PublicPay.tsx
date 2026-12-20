@@ -29,7 +29,7 @@ import {
   useCountdown,
   useTokenNames,
 } from '../ui';
-import { claimPaying, clearPaying, payingElsewhere, usePayingElsewhere } from '../paying';
+import { payingAlone, payingElsewhere, usePayingElsewhere } from '../paying';
 import {
   WALLETS,
   collectWithWallet,
@@ -257,6 +257,18 @@ function InvoicePage(props: {
   refresh: () => Promise<void>;
 }) {
   const { invoice, payments } = props;
+  const { contractId, id, drop } = props;
+  // What is left to pay at this moment: the invoice and its drop address, read from the ledger.
+  const dueNow = useCallback(async () => {
+    const berth = new Berth({ contractId, network: NETWORK });
+    const [now, held] = await Promise.all([
+      berth.invoice(id),
+      drop ? berth.collectable(id, invoice.token).catch(() => 0n) : 0n,
+    ]);
+    if (!now || now.status !== InvoiceStatus.Open) return 0n;
+    const due = now.amount > now.received ? now.amount - now.received : 0n;
+    return due > held ? due - held : 0n;
+  }, [contractId, id, drop, invoice.token]);
   const left = useCountdown(invoice.expires_at);
   const paid = invoice.status === InvoiceStatus.Paid;
   const open = invoice.status === InvoiceStatus.Open;
@@ -340,6 +352,7 @@ function InvoicePage(props: {
           amount={due > atDrop ? due - atDrop : due}
           payable={open && due > atDrop}
           inFlight={waiting.length > 0}
+          dueNow={dueNow}
           contractId={props.contractId}
           refresh={props.refresh}
           settled={`${invoice.status}:${invoice.received}:${atDrop}`}
@@ -449,6 +462,8 @@ function HowToPay(props: {
   late?: boolean;
   /** A payment of this invoice is on the ledger and not credited yet. */
   inFlight?: boolean;
+  /** For an invoice: what is left to pay right now, read from the ledger. */
+  dueNow?: () => Promise<bigint>;
   contractId: string;
   refresh: () => Promise<void>;
   /** Changes when the page sees the payment arrive. */
@@ -527,24 +542,30 @@ function HowToPay(props: {
     if (isInvoiceId(props.id) && payingElsewhere(props.contractId, props.id)) return;
     setBusy(how);
     setResult(null);
-    let started: string | undefined;
-    let wasSent = false;
     try {
-      started = await claimPaying(props.contractId, props.id);
-      if (started === undefined) {
-        setResult({ ok: false, text: 'This invoice is being paid from another tab of this browser.' });
-        return;
-      }
-      const hash =
-        how === 'wallet'
-          ? await payWithWallet(wallet!, {
-              network: NETWORK,
-              token: props.token,
-              to: target,
-              amount: props.amount,
-            })
-          : await sandbox!.pay('customer', target, props.amount, props.token);
-      wasSent = true;
+      const amount = props.amount;
+      // The page may be behind the ledger, and a wallet can take minutes to
+      // answer: what is due is read again before anything is sent.
+      const stillDue = async () => {
+        const due = await props.dueNow?.();
+        if (due !== undefined && due < amount) {
+          void props.refresh();
+          throw new Error(
+            due === 0n
+              ? 'This invoice was paid in the meantime, so nothing was sent.'
+              : 'Less is due on this invoice than a moment ago, so nothing was sent. The page now shows what is left to pay.',
+          );
+        }
+      };
+      const send = async () => {
+        await stillDue();
+        return how === 'wallet'
+          ? payWithWallet(wallet!, { network: NETWORK, token: props.token, to: target, amount }, stillDue)
+          : sandbox!.pay('customer', target, amount, props.token);
+      };
+      // An invoice should be paid once, so the tabs of this browser take
+      // turns; an account takes any number of deposits.
+      const hash = isInvoiceId(props.id) ? await payingAlone(props.contractId, props.id, send) : await send();
       setSent(props.settled);
       if (via === 'drop' && how === 'wallet' && wallet!.wallet.kind === 'web') {
         // A web wallet signs in a window of its own, and a browser opens
@@ -586,7 +607,6 @@ function HowToPay(props: {
       }
       await props.refresh();
     } catch (error) {
-      if (!wasSent && started !== undefined) clearPaying(props.contractId, props.id, started);
       setResult({ ok: false, text: explain(error) });
     } finally {
       setBusy(null);

@@ -618,19 +618,46 @@ function isMissingFunction(error: unknown): boolean {
   return /non-existent contract function|MissingValue/.test(String((error as Error)?.message ?? error));
 }
 
+const TOO_LATE =
+  'the transaction expired before it was signed: it is valid for two minutes. Nothing was paid; start again';
+
 /** Sends a signed transaction and waits for it. Returns its hash. */
 export async function submitSigned(network: Network, signedXdr: string): Promise<string> {
   const server = rpcServer(network);
   const tx = TransactionBuilder.fromXDR(signedXdr, network.networkPassphrase);
+  const expires = Number((tx as { timeBounds?: { maxTime?: string } }).timeBounds?.maxTime ?? 0);
+  const left = expires > 0 ? Math.ceil(expires - Date.now() / 1000) : 0;
+  // A signer that took longer than the transaction is valid for: the
+  // network would refuse it, so it is not sent at all.
+  if (expires > 0 && left <= 0) throw new Error(TOO_LATE);
   const sent = await server.sendTransaction(tx);
   if (sent.status === 'ERROR') {
-    throw new Error(`transaction rejected: ${JSON.stringify(sent.errorResult ?? sent.status)}`);
+    let code = '';
+    try {
+      // The result is an XDR union; its code is `result.type` in this SDK
+      // and `result().switch().name` in older ones.
+      const result = (sent.errorResult as unknown as { result?: unknown } | undefined)?.result as
+        { type?: string } | (() => { switch: () => { name: string } }) | undefined;
+      code = (typeof result === 'function' ? result().switch().name : result?.type) ?? '';
+    } catch {
+      // The result could not be read; the plain status is reported.
+    }
+    const known: Record<string, string> = {
+      txTooLate: TOO_LATE,
+      txBadSeq:
+        'the network refused the transaction: another transaction of the same account went through first. Nothing was paid; start again',
+      txInsufficientBalance:
+        'the network refused the transaction: the account does not hold enough XLM for the fee. Nothing was paid',
+      txInsufficientFee:
+        'the network refused the transaction: its fee is too low right now. Nothing was paid; try again',
+    };
+    throw new Error(
+      known[code] ?? `transaction rejected by the network: ${code || sent.status}. Nothing was paid`,
+    );
   }
   // Wait for as long as the network may still take it. Giving up sooner
   // would report a payment as failed that can land a moment later, and the
   // payer would send it twice.
-  const expires = Number((tx as { timeBounds?: { maxTime?: string } }).timeBounds?.maxTime ?? 0);
-  const left = expires > 0 ? Math.ceil(expires - Date.now() / 1000) : 0;
   const final = await server.pollTransaction(sent.hash, { attempts: Math.max(60, left + 15) });
   if (final.status === rpc.Api.GetTransactionStatus.NOT_FOUND) {
     throw new Error(
