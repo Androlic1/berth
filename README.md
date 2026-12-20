@@ -453,7 +453,10 @@ ledger; now it simulates and sends it again.
   merchant to refund or accept. Money at the drop of an id that names nothing goes to the house account, as it
   does for a `W...` address.
 - The attester and the audit read events from an RPC that keeps about seven days. An attester must not be offline
-  longer than that, or it needs an archive source of events. The audit of older history has the same limit.
+  longer than that, or it needs an archive source of events. The audit of older history has the same limit, and
+  so does the check of what is left to pay on an invoice: a payment to its `W...` address that has stayed
+  uncredited for longer than the RPC keeps events is no longer seen as on its way. Attesters credit a payment
+  within a few ledgers, so that takes attesters that were down for a week.
 - The audit reads what the contract holds and what it owes in two requests, and sets them side by side only
   when both were answered from the same ledger; otherwise it reads both again. A withdrawal that lands between
   the two would otherwise make a solvent contract look short for one run. If the two cannot be read from one

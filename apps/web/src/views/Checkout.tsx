@@ -420,7 +420,15 @@ function PayPage({ sandbox, snap, invoice }: ViewProps & { invoice: Row }) {
             </span>
           </div>
         )}
-        {open && owed > 0n && (
+        {open && pageBehind && (
+          // What is left to pay is not known while the page is behind the
+          // ledger, so no amount is shown at all until it has caught up.
+          <span className="hint">
+            This invoice changed on the ledger a moment ago. The buttons return when the page has read it
+            again, so the same invoice is not paid twice by accident.
+          </span>
+        )}
+        {open && owed > 0n && !pageBehind && (
           <>
             <Button
               kind="primary"
@@ -466,11 +474,9 @@ function PayPage({ sandbox, snap, invoice }: ViewProps & { invoice: Row }) {
               <span className="hint">
                 {dropUnread
                   ? 'What waits at the drop address of this invoice could not be read just now. The buttons return once it is known'
-                  : pageBehind
-                    ? 'This invoice changed on the ledger a moment ago. The buttons return when the page has read it again'
-                    : elsewhere && waiting.length === 0 && sent === undefined
-                      ? 'This invoice is being paid from another tab of this browser. The buttons return when it is credited'
-                      : 'A payment is on its way. The buttons return when it is credited'}
+                  : elsewhere && waiting.length === 0 && sent === undefined
+                    ? 'This invoice is being paid from another tab of this browser. The buttons return when it is credited'
+                    : 'A payment is on its way. The buttons return when it is credited'}
                 , so the same invoice is not paid twice by accident.
               </span>
             )}
