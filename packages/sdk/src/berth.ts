@@ -24,6 +24,7 @@ import {
   type Rule,
   type Subscription,
 } from './bindings.js';
+import { billingOf, readBilling, type Billing, type BillingRead, type BillingReads } from './billing.js';
 import { claimHash } from './claims.js';
 import { scanDeposits, toClaim, toEventRef } from './deposits.js';
 import { readDue, type At, type Due, type DueReads } from './due.js';
@@ -95,6 +96,19 @@ export interface NewSubscription {
   /** Unix time after which nothing can be charged. Omit for none. */
   expiresAt?: bigint;
 }
+
+/** What `Berth.bill` did. */
+export interface Billed {
+  /** Where the subscription stood when it was read, before any charge. */
+  before: Billing;
+  /** What was charged now. Zero when nothing was due or could be taken. */
+  charged: bigint;
+  /** The charge, when there was one. */
+  hash?: string;
+}
+
+/** Thrown inside `bill` to leave a write that has nothing to send. */
+class NothingDue extends Error {}
 
 /**
  * A Berth deployment. Reading needs no key. Writing signs with the
@@ -341,6 +355,117 @@ export class Berth {
   /** Ends a subscription. Signed by the payer's or the merchant's owner. */
   cancelSubscription(payer: bigint, number: number): Promise<Sent<void>> {
     return this.write(() => this.client.cancel_subscription({ caller: this.me(), payer, number }));
+  }
+
+  // ---- billing -------------------------------------------------------------
+
+  /** Every subscription the account has agreed to, with its number. */
+  async subscriptions(payer: bigint): Promise<{ number: number; subscription: Subscription }[]> {
+    const count = await this.subscriptionCount(payer);
+    const read = await Promise.all(Array.from({ length: count }, (_, i) => this.subscription(payer, i + 1)));
+    return read.flatMap((subscription, i) => (subscription ? [{ number: i + 1, subscription }] : []));
+  }
+
+  /** The close time of the newest ledger the server has, Unix seconds. The contract's clock. */
+  async ledgerTime(): Promise<bigint> {
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        const latest = await rpcServer(this.network).getLatestLedger();
+        const time = (latest as { closeTime?: string | number }).closeTime;
+        if (time === undefined || !/^\d+$/.test(String(time))) {
+          throw new Error('the server did not say when its newest ledger closed');
+        }
+        return BigInt(time);
+      } catch (error) {
+        if (attempt < READ_ATTEMPTS && (isNetworkError(error) || isServerAnswer(error))) {
+          await pause(400 * attempt);
+          continue;
+        }
+        rethrow(error);
+      }
+    }
+  }
+
+  /**
+   * Where a subscription stands for `price` right now: paid for the current
+   * period, due, short of money, or ended. Reads only, needs no key. A
+   * merchant's server can decide on this alone whether a customer is paid
+   * up; there is no other record to keep.
+   */
+  async billing(payer: bigint, number: number, price: bigint): Promise<Billing | undefined> {
+    const [subscription, account, now] = await Promise.all([
+      this.subscription(payer, number),
+      this.account(payer),
+      this.ledgerTime(),
+    ]);
+    if (!subscription) return undefined;
+    const balance = await this.balance(payer, subscription.token);
+    return billingOf(subscription, price, now, { account, balance });
+  }
+
+  /** The reads `bill` decides on, each with the ledger it was answered from. */
+  billingReads(payer: bigint, number: number): BillingReads {
+    const me = this.me();
+    const server = rpcServer(this.network);
+    return {
+      sequence: async () => {
+        const found = await sequenceAt(server, me);
+        if (!found) throw new Error(`the signing account ${me} does not exist on this network`);
+        return found;
+      },
+      subscription: async () => {
+        const read = await this.readAt(() => this.client.subscription({ payer, number }));
+        return { value: read.value ?? undefined, ledger: read.ledger };
+      },
+      account: async () => {
+        const read = await this.readAt(() => this.client.account({ id: payer }));
+        return { value: read.value ?? undefined, ledger: read.ledger };
+      },
+      balance: (token) => this.readAt(() => this.client.balance({ id: payer, token })),
+      clock: () => this.ledgerTime(),
+    };
+  }
+
+  /**
+   * Charges what `price` still asks for the current period of a
+   * subscription, and nothing when the period is paid, the money is not
+   * there or the subscription has ended. Signed by the merchant's owner.
+   *
+   * It can be called as often as one likes, by a timer or after a crash:
+   * a period is charged once. The ledger is the only record of what was
+   * charged, and `readBilling` explains why two programs billing with the
+   * same key cannot both charge a period.
+   *
+   * Returns where the subscription stood before the call, what was
+   * charged, and the transaction when there was one.
+   */
+  async bill(payer: bigint, number: number, price: bigint): Promise<Billed> {
+    if (price <= 0n) throw new Error('a price must be more than zero');
+    const reads = this.billingReads(payer, number);
+    let before: BillingRead | undefined;
+    try {
+      const sent = await this.write(async () => {
+        for (let round = 1; ; round += 1) {
+          before = await readBilling(reads, price);
+          if (before.billing.state !== 'due') throw new NothingDue();
+          const assembled = await this.client.charge({ payer, number, amount: before.billing.due });
+          // The transaction must carry the number that was read before the
+          // subscription was. A newer one means the key was used in between,
+          // and what was read about the subscription may be from before that.
+          const built = (assembled as { built?: { sequence: string } }).built;
+          if (built && BigInt(built.sequence) === before.sequence + 1n) return assembled;
+          if (round >= 4) {
+            throw new NotSentError(
+              'the key that charges was used by another program at the same moment, several times over. Nothing was sent; try again',
+            );
+          }
+        }
+      });
+      return { before: before!.billing, charged: before!.billing.due, hash: sent.hash };
+    } catch (error) {
+      if (error instanceof NothingDue && before) return { before: before.billing, charged: 0n };
+      throw error;
+    }
   }
 
   // ---- drop addresses ----------------------------------------------------

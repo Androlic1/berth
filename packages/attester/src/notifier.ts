@@ -1,4 +1,7 @@
 import { errorText, scanContractEvents, invoiceLabel, isInvoiceId, type DecodedEvent } from '@berth/sdk';
+import { deliverQueue, type Queued } from './outbox.js';
+
+export { signNotice, verifyNotice } from './outbox.js';
 
 /**
  * What a merchant's server receives when something happens in the contract.
@@ -15,13 +18,6 @@ export interface Notice {
   /** When the ledger closed, ISO 8601. */
   at: string;
   data: Record<string, string | number | boolean | null>;
-}
-
-interface Queued {
-  notice: Notice;
-  attempts: number;
-  /** Unix milliseconds before which it is not tried again. */
-  notBefore: number;
 }
 
 export interface NotifierState {
@@ -151,47 +147,6 @@ function plain(value: unknown): string | number | boolean | null {
   return JSON.stringify(value, (_key, v: unknown) => (typeof v === 'bigint' ? v.toString() : v));
 }
 
-async function hmac(secret: string, message: string): Promise<string> {
-  const encoder = new TextEncoder();
-  const key = await crypto.subtle.importKey(
-    'raw',
-    encoder.encode(secret),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign'],
-  );
-  const mac = await crypto.subtle.sign('HMAC', key, encoder.encode(message));
-  return Array.from(new Uint8Array(mac), (b) => b.toString(16).padStart(2, '0')).join('');
-}
-
-/** The `Berth-Signature` header for a body sent at `timestamp` (Unix seconds). */
-export async function signNotice(secret: string, timestamp: number, body: string): Promise<string> {
-  return `t=${timestamp},v1=${await hmac(secret, `${timestamp}.${body}`)}`;
-}
-
-/**
- * For the receiver: true when `header` is a signature of exactly `body`
- * made with `secret` no more than `toleranceSeconds` ago. Pass the raw
- * request body, before any JSON parsing.
- */
-export async function verifyNotice(
-  secret: string,
-  header: string | null | undefined,
-  body: string,
-  toleranceSeconds = 300,
-  now = Date.now(),
-): Promise<boolean> {
-  const match = /^t=(\d+),v1=([0-9a-f]{64})$/.exec(header ?? '');
-  if (!match) return false;
-  const timestamp = Number(match[1]);
-  if (Math.abs(now / 1000 - timestamp) > toleranceSeconds) return false;
-  const expected = await hmac(secret, `${timestamp}.${body}`);
-  // Compare without stopping at the first difference.
-  let difference = 0;
-  for (let i = 0; i < expected.length; i += 1) difference |= expected.charCodeAt(i) ^ match[2]!.charCodeAt(i);
-  return difference === 0;
-}
-
 /**
  * Tells a merchant's server what happened in the contract.
  *
@@ -254,59 +209,15 @@ export class Notifier {
     this.state = { cursor, queue };
     this.save();
 
-    const maxAttempts = options.maxAttempts ?? 30;
-    const left: Queued[] = [];
-    for (const item of queue) {
-      if (item.notBefore > now) {
-        left.push(item);
-        result.waiting += 1;
-        continue;
-      }
-      // Signed with the time of this post, not of the start of the round:
-      // a long round must not produce signatures a receiver finds too old.
-      const problem = await this.deliver(item.notice, now + (Date.now() - started));
-      if (problem === undefined) {
-        result.delivered += 1;
-        this.log(`delivered ${item.notice.type} ${item.notice.id}`);
-        continue;
-      }
-      const attempts = item.attempts + 1;
-      if (attempts >= maxAttempts) {
-        result.dropped += 1;
-        this.log(`DROPPED  ${item.notice.type} ${item.notice.id} after ${attempts} tries: ${problem}`);
-        continue;
-      }
-      // 10 s, 20 s, 40 s ... capped at an hour.
-      const pause = Math.min(10_000 * 2 ** (attempts - 1), 3_600_000);
-      left.push({ notice: item.notice, attempts, notBefore: now + pause });
-      result.failed += 1;
-      this.log(
-        `failed   ${item.notice.type} ${item.notice.id}: ${problem}, next try in ${Math.round(pause / 1000)} s`,
-      );
-    }
+    const sent = await deliverQueue(queue, options, now, started, this.log);
+    result.delivered = sent.delivered;
+    result.failed = sent.failed;
+    result.waiting = sent.waiting;
+    result.dropped = sent.dropped;
+    const left = sent.left;
     this.state = { cursor, queue: left };
     this.save();
     return result;
-  }
-
-  /** Posts one notice. Returns what went wrong, or undefined on success. */
-  private async deliver(notice: Notice, now: number): Promise<string | undefined> {
-    const body = JSON.stringify(notice);
-    try {
-      const response = await (this.options.post ?? fetch)(this.options.url, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          'berth-signature': await signNotice(this.options.secret, Math.floor(now / 1000), body),
-          'berth-delivery': notice.id,
-        },
-        body,
-        signal: AbortSignal.timeout(10_000),
-      });
-      return response.ok ? undefined : `receiver answered ${response.status}`;
-    } catch (error) {
-      return errorText(error);
-    }
   }
 
   /** Runs rounds until `signal` aborts. */

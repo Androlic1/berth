@@ -32,7 +32,7 @@ test('arguments split into words and flags', () => {
   assert.deepEqual(parse(['deploy', '--attester', 'a', '--attester', 'b']).flags.attester, ['a', 'b']);
   assert.throws(() => parse(['pay', '--token']), UsageError);
   // Flags that take no value, each one a command reads.
-  for (const flag of ['json', 'closed', 'open', 'no-fund', 'no-drops', 'rescan', 'exact']) {
+  for (const flag of ['json', 'closed', 'open', 'no-fund', 'no-drops', 'rescan', 'exact', 'cancel-lapsed']) {
     assert.equal(parse(['deploy', `--${flag}`]).flags[flag], true, flag);
     // Written with a value, the switch says what it is; "false" leaves it off.
     assert.equal(parse(['deploy', `--${flag}=true`]).flags[flag], true, flag);
@@ -168,4 +168,37 @@ test('a flag nobody reads is refused, and every flag the code reads is known', (
   }
   assert.ok(read.size > 30, `found only ${read.size} flags in the source`);
   for (const flag of read) assert.ok(KNOWN_FLAGS.has(flag), `--${flag} is read but not known to the parser`);
+});
+
+test('plans for billing are checked before anything is read or sent', async () => {
+  assert.deepEqual(parse(['bill', 'once', '--plan', 'pro:5:30d', '--plan', 'basic:1:30d']).flags.plan, [
+    'pro:5:30d',
+    'basic:1:30d',
+  ]);
+  const { c } = context({ merchant: '1' });
+  await assert.rejects(run(['bill', 'sometimes'], c), /usage: berth bill once\|run/);
+  await assert.rejects(run(['bill', 'once'], c), /for example --plan pro:5:30d/);
+  const bad = async (plan: string, message: RegExp) => {
+    const made = context({ merchant: '1' });
+    made.c.flags.plan = [plan];
+    await assert.rejects(run(['bill', 'once'], made.c), message);
+  };
+  await bad('pro', /a plan is <name>:<price>:<period>/);
+  await bad(':5:30d', /a plan is <name>:<price>:<period>/);
+  await bad('pro:5:30d:extra', /a plan is <name>:<price>:<period>/);
+  await bad('pro:0:30d', UsageError as unknown as RegExp);
+  await bad('pro:5:soon', /the period of plan pro takes a period such as/);
+  // A place to post needs a secret to sign with.
+  const posting = context({ merchant: '1', url: 'https://shop.example/billing' });
+  posting.c.flags.plan = ['pro:5:30d'];
+  await assert.rejects(run(['bill', 'once'], posting.c), /--secret is required with --url/);
+  const odd = context({ merchant: '1', url: 'ftp://shop.example' });
+  odd.c.flags.plan = ['pro:5:30d'];
+  await assert.rejects(run(['bill', 'once'], odd.c), /--url must be an http\(s\) address/);
+});
+
+test('asking where a subscription stands needs a price', async () => {
+  const { c } = context();
+  await assert.rejects(run(['billing', '3', '1'], c), /usage: berth billing <payer-id> <number> --price <x>/);
+  await assert.rejects(run(['billing', '3', 'first', '--price', '5'], c), /usage: berth billing/);
 });

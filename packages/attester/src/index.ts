@@ -4,3 +4,7 @@ export { audit } from './audit.js';
 export type { AuditReport, AuditedDeposit, DepositVerdict, TokenBooks } from './audit.js';
 export { Notifier, toNotice, signNotice, verifyNotice, DEFAULT_TYPES } from './notifier.js';
 export type { Notice, NotifierOptions, NotifierRound, NotifierState, NotifierStore } from './notifier.js';
+export { Biller } from './biller.js';
+export type { BillerOptions, BillerRound, BillerState, BillerStore, BillingLedger, Known } from './biller.js';
+export { deliverQueue } from './outbox.js';
+export type { Delivery, Queued } from './outbox.js';

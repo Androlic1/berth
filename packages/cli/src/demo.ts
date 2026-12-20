@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Keypair } from '@stellar/stellar-sdk';
-import { Attester, audit } from '@berth/attester';
+import { Attester, Biller, audit } from '@berth/attester';
 import {
   InvoiceStatus,
   Berth,
@@ -24,7 +24,7 @@ import { UsageError, type Context } from './context.js';
  * deploy, open an account, get paid at a deposit address, settle an
  * invoice, refund an overpayment, split income with a partner, return an
  * overpayment by itself, run a subscription inside the limit its payer
- * set, withdraw, and audit the books. Two attesters must agree, and one of
+ * set, bill a plan once per period, withdraw, and audit the books. Two attesters must agree, and one of
  * them tries to cheat.
  */
 export async function demo(c: Context): Promise<void> {
@@ -209,6 +209,53 @@ export async function demo(c: Context): Promise<void> {
     if (!(error instanceof BerthError)) throw error;
     say(`the customer cancels, and the next charge is refused: ${error.errorName}`);
   }
+
+  step('Billing: a plan of 1 XLM every 15 seconds, and a biller that is run three times');
+  const price = toUnits('1');
+  const planned = (
+    await customer.subscribe({
+      payer: customerAccount,
+      merchant: account,
+      token: xlm,
+      limit: price,
+      periodSeconds: 15,
+    })
+  ).value;
+  say(`subscription ${customerAccount}/${planned}: the customer allows 1 XLM every 15 seconds`);
+  const hashes: string[] = [];
+  const biller = new Biller({
+    berth: merchant,
+    rpcUrl: network.rpcUrl,
+    merchant: account,
+    plans: [{ name: 'demo', token: xlm, price, periodSeconds: 15 }],
+    startLedger: await berth.since(),
+    log: (line) => {
+      const hash = /^charged .* ([0-9a-f]{64})$/.exec(line)?.[1];
+      if (hash) hashes.push(hash);
+    },
+  });
+  const run = async (expected: number) => {
+    const round = await biller.round();
+    if (round.charged !== expected) {
+      throw new Error(`the biller charged ${round.charged} subscriptions where ${expected} was due`);
+    }
+  };
+  await run(1);
+  say(`first run: the period is unpaid, so 1 XLM is charged`);
+  say(c.tx(hashes[0]!));
+  await run(0);
+  say(`second run, a moment later: nothing is charged. The biller keeps no record of its own;`);
+  say(`the ledger says the period is paid, so stopping it, restarting it or running two cannot charge twice`);
+  for (let waited = 0; (await berth.billing(customerAccount, planned, price))?.state !== 'due'; waited += 1) {
+    if (waited > 30) throw new Error('the next period did not begin in time');
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+  }
+  await run(1);
+  say(`third run, once the next period has begun: 1 XLM is charged again`);
+  say(c.tx(hashes[1]!));
+  await customer.cancelSubscription(customerAccount, planned);
+  await run(0);
+  say(`the customer cancels; the biller finds the subscription ended and leaves it alone`);
 
   step('A payment nobody has to vouch for: 7 XLM to an invoice through its drop address');
   const proven = (await merchant.createInvoice({ merchant: account, token: xlm, amount: toUnits('7') }))

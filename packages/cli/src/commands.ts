@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Attester, DEFAULT_TYPES, Notifier, audit } from '@berth/attester';
+import { Attester, Biller, DEFAULT_TYPES, Notifier, audit } from '@berth/attester';
 import { fileStore } from '@berth/attester/file';
 import {
   InvoiceStatus,
@@ -24,6 +24,7 @@ import {
   tokenBalance,
   uploadWasm,
   type Deposit,
+  type Plan,
 } from '@berth/sdk';
 import { Context, UsageError, str, type Flags } from './context.js';
 import { demo } from './demo.js';
@@ -89,6 +90,20 @@ Subscriptions
   subscription cancel <payer-id> <number>      payer or merchant
   charge <payer-id> <number> <amount>          merchant takes money, no payer signature
 
+Billing
+  bill once|run --merchant <id> --plan <name>:<price>:<period> [--plan ...]
+      [--url <https://...> --secret <text>] [--grace <period>] [--cancel-lapsed]
+      [--interval <s>]           charges every subscription to the merchant the
+                                 price of the plan it fits, once per period. Safe
+                                 to stop, restart or run again: the ledger is the
+                                 record, a period is never charged twice. Accounts
+                                 that are short are charged once topped up. Posts
+                                 signed notices: billing.paid, billing.past_due,
+                                 billing.lapsed, billing.ended
+  billing <payer-id> <number> --price <x>
+                                 where a subscription stands for a price: paid,
+                                 due, short or ended. Reads only, needs no key
+
 Telling a server
   notify once|run --url <https://...> --secret <text>
       [--types a,b|all] [--interval <s>] [--from-ledger <n>]
@@ -123,8 +138,18 @@ Common flags
   account 2), or by its W... address or full id
 `;
 
-const BOOLEAN = new Set(['json', 'closed', 'open', 'help', 'no-fund', 'no-drops', 'rescan', 'exact']);
-const REPEATED = new Set(['attester', 'share']);
+const BOOLEAN = new Set([
+  'json',
+  'closed',
+  'open',
+  'help',
+  'no-fund',
+  'no-drops',
+  'rescan',
+  'exact',
+  'cancel-lapsed',
+]);
+const REPEATED = new Set(['attester', 'share', 'plan']);
 /** Every flag that takes a value. A flag in neither list is a typing mistake and is refused. */
 const VALUED = new Set([
   'amount',
@@ -141,6 +166,7 @@ const VALUED = new Set([
   'fee-bps',
   'forward',
   'from-ledger',
+  'grace',
   'interval',
   'ledgers',
   'limit',
@@ -150,6 +176,8 @@ const VALUED = new Set([
   'merchant',
   'network',
   'owner',
+  'plan',
+  'price',
   'rescan-every',
   'rpc-url',
   'secret',
@@ -241,11 +269,11 @@ async function findDeposit(c: Context, txHash: string | undefined): Promise<Depo
 const UNITS: Record<string, number> = { s: 1, m: 60, h: 3600, d: 86_400, w: 604_800 };
 
 /** Seconds from `3600`, `90m`, `12h`, `30d` or `2w`. */
-export function duration(value: string | undefined): number {
+export function duration(value: string | undefined, what = '--every'): number {
   const match = /^(\d+)([smhdw]?)$/.exec(value ?? '');
   const seconds = match ? Number(match[1]) * UNITS[match[2] || 's']! : 0;
   if (!match || seconds < 1 || seconds > 0xffff_ffff) {
-    throw new UsageError('--every takes a period such as 3600, 90m, 12h, 30d or 2w');
+    throw new UsageError(`${what} takes a period such as 3600, 90m, 12h, 30d or 2w`);
   }
   return seconds;
 }
@@ -771,6 +799,99 @@ const COMMANDS: Record<string, Handler> = {
     c.print({ hash: sent.hash }, [
       `charged ${c.show(amount)} under subscription ${payer}/${number}`,
       c.tx(sent.hash),
+    ]);
+  },
+
+  async bill(c, [mode]) {
+    const usage = 'usage: berth bill once|run --merchant <id> --plan <name>:<price>:<period> [--plan ...]';
+    if (mode !== 'once' && mode !== 'run') throw new UsageError(usage);
+    const token = c.token();
+    const given = c.flags.plan;
+    const texts = Array.isArray(given) ? given : given === undefined ? [] : [String(given)];
+    if (texts.length === 0) throw new UsageError(`${usage}\n  for example --plan pro:5:30d`);
+    const plans: Plan[] = texts.map((text) => {
+      const parts = text.split(':');
+      if (parts.length !== 3 || !parts[0]) {
+        throw new UsageError(`a plan is <name>:<price>:<period>, for example pro:5:30d, not "${text}"`);
+      }
+      return {
+        name: parts[0],
+        token,
+        price: c.amount(parts[1]),
+        periodSeconds: duration(parts[2], `the period of plan ${parts[0]}`),
+      };
+    });
+    const url = str(c.flags.url);
+    const secret = str(c.flags.secret) ?? c.env.BERTH_WEBHOOK_SECRET;
+    if (url && !/^https?:\/\//.test(url)) throw new UsageError('--url must be an http(s) address');
+    if (url && !secret) throw new UsageError('--secret is required with --url (or set BERTH_WEBHOOK_SECRET)');
+    const merchant = c.id(str(c.flags.merchant));
+    const berth = c.signing;
+    const biller = new Biller({
+      berth,
+      rpcUrl: c.network.rpcUrl,
+      merchant,
+      plans,
+      delivery: url ? { url, secret: secret! } : undefined,
+      graceSeconds: str(c.flags.grace) ? duration(str(c.flags.grace), '--grace') : undefined,
+      cancelLapsed: c.flags['cancel-lapsed'] === true,
+      startLedger: str(c.flags['from-ledger']) ? c.number('from-ledger') : await c.berth.since(),
+      store: fileStore(
+        str(c.flags.state) ?? join(c.dir, `biller-${c.contractId.slice(0, 8)}-${merchant}.json`),
+      ),
+      log: (line) => c.out(`${new Date().toISOString().slice(11, 19)} ${line}`),
+      show: (amount, of) => c.show(amount, of),
+    });
+    if (mode === 'once') {
+      const round = await biller.round();
+      c.print({ ...round, subscriptions: biller.known }, [
+        `${round.watching} subscription(s) to ${c.describeId(merchant)}: ${round.charged} charged now, ` +
+          `${round.paid} paid for their period, ${round.short} short of money` +
+          (round.lapsed ? ` (${round.lapsed} lapsed)` : '') +
+          `, ${round.ended} ended, ${round.unplanned} fit no plan, ${round.failed} to look at again` +
+          (url ? `; ${round.delivered} notice(s) delivered, ${round.pending} waiting` : ''),
+        ...(round.readError ? [`new subscriptions could not be read this round: ${round.readError}`] : []),
+      ]);
+      return;
+    }
+    const seconds = c.number('interval', 30);
+    const stop = new AbortController();
+    process.once('SIGINT', () => stop.abort());
+    process.once('SIGTERM', () => stop.abort());
+    c.out(
+      `billing ${plans.map((plan) => `${plan.name} (${c.show(plan.price, token)} every ${span(plan.periodSeconds)})`).join(', ')} ` +
+        `for ${c.describeId(merchant)}, every ${seconds}s, Ctrl-C stops`,
+    );
+    await biller.run(seconds * 1000, stop.signal);
+  },
+
+  async billing(c, [payerText, numberText]) {
+    const payer = c.id(payerText);
+    const number = Number(numberText);
+    if (!Number.isInteger(number) || number < 1 || !str(c.flags.price)) {
+      throw new UsageError('usage: berth billing <payer-id> <number> --price <x>');
+    }
+    const price = c.amount(str(c.flags.price));
+    const [billing, subscription] = await Promise.all([
+      c.berth.billing(payer, number, price),
+      c.berth.subscription(payer, number),
+    ]);
+    if (!billing || !subscription)
+      throw new UsageError(`${c.describeId(payer)} has no subscription ${number}`);
+    const day = (seconds: bigint) => new Date(Number(seconds) * 1000).toISOString();
+    const state: Record<string, string> = {
+      paid: `paid until ${day(billing.paidThrough)}`,
+      due: `due: ${c.show(billing.due, subscription.token)} can be charged now`,
+      short: `short: ${c.show(billing.due, subscription.token)} is due and the account holds less`,
+      ended:
+        `ended (${billing.reason})` +
+        (billing.paidThrough !== 0n ? `, paid until ${day(billing.paidThrough)}` : ''),
+    };
+    c.print({ payer, number, price, ...billing }, [
+      `subscription ${payer}/${number} for ${c.show(price, subscription.token)} every ${span(Number(subscription.period))}`,
+      state[billing.state]!,
+      `period      ${day(billing.periodStart)} to ${day(billing.periodEnd)}`,
+      `charged     ${c.show(billing.charged, subscription.token)} in this period`,
     ]);
   },
 
