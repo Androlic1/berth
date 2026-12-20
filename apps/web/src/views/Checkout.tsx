@@ -263,7 +263,7 @@ function PayPage({ sandbox, snap, invoice }: ViewProps & { invoice: Row }) {
       `${lock}-${key}`,
       done,
       () =>
-        payingAlone(sandbox.contractId, invoice.id, async () => {
+        payingAlone(sandbox.contractId, invoice.id, async (paying) => {
           if (open) {
             // The page may be a few seconds behind the ledger: the invoice,
             // its drop address and payments still on their way are read
@@ -291,6 +291,7 @@ function PayPage({ sandbox, snap, invoice }: ViewProps & { invoice: Row }) {
               );
             }
           }
+          paying.sending();
           const hash = await work();
           setSent(mark);
           return hash;

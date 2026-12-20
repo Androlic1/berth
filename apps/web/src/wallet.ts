@@ -315,6 +315,8 @@ export async function payWithWallet(
   options: { network: Network; token: string; to: string; amount: bigint },
   /** Called after the wallet signed and before the payment is sent; throws to call it off. */
   beforeSending?: () => Promise<void>,
+  /** Called right before the signed payment is handed to the network. */
+  sending?: () => void,
 ): Promise<string> {
   const validFor = ANSWER_TIME + SEND_RESERVE;
   const xdr = await buildPayment({ ...options, from: from.address, validFor });
@@ -322,6 +324,7 @@ export async function payWithWallet(
   // A wallet can take minutes to answer, and the invoice may have been paid
   // some other way by then. A signed transfer that is not sent moves nothing.
   await beforeSending?.();
+  sending?.();
   return submitSigned(options.network, signed);
 }
 

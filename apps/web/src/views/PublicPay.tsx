@@ -30,7 +30,7 @@ import {
   useTokenNames,
 } from '../ui';
 import { UNREADABLE, leftToPay, whyNot, type Due } from '../due';
-import { payingAlone, payingElsewhere, usePayingElsewhere } from '../paying';
+import { payingAlone, payingElsewhere, usePayingElsewhere, type Paying } from '../paying';
 import {
   ANSWER_TIME,
   WALLETS,
@@ -573,11 +573,18 @@ function HowToPay(props: {
           throw new Error(reason);
         }
       };
-      const send = async () => {
+      const send = async (paying?: Paying) => {
         await stillDue();
-        return how === 'wallet'
-          ? payWithWallet(wallet!, { network: NETWORK, token: props.token, to: target, amount }, stillDue)
-          : sandbox!.pay('customer', target, amount, props.token);
+        if (how === 'wallet') {
+          return payWithWallet(
+            wallet!,
+            { network: NETWORK, token: props.token, to: target, amount },
+            stillDue,
+            paying?.sending,
+          );
+        }
+        paying?.sending();
+        return sandbox!.pay('customer', target, amount, props.token);
       };
       // An invoice should be paid once, so the tabs of this browser take
       // turns; an account takes any number of deposits.

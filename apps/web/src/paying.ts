@@ -24,6 +24,27 @@ const SETTLE = 150;
 
 /** Marks this tab wrote. */
 const mine = new Set<string>();
+/**
+ * Marks of payments this tab has started and not yet handed to the
+ * network, by the name they are written under. If the tab is reloaded or
+ * closed now, nothing is on its way, so the mark is taken back and the
+ * other tabs, and this one after the reload, need not wait for it to age.
+ */
+const unsent = new Map<string, string>();
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', (event) => {
+    // A page kept for the back button goes on with its payment when it returns.
+    if (event.persisted) return;
+    for (const [name, mark] of unsent) erase(name, mark);
+  });
+}
+
+/** Handed to the work of `payingAlone`. */
+export interface Paying {
+  /** To be called right before the payment is handed to the network. */
+  sending(): void;
+}
 /** Locks this tab holds. */
 const holding = new Set<string>();
 
@@ -89,20 +110,27 @@ export function payingElsewhere(contractId: string, id: bigint): boolean {
 /**
  * Runs `work`, which pays `id`, only if no other tab of this browser is
  * paying it, and keeps the others waiting until it has finished and for a
- * little while after it has sent. Throws `PayingElsewhere` when another tab
+ * little while after it has sent. `work` says when it is about to send;
+ * a tab reloaded before that takes its mark back. Throws `PayingElsewhere` when another tab
  * is at it, and whatever `work` throws; then the mark is taken back, since
  * nothing was sent.
  */
-export async function payingAlone<T>(contractId: string, id: bigint, work: () => Promise<T>): Promise<T> {
+export async function payingAlone<T>(
+  contractId: string,
+  id: bigint,
+  work: (paying: Paying) => Promise<T>,
+): Promise<T> {
   const name = key(contractId, id);
   if (marked(name)) throw new PayingElsewhere();
   const mark = Math.random().toString(36).slice(2);
   mine.add(mark);
   const marking = async (): Promise<T> => {
     write(name, mark);
+    // Work that does not say when it sends is taken to send from the start.
+    if (work.length > 0) unsent.set(name, mark);
     const beat = setInterval(() => write(name, mark), BEAT);
     try {
-      const result = await work();
+      const result = await work({ sending: () => unsent.delete(name) });
       // Sent: the others wait from now until they have read it themselves.
       write(name, mark);
       return result;
@@ -110,6 +138,7 @@ export async function payingAlone<T>(contractId: string, id: bigint, work: () =>
       erase(name, mark);
       throw error;
     } finally {
+      unsent.delete(name);
       clearInterval(beat);
     }
   };

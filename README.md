@@ -47,7 +47,7 @@ cd berth
 npm install
 ```
 
-**In a terminal, about two minutes:**
+**In a terminal, about three minutes:**
 
 ```
 npm run demo

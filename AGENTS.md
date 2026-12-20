@@ -19,7 +19,7 @@ npm run demo
 ```
 
 `npm run demo` builds the TypeScript packages and runs the whole flow against testnet with fresh keys. It takes
-about two minutes and ends with the line `OK: nothing contradicts the ledger`. Exit code 0 means every step did
+about three minutes and ends with the line `OK: nothing contradicts the ledger`. Exit code 0 means every step did
 what it should; a failed audit exits with 2.
 
 It writes the deployment and its keys to `.berth/` in the repository root, which is ignored by git. After it, these
@@ -105,6 +105,9 @@ cargo test           # contract: 77 tests, about a minute
 ## If something fails
 
 - `friendbot answered 5xx` or a timeout: the testnet faucet or RPC is briefly unavailable. Run it again.
+- `fetch failed` at the first step, `== Keys`: this machine reaches the internet through a proxy, and Node does
+  not use the proxy settings of the system by itself. Set `NODE_USE_ENV_PROXY=1` (Node 22.21 or newer) and run it
+  again; in PowerShell, `$env:NODE_USE_ENV_PROXY='1'`.
 - `getEvents failed`: the public RPC limits request rates. Wait a few seconds and run it again.
 - The reference deployment in the README is gone: testnet was reset. `npm run demo` creates a new one.
 
