@@ -9,6 +9,7 @@ import {
   StrKey,
   TransactionBuilder,
   rpc,
+  type Transaction,
   xdr,
 } from '@stellar/stellar-sdk';
 import type { RawEvent } from '../src/index.js';
@@ -603,6 +604,46 @@ test('a transaction still waiting its turn is waited for', async () => {
     assert.equal(await submitSigned(TESTNET, world.xdr), 'cafe');
   } finally {
     world.restore();
+  }
+});
+
+test('two calls that are alike in everything are still two transactions', async () => {
+  const key = Keypair.random();
+  const berth = new Berth({ contractId: BERTH, network: TESTNET, signer: key });
+  const sign = (
+    berth as unknown as {
+      client: { options: { signTransaction: (xdr: string) => Promise<{ signedTxXdr: string }> } };
+    }
+  ).client.options.signTransaction;
+  // The same account, sequence number, content and time, as two programs
+  // sharing a key would build it in the same second.
+  const sameCall = () =>
+    new TransactionBuilder(new StellarAccount(key.publicKey(), '41'), {
+      fee: '100',
+      networkPassphrase: TESTNET.networkPassphrase,
+      timebounds: { minTime: 0, maxTime: 2_000_000_000 },
+    })
+      .addOperation(Operation.payment({ destination: PAYER, asset: Asset.native(), amount: '1' }))
+      .build();
+  assert.equal(sameCall().hash().toString('hex'), sameCall().hash().toString('hex'));
+
+  const signed = [];
+  for (let n = 0; n < 2; n += 1) {
+    const answer = await sign(sameCall().toXDR());
+    signed.push(TransactionBuilder.fromXDR(answer.signedTxXdr, TESTNET.networkPassphrase) as Transaction);
+  }
+  const [one, two] = signed as [Transaction, Transaction];
+  assert.notEqual(one.hash().toString('hex'), two.hash().toString('hex'));
+  for (const tx of [one, two]) {
+    const from = Number(tx.timeBounds!.minTime);
+    assert.ok(from >= 1 && from <= 1_600_000_000, 'valid from a moment long past');
+    // Nothing else moved, and the signature is over the marked transaction.
+    assert.deepEqual(
+      [tx.source, tx.sequence, tx.fee, tx.timeBounds!.maxTime, tx.operations.length, tx.memo.type],
+      [key.publicKey(), '42', '100', '2000000000', 1, 'none'],
+    );
+    assert.equal(tx.signatures.length, 1);
+    assert.ok(key.verify(tx.hash(), tx.signatures[0]!.signature as unknown as Buffer));
   }
 });
 

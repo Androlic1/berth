@@ -401,7 +401,7 @@ scripts             bindings generation, load test, browser walkthrough
 
 ```
 cargo test          77 contract tests, including a randomised solvency invariant
-npm test            101 tests of the SDK, the attester, the audit, the notifier and the command line
+npm test            102 tests of the SDK, the attester, the audit, the notifier and the command line
 npm run demo        the whole flow against testnet
 npm run load        a load test against testnet, about ten minutes (see below)
 npm run web:e2e     the browser sandbox driven by Playwright (see the script for setup)
@@ -484,9 +484,12 @@ ledger; now it simulates and sends it again.
   queue and then pushed aside by another transaction of the same key. The second case is proven from the
   ledger: the key's sequence number has moved past the transaction's while no ledger holds the transaction.
   Measured on testnet with two programs using one key at the same moment, the one that lost used to wait five
-  minutes for its transaction; now it is done in under half a minute. A key per program is still the better setup:
-  two programs that make the very same call with one key at the same moment build the same transaction, the
-  ledger applies it once, and both are told it succeeded.
+  minutes for its transaction; now it is done in under half a minute. Two programs that make the very same call with one key
+  at the same moment would build one and the same transaction, applied once and reported to both as theirs. So
+  the SDK marks every call it signs with a random valid-from time in the past (the network takes no memo on a
+  contract call), which makes them two transactions: five such pairs on testnet gave ten invoices. A plain
+  payment (`berth pay`, the payment page) is not marked: two identical payments from one account in the same
+  moment are one transaction and the money moves once. A key per program is still the better setup.
 - Wallets on the payment page. The page builds the transaction and the wallet only signs it, so what a wallet
   can pay depends on what it can read. Tried on testnet on 19 December 2026:
   - Freighter (the extension, now called Varial) pays a `W...` address: transaction

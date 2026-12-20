@@ -122,6 +122,7 @@ export class Berth {
         ? {
             publicKey: options.signer.publicKey(),
             ...basicNodeSigner(options.signer, options.network.networkPassphrase),
+            signTransaction: markingSigner(options.signer, options.network.networkPassphrase),
           }
         : {}),
     });
@@ -581,6 +582,54 @@ export class Berth {
     }
   }
 }
+
+/**
+ * Signs calls for `signer`, and first marks each one so that no other call
+ * is the same transaction, however alike the two are.
+ *
+ * A transaction is its account, its sequence number and its content. Two
+ * programs that make the very same call with one key in the same moment
+ * would build one and the same transaction: the ledger applies it once and
+ * both are told it succeeded, for example with the same new invoice. The
+ * mark is the time the transaction is valid from: a random moment in the
+ * past, which every ledger satisfies and which is part of what is signed.
+ * (A memo would be the usual place; the network refuses one on a contract
+ * call.) With it they are two transactions. One gets in, the other is pushed
+ * aside, noticed, and made again, and each program gets a result of its own.
+ * Nothing the contract sees and nothing that was simulated changes.
+ */
+function markingSigner(signer: Keypair, networkPassphrase: string) {
+  return async (unsigned: string) => {
+    const tx = TransactionBuilder.fromXDR(unsigned, networkPassphrase);
+    if ('innerTransaction' in tx || !tx.timeBounds) {
+      tx.sign(signer);
+      return { signedTxXdr: tx.toXDR(), signerAddress: signer.publicKey() };
+    }
+    const mark = 1 + (crypto.getRandomValues(new Uint32Array(1))[0]! % MARKS);
+    // A copy keeps what a contract call declares it reads and pays for only when told to.
+    const ext = (
+      tx.toEnvelope() as unknown as { value?: { tx?: { ext?: { type?: string; value?: unknown } } } }
+    ).value?.tx?.ext;
+    const marked = TransactionBuilder.cloneFrom(tx, {
+      timebounds: { minTime: mark, maxTime: tx.timeBounds.maxTime },
+      ...(ext?.type === 'sorobanData' ? { sorobanData: ext.value as xdr.SorobanTransactionData } : {}),
+    }).build();
+    // Only the time it is valid from may differ; anything else and the copy is not used.
+    if (
+      marked.fee !== tx.fee ||
+      marked.sequence !== tx.sequence ||
+      marked.operations.length !== tx.operations.length
+    ) {
+      tx.sign(signer);
+      return { signedTxXdr: tx.toXDR(), signerAddress: signer.publicKey() };
+    }
+    marked.sign(signer);
+    return { signedTxXdr: marked.toXDR(), signerAddress: signer.publicKey() };
+  };
+}
+
+/** How many different marks there are: every second up to September 2020, long past for any ledger. */
+const MARKS = 1_600_000_000;
 
 /** A transaction that was sent and is proven never to be applied. */
 class Dropped extends Error {
