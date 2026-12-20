@@ -8,6 +8,8 @@ export interface Network {
   friendbotUrl?: string;
   /** Explorer link for a transaction hash. */
   explorerTx: (hash: string) => string;
+  /** A Horizon server, which keeps transactions for longer than an RPC does. Only used to look one up. */
+  horizonUrl?: string;
 }
 
 /** No request to an RPC waits longer than this, in milliseconds. */
@@ -37,6 +39,7 @@ export const TESTNET: Network = {
   networkPassphrase: Networks.TESTNET,
   friendbotUrl: 'https://friendbot.stellar.org',
   explorerTx: (hash) => `https://stellar.expert/explorer/testnet/tx/${hash}`,
+  horizonUrl: 'https://horizon-testnet.stellar.org',
 };
 
 export const MAINNET: Network = {
@@ -44,6 +47,7 @@ export const MAINNET: Network = {
   rpcUrl: 'https://mainnet.sorobanrpc.com',
   networkPassphrase: Networks.PUBLIC,
   explorerTx: (hash) => `https://stellar.expert/explorer/public/tx/${hash}`,
+  horizonUrl: 'https://horizon.stellar.org',
 };
 
 /** The contract address of the native asset (XLM) on a network. */

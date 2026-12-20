@@ -1,0 +1,143 @@
+# Limits
+
+What Berth does not do, where it needs trust, and what was measured. The README has the short version.
+
+- Not audited. Do not put real money in it.
+- Throughput. An attester sends one transaction per deposit and the network takes one transaction per key per
+  ledger, so one attester reports about twelve deposits a minute; under a burst, credits arrive late but arrive.
+  Accounts are numbered by a single counter, so only one account opens per ledger and others are retried. Each
+  account creates one invoice per ledger; a merchant who needs more spreads them over several accounts.
+- An attested credit is only as timely as the attesters. The contract cannot be made to see a plain transfer;
+  that is a property of the protocol, not of this code. A drop address does not depend on attesters at all.
+- A drop address needs a wallet that can send to a contract (`C...`) address, and a second transaction to
+  collect. The contract does not learn the sender, so an exact invoice paid through its drop cannot return an
+  overpayment by itself; the extra waits in the invoice for the merchant to refund. A payment counts when it is
+  collected, not when it was sent: collected after the invoice closed, it is held as a late payment for the
+  merchant to refund or accept. Money at the drop of an id that names nothing goes to the house account, as it
+  does for a `W...` address.
+- The attester and the audit read events from an RPC that keeps about seven days. An attester must not be offline
+  longer than that, or it needs an archive source of events. The audit of older history has the same limit, and
+  so does the check of what is left to pay on an invoice: a payment to its `W...` address that has stayed
+  uncredited for longer than the RPC keeps events is no longer seen as on its way. Attesters credit a payment
+  within a few ledgers, so that takes attesters that were down for a week.
+- The audit reads what the contract holds and what it owes in two requests, and sets them side by side only
+  when both were answered from the same ledger; otherwise it reads both again. A withdrawal that lands between
+  the two would otherwise make a solvent contract look short for one run. If the two cannot be read from one
+  ledger after several tries, the audit says exactly that instead of reporting a shortfall.
+- Amounts in the command line and the demo assume 7 decimals, which every Stellar asset has. The contract itself
+  makes no assumption.
+- Fee-on-transfer tokens work for direct deposits (the contract credits what it received) but an attested claim
+  states the amount in the event, so the solvency cap, not the claim, is what protects the books there.
+
+- The fee is taken when an invoice settles, when its escrow is swept, and on each subscription charge. A merchant who cancels an invoice and refunds
+  the escrow to an address of their own pays none, and a fee smaller than one unit rounds down to zero. The fee is
+  a default for cooperating merchants, not something the contract can force.
+- An allowance lets the spender move the amount to any account, including their own, and withdraw it from there.
+- An exact invoice returns extra money to the address the transfer came from. If the payer used an exchange or
+  another custodian, that address is the custodian's, not the payer's, and getting it back from there is between
+  them. For such payers a merchant should use an ordinary invoice and refund by hand.
+- A subscription charges the payer's balance inside the contract. It cannot reach into a wallet, so a payer who
+  wants to be charged keeps the account funded.
+- Periods are measured with the ledger's clock, which closes a ledger about every five seconds.
+- The notifier delivers each notice at least once and gives up after thirty tries, about a day. A receiver must
+  treat a repeated `berth-delivery` id as already handled.
+- No request to the RPC waits longer than thirty seconds. A read is asked again. A write is one signed
+  transaction, and once it is signed the SDK follows that transaction to its end: a read of its status that
+  fails is made again and does not fail the call, so the caller is not led to make the call twice. A send
+  that gets no answer may have arrived all the same, so the same signed transaction is handed over again,
+  which cannot apply it twice, and then looked for by its hash. On testnet, calls and payments whose status
+  reads failed, whose answer to the send was thrown away, or whose first send never arrived each ended as
+  one transaction on the ledger with its result returned. A call ends with `OutcomeUnknownError`, which
+  carries the hash to look up, only when the server answers nothing at all for thirty seconds after an
+  unanswered send, or nothing can be read until two minutes after the transaction ran out; a payment then
+  says that it may have gone through. A new transaction is made only when the first is known not to have
+  been applied: the network did not take it (too busy, or it refused it), or it was taken into a
+  queue and then pushed aside by another transaction of the same key. The second case is proven from the
+  ledger: the key's sequence number has moved past the transaction's while no ledger holds the transaction.
+  Measured on testnet with two programs using one key at the same moment, the one that lost used to wait five
+  minutes for its transaction; now it is done in under half a minute. Two programs that make the very same call with one key
+  at the same moment would build one and the same transaction, applied once and reported to both as theirs. So
+  the SDK marks every call it signs with a random valid-from time in the past (the network takes no memo on a
+  contract call), which makes them two transactions: five such pairs on testnet gave ten invoices. A plain
+  payment (`berth pay`, the payment page) is not marked: two identical payments from one account in the same
+  moment are one transaction and the money moves once. A key per program is still the better setup.
+- Wallets on the payment page. The page builds the transaction and the wallet only signs it, so what a wallet
+  can pay depends on what it can read. Tried on testnet on 19 December 2026:
+  - Freighter (the extension, now called Varial) pays a `W...` address: transaction
+    `9372eefb210e3ade621d6e873e48f0b37811683a9aec73942cd3af89104481c7`. Its package, `@stellar/freighter-api`, is
+    marked as superseded by `@stellar/varial-sdk`; it still receives fixes and works, and moving is left for
+    later. Before asking for a signature the wallet once showed a warning about the fee that did not apply.
+    That payment was made before the page offered a choice of wallets; Freighter was not tried again since.
+  - Albedo 1.3.0 pays a `W...` address (`1b8d9a59e66cc6b41ee1085cf78dd84cb7512631ec753848196147a604d0aa68`) and
+    a drop address, and collects (`fa60f4635d15b395d437282ef0a8953c6fb23972aaeba2535bda2f01c23ceafb`,
+    `0a82745b94ac58dda8aa548d1ff98003f5181381d65020c2bf1dbc27f07d065f`). In its own preview it shows a `W...`
+    address as "unsupported address"; it signs the transfer all the same.
+  - xBull's web wallet 1.40.0 cannot read a `W...` address: its transaction decoder is older than Protocol 30
+    and stops at the new address type. It pays a drop address, which is an ordinary contract address, and
+    collects (`f6ea15e52f9025d481254932b69bc646139f70805b7dfc378ea2122444481c5c`,
+    `692c4df87a2d17e252eb1262027cb32c8b5961ef839a06eaec0cca37b549e148`). The page moves xBull to the drop
+    address by itself and says why. That is one more use of a drop address: it works with a wallet that has not
+    caught up with muxed contract addresses.
+  - Albedo and xBull sign in a window of their own, which a browser opens only straight after a click. So with
+    them the payer collects a drop payment with a second click. A blocked window is reported as such, and so
+    is a window closed without an answer; the buttons return in both cases. The xBull extension and other
+    wallets were not tried.
+- One invoice open in several places. The payment page locks its buttons while a payment of the invoice is on
+  its way. Tabs of one browser take turns: the paying tab holds a lock of the browser for as long as the wallet
+  takes to answer, and a second tab waits. What is due is read from the ledger again before anything is sent,
+  after the wallet has signed too (`Berth.due` in the SDK). Money waiting at the invoice's drop address counts
+  as paid, and so does a payment to its `W...` address that is on the ledger and not credited yet. Those are
+  separate reads and the ledger moves between them, so the invoice is read first and last: the answer is used
+  only when both reads agree and every read in between comes from a ledger no older than the first read and no
+  newer than the last. A server that is behind the others is not believed, in either direction.
+  Otherwise everything is read again, and if a read fails or the invoice keeps changing the page does not
+  guess: it sends nothing and says so. Two different browsers or devices cannot warn each other before either
+  payment is on the ledger. If both pay, the contract credits the invoice once and holds the second amount
+  apart until the merchant returns it.
+- A wallet has five minutes to answer a request from the page, and the page counts them down. The transaction
+  itself stays valid thirty seconds longer, so an answer given in the last second can still be checked and
+  taken into a ledger; an answer after the five minutes is not sent. When the five minutes are over the page
+  stops waiting, closes the wallet's window if it has one, and gives the buttons back, so a wallet that never
+  answers cannot hold the page. The same holds when a wallet is asked for its address: a window left open is
+  closed after five minutes and the wallet buttons come back. A transaction with less than fifteen seconds left is never sent, on the first
+  try or on a later one after the network said it was busy: measured on testnet, with ten seconds left it
+  sometimes missed its last ledger. A payment is reported as not made only once that is known: the network
+  refused it, a ledger has closed after its time ran out without it, or another transaction of the same account
+  used its sequence number first. From the command line a transaction is valid for two minutes.
+- This version must be deployed fresh. Stored accounts gained a field since earlier versions, so upgrading an
+  older deployment in place is not supported.
+
+- Billing. A subscription serves one purpose: a plan that the biller charges, or charges a merchant makes by
+  hand or per call (as the paid-API example does). The biller charges the price of the plan a subscription
+  fits; a merchant who also charges the same subscription by hand uses up the same limit, and the biller then
+  charges only what is left of the price in that period.
+- The biller charges one subscription after another with the merchant's key, so it gets through about twelve
+  a minute. That is enough for plans billed by the day or the month; a merchant with more subscribers than one
+  key can charge in a period spreads them over several merchant accounts, each with a biller of its own.
+- A period that was not charged is not charged later. A subscriber who is short of money for a whole period
+  has not paid for it and owes nothing for it; the biller reports it (`billing.past_due`, then
+  `billing.lapsed`) and the merchant decides what that means for the service.
+- "Lapsed" is counted on the clock of the machine the biller runs on, from the moment the biller first found
+  the account short. Everything else in billing is read from the ledger. A biller that was not running does
+  not know how long an account has been short and starts counting when it is started.
+- Billing notices are delivered at least once, like every other notice. `billing.paid` carries the start of
+  the period it is for, so a receiver that has seen that period ignores a repeat.
+- New subscriptions are found from the contract's events and, when the events no longer reach back far
+  enough, by reading every account once. On a deployment with very many accounts that pass takes one read per
+  account.
+- The subscribe page and the account page find the accounts of a wallet by reading the contract's accounts
+  from the newest back, four hundred at most, because the contract keeps no list by owner. A wallet whose
+  account is older than that on a busy deployment opens its account page by its address instead, which needs
+  no search. A service with many customers would keep that list itself, from the `account_opened` events.
+- The subscribe page checks, before it builds the call and again after the wallet has signed, that the wallet
+  is not already subscribed to the plan, and tabs of one browser take turns. Two different devices signing
+  with the same wallet at the same moment build transactions with the same sequence number, of which the
+  ledger takes one. A second subscription made later on purpose is a second subscription and is charged as
+  one; the account page shows both and ends either.
+- Wallets on the subscribe and account pages. The calls are ordinary contract calls with no `W...` address in
+  them, so a wallet that signs contract calls can make them. Tried on testnet on 20 December 2026 with Albedo
+  1.3.0: opening an account, a deposit, subscribing, ending the subscription and taking the money out, each
+  shown by the wallet with the function it calls. Freighter and xBull were not tried on these two pages.
+- The demo shop page (`#/shop`) is a demonstration of the checkout, not a shop: the merchant's test key is in
+  the visitor's browser, which is what lets a static page create invoices. `examples/shop` is the same flow
+  with the key on a server, where it belongs.

@@ -103,8 +103,8 @@ export function Welcome(props: { steps: SetupStep[] | null; error: string | null
           </h1>
           <p className="lead">
             Berth is payments infrastructure in a single Soroban contract: pooled balances, invoices,
-            subscriptions and revenue sharing, credited by attesters that must agree and checked by an audit
-            anyone can run.
+            subscriptions that bill themselves and revenue sharing, credited by attesters that must agree and
+            checked by an audit anyone can run.
           </p>
           {!steps ? (
             <>
@@ -113,7 +113,7 @@ export function Welcome(props: { steps: SetupStep[] | null; error: string | null
                   Start the sandbox
                 </Button>
                 <a className="btn btn-plain" href="#/shop">
-                  Buy something in the demo shop
+                  Try the demo shop
                 </a>
                 <a className="btn btn-plain" href={`#/audit/${REFERENCE_CONTRACT}`}>
                   See a public audit

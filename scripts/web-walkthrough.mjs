@@ -1,54 +1,11 @@
-// Drives the browser demo through the whole flow on testnet and fails if any
-// step does not show the expected result. It needs Playwright, which is not
-// a dependency of this repository:
-//
-//   npm install --no-save playwright && npx playwright install chromium
-//   npm run web:build
-//   npm run web:e2e
+// Drives the browser sandbox through the whole flow on testnet and fails if
+// any step does not show the expected result. Setup is in web-lib.mjs.
 //
 // Takes about seven minutes, most of it waiting for ledgers to close.
-import { spawn } from 'node:child_process';
-import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
+import { STORE, openSite } from './web-lib.mjs';
 
-const { chromium } = createRequire(import.meta.url)('playwright');
-const PORT = 4173;
-// Where the page keeps its sandbox. The version is the one in apps/web/src/sandbox.ts.
-const STORE = 'berth.sandbox.v4';
-const url = process.env.BERTH_WEB_URL ?? `http://localhost:${PORT}/`;
-
-let server;
-if (!process.env.BERTH_WEB_URL) {
-  // Started as a node process of its own, so that stopping it stops the server.
-  const vite = fileURLToPath(new URL('../node_modules/vite/bin/vite.js', import.meta.url));
-  server = spawn(process.execPath, [vite, 'preview', '--port', String(PORT), '--strictPort'], {
-    cwd: new URL('../apps/web', import.meta.url),
-    stdio: 'ignore',
-  });
-  // The server needs a moment, longer on a slow machine: wait until it answers.
-  for (let tries = 0; ; tries += 1) {
-    const up = await fetch(url).then(
-      (response) => response.ok,
-      () => false,
-    );
-    if (up) break;
-    if (tries >= 120) {
-      server.kill();
-      throw new Error(`the preview server did not answer at ${url} within a minute`);
-    }
-    await new Promise((resolve) => setTimeout(resolve, 500));
-  }
-}
-
-const proxy = process.env.HTTPS_PROXY
-  ? { server: process.env.HTTPS_PROXY, bypass: 'localhost,127.0.0.1' }
-  : undefined;
-const browser = await chromium.launch({ proxy });
-const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-const page = await context.newPage();
-const errors = [];
+const { url, browser, context, page, errors, server } = await openSite();
 page.on('console', (message) => message.type() === 'error' && errors.push(message.text()));
-page.on('pageerror', (error) => errors.push(String(error)));
 
 const started = Date.now();
 const step = (text) => console.log(`${Math.round((Date.now() - started) / 1000)}s`.padStart(5), text);

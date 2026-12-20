@@ -212,6 +212,77 @@ hands the account over hands over its subscribers with it. `chargeable` returns 
 Compared with an allowance: an allowance is one amount with an expiry and a spender who may send it anywhere. A
 subscription renews by itself, is bounded per period, and can only pay the one merchant account it names.
 
+## Billing
+
+`charge` lets a merchant take any amount inside the limit, whenever it likes. Billing is the discipline on top:
+a plan is a name, a token, a price and a period, and the biller charges every subscription the price of the
+plan it fits, once per period. A subscription fits a plan with the same token and period and a price its limit
+covers; when several fit, the dearest one, since that is what the subscriber agreed to pay up to.
+
+Nothing about billing is stored in the contract and nothing in a database. Where a subscription stands for a
+price is worked out from the subscription on the ledger (`billingOf` in the SDK): `paid` when what was charged in
+the current period reaches the price, `due` when it does not, `short` when it does not and the account holds
+less than what is missing, `ended` when it is cancelled, expired, at its total, or the paying account has
+changed owner. The sum uses the same rule for periods as the contract, so it agrees with what a charge would do.
+
+**Once per period.** A biller that reads "due" and then charges is not enough when two run at once: both read
+"due". The contract's limit stops the second charge only when the limit equals the price, and a subscriber may
+well allow more. What both billers share is the key that signs, and a Stellar account applies one transaction
+per sequence number. So `Berth.bill` reads the key's sequence number first, the subscription after it, and sends
+the charge only if the transaction it built carries exactly the next number. A charge by anyone with that key
+after the first read uses that number up, the network cannot apply the transaction, and the biller reads again
+and finds the period paid. A read of the subscription that comes from an older ledger than the number did is
+repeated, since it proves nothing about a charge in between. Billers with
+different keys cannot exist for one merchant account: only its owner charges.
+
+**What the biller keeps.** A file with the cursor in the contract's events, what it last knew of each
+subscription and the notices not delivered yet. It is a convenience. Started with no file, the biller finds
+subscriptions again from the events and, for those older than the events the RPC keeps, by going through the
+accounts once; it then reads each one's state from the ledger. What it cannot rebuild is whether a notice was
+already sent, so after losing the file a `billing.paid` for the current period may be sent a second time, with
+the same id.
+
+**Notices.** `billing.paid` once per paid period, whoever charged it, with the transaction when the biller
+itself charged; `billing.past_due` once when a period is due and the money is not there; `billing.lapsed` once
+after the grace time; `billing.ended` once. Their ids name the subscription and the period, so a receiver drops
+repeats the same way it does for event notices. A subscription that was short is charged in the first round
+after it is topped up, for the current period only, and its `billing.paid` says `recovered`.
+
+**A charge whose outcome is not known**, because the network accepted it and then went quiet, is not repeated
+blindly. The subscription is left alone for six minutes, longer than any transaction of the biller stays valid,
+and then read again.
+
+**Throughput.** One key sends one transaction per ledger, so a biller charges about twelve subscriptions a
+minute. A merchant with more subscribers than its shortest period allows would spread them over several
+merchant accounts, each with its own key.
+
+## Calls signed by a wallet
+
+The subscribe page and the account page hold no key. `buildCall` in the SDK simulates one of five calls an
+account owner makes (`open_account`, `deposit`, `subscribe`, `cancel_subscription`, `withdraw`) with the wallet's
+address as source and returns the transaction; the wallet signs it; `submitSigned` sends it and reports "not
+sent" only when that is known. The page works out which step is next from the ledger alone: whether the address
+owns an account (the contract has no index by owner, so the page reads the newest 400 accounts), what it holds,
+and whether a subscription that fits the plan already exists. A reload or a second tab therefore sees the same
+state. Against a double click and a second tab the page takes a lock named after the contract and the address,
+and checks once more before building and before sending that the step is still the next one.
+
+A subscribe link carries the merchant's `W...` address (which holds the contract and the account), a price, a
+period in seconds and optionally a token and a name. It is not signed and need not be: it grants nothing. The
+customer's signature is over the call the page shows, and the page says who is paid, how much at most and how
+often before any wallet is asked.
+
+## The reference record
+
+`berth demo` writes what it did to `record.json`: the contract, the two code hashes, the transactions worth
+showing and the state it expects to have left (three invoices paid, a rule, two subscriptions with their
+totals, a drop address). `berth verify` reads a record and checks each line against the network with no key:
+the hash of the wasm files in this repository against the code the contract runs, each transaction against the
+RPC and, when the RPC no longer has it, Horizon, each piece of state against the contract's views, what the
+contract holds against what it owes, and the audit. A claim it cannot check is reported as such and not as
+confirmed. `packages/cli/reference.json` is the record of the deployment the README names, so `npm run verify`
+is the README checked by a program.
+
 ## Notices
 
 The notifier reads the contract's events from a cursor, turns each into a JSON notice and posts it to one address.

@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Keypair } from '@stellar/stellar-sdk';
@@ -18,6 +19,7 @@ import {
   BerthError,
 } from '@berth/sdk';
 import { UsageError, type Context } from './context.js';
+import type { DemoRecord } from './verify.js';
 
 /**
  * Runs the whole product on a test network with keys made on the spot:
@@ -34,6 +36,14 @@ export async function demo(c: Context): Promise<void> {
   const say = (line = '') => c.out(line);
   const step = (title: string) => say(`\n== ${title}`);
   const xlmOf = (units: bigint) => c.show(units, xlm);
+  // What "berth verify" later checks against the network: the transactions
+  // named here and facts about the state this run ends in.
+  const record: Pick<DemoRecord, 'transactions' | 'expect'> = { transactions: [], expect: [] };
+  /** Prints a transaction and keeps it for the record. */
+  const shown = (what: string, hash: string) => {
+    record.transactions.push({ what, hash });
+    say(c.tx(hash));
+  };
 
   step('Keys');
   const names = ['admin', 'attester-a', 'attester-b', 'merchant', 'customer', 'partner'] as const;
@@ -58,7 +68,7 @@ export async function demo(c: Context): Promise<void> {
   c.saveConfig(deployed.contractId);
   const berth = new Berth({ contractId: deployed.contractId, network });
   say(`contract ${deployed.contractId}`);
-  say(c.tx(deployed.hash));
+  shown('Deployment', deployed.hash);
   await enableDrops({
     network,
     admin: keys.admin,
@@ -97,7 +107,7 @@ export async function demo(c: Context): Promise<void> {
     to: address,
     amount: toUnits('25'),
   });
-  say(c.tx(paid));
+  shown('Payment to a W address', paid);
   say(`balance before any attester has looked: ${xlmOf(await berth.balance(account, xlm))}`);
   await attestAll(1);
   say(`balance now: ${xlmOf(await berth.balance(account, xlm))}`);
@@ -144,12 +154,12 @@ export async function demo(c: Context): Promise<void> {
   say(`held for the invoice: ${xlmOf((await berth.invoice(invoice.id))!.escrow)}`);
   const refund = await merchant.refundInvoice(invoice.id, keys.customer.publicKey(), toUnits('3'));
   say(`refunded to the customer`);
-  say(c.tx(refund.hash));
+  shown('Refund from an invoice', refund.hash);
 
   step('The merchant shares income: 20% of everything that comes in goes to a partner');
   const partnerAccount = (await berth.as(keys.partner).openAccount()).value;
   const ruled = await merchant.setRule(account, { shares: [{ to: partnerAccount, percent: 20 }] });
-  say(c.tx(ruled.hash));
+  shown('Income rule set', ruled.hash);
 
   step('An exact invoice for 5 XLM: the customer sends 8, the extra 3 come back by themselves');
   const exact = (
@@ -192,7 +202,7 @@ export async function demo(c: Context): Promise<void> {
   say(`subscription ${customerAccount}/${number}`);
   const charged = await merchant.charge(customerAccount, number, toUnits('1.5'));
   say(`the merchant charges 1.5 XLM with no signature from the customer`);
-  say(c.tx(charged.hash));
+  shown('Subscription charge', charged.hash);
   try {
     await merchant.charge(customerAccount, number, toUnits('1'));
     throw new Error('a charge above the limit went through');
@@ -210,7 +220,7 @@ export async function demo(c: Context): Promise<void> {
     say(`the customer cancels, and the next charge is refused: ${error.errorName}`);
   }
 
-  step('Billing: a plan of 1 XLM every 15 seconds, and a biller that is run three times');
+  step('Billing: a plan of 1 XLM every 15 seconds, charged by a biller that is run four times');
   const price = toUnits('1');
   const planned = (
     await customer.subscribe({
@@ -242,7 +252,7 @@ export async function demo(c: Context): Promise<void> {
   };
   await run(1);
   say(`first run: the period is unpaid, so 1 XLM is charged`);
-  say(c.tx(hashes[0]!));
+  shown('Billing, first period', hashes[0]!);
   await run(0);
   say(`second run, a moment later: nothing is charged. The biller keeps no record of its own;`);
   say(`the ledger says the period is paid, so stopping it, restarting it or running two cannot charge twice`);
@@ -252,10 +262,10 @@ export async function demo(c: Context): Promise<void> {
   }
   await run(1);
   say(`third run, once the next period has begun: 1 XLM is charged again`);
-  say(c.tx(hashes[1]!));
+  shown('Billing, next period', hashes[1]!);
   await customer.cancelSubscription(customerAccount, planned);
   await run(0);
-  say(`the customer cancels; the biller finds the subscription ended and leaves it alone`);
+  say(`the customer cancels; a fourth run finds the subscription ended and leaves it alone`);
 
   step('A payment nobody has to vouch for: 7 XLM to an invoice through its drop address');
   const proven = (await merchant.createInvoice({ merchant: account, token: xlm, amount: toUnits('7') }))
@@ -272,12 +282,12 @@ export async function demo(c: Context): Promise<void> {
     to: drop,
     amount: toUnits('7'),
   });
-  say(c.tx(dropPaid));
+  shown('Payment to a drop address', dropPaid);
   say(`waiting at the drop: ${xlmOf(await berth.collectable(proven.id, xlm))}, no attester has been asked`);
   // Anyone may collect. Here the partner does, who has nothing to do with the invoice.
   const collected = await berth.as(keys.partner).collect(proven.id, xlm);
   say(`collected by a bystander: ${xlmOf(collected.value)}`);
-  say(c.tx(collected.hash));
+  shown('Its collection by a bystander', collected.hash);
   say(
     `invoice ${InvoiceStatus[(await berth.invoice(proven.id))!.status]}, and the bystander got nothing for it`,
   );
@@ -307,7 +317,7 @@ export async function demo(c: Context): Promise<void> {
 
   step('The merchant withdraws 30 XLM to its own wallet');
   const withdrawn = await merchant.withdraw(account, xlm, keys.merchant.publicKey(), toUnits('30'));
-  say(c.tx(withdrawn.hash));
+  shown('Withdrawal', withdrawn.hash);
   say(`left in the account: ${xlmOf(await berth.balance(account, xlm))}`);
 
   step('Audit: the books against the ledger, using no key');
@@ -321,7 +331,74 @@ export async function demo(c: Context): Promise<void> {
   say(report.ok ? 'OK: nothing contradicts the ledger' : 'FAILED');
   if (!report.ok) process.exitCode = 2;
 
-  say(`\nThe deployment is saved in ${c.dir}/config.json. Try:`);
+  const hashOf = (name: string) =>
+    createHash('sha256')
+      .update(readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'wasm', name)))
+      .digest('hex');
+  record.expect.push(
+    {
+      check: 'invoice',
+      id: invoice.id.toString(),
+      label: `${account}-1`,
+      status: 'Paid',
+      says: 'paid in two parts to its W address, credited by two attesters',
+    },
+    {
+      check: 'invoice',
+      id: exact.id.toString(),
+      label: `${account}-2`,
+      status: 'Paid',
+      says: 'an exact invoice; the 3 XLM sent too much went back by themselves',
+    },
+    {
+      check: 'invoice',
+      id: proven.id.toString(),
+      label: `${account}-3`,
+      status: 'Paid',
+      says: 'paid through its drop address with no attester',
+    },
+    {
+      check: 'drop',
+      id: proven.id.toString(),
+      address: drop,
+      says: 'anyone can work it out from the contract id and the invoice id',
+    },
+    {
+      check: 'rule',
+      account: account.toString(),
+      to: partnerAccount.toString(),
+      percent: 20,
+      says: 'income is shared in the transaction that credits it',
+    },
+    {
+      check: 'subscription',
+      payer: customerAccount.toString(),
+      number,
+      active: false,
+      chargedTotal: toUnits('1.5').toString(),
+      says: 'one charge inside the limit went through, one above it and one after cancelling were refused',
+    },
+    {
+      check: 'subscription',
+      payer: customerAccount.toString(),
+      number: planned,
+      active: false,
+      chargedTotal: (price * 2n).toString(),
+      says: 'the biller ran four times over two periods and charged each period once',
+    },
+  );
+  const written: DemoRecord = {
+    network: network.name,
+    contract: deployed.contractId,
+    codeHash: hashOf('berth.wasm'),
+    dropCodeHash: hashOf('berth_drop.wasm'),
+    ...record,
+  };
+  writeFileSync(join(c.dir, 'record.json'), JSON.stringify(written, null, 2) + '\n');
+
+  say(`\nThe deployment is saved in ${c.dir}/config.json and what this run did in ${c.dir}/record.json.`);
+  say(`To check that record against the network, with no key: berth verify ${join(c.dir, 'record.json')}`);
+  say(`Try:`);
   say(`  berth info`);
   say(`  berth deposits`);
   say(`  berth account show ${account}`);

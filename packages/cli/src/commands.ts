@@ -28,6 +28,7 @@ import {
 } from '@berth/sdk';
 import { Context, UsageError, str, type Flags } from './context.js';
 import { demo } from './demo.js';
+import { verify } from './verify.js';
 
 const HELP = `berth - deposit addresses, pooled balances and invoices on Stellar
 
@@ -100,6 +101,9 @@ Billing
                                  that are short are charged once topped up. Posts
                                  signed notices: billing.paid, billing.past_due,
                                  billing.lapsed, billing.ended
+  plan-link --merchant <id> --plan <name>:<price>:<period> [--site <https://...>]
+                                 the link a customer opens to subscribe to the plan
+                                 with a wallet of their own
   billing <payer-id> <number> --price <x>
                                  where a subscription stands for a price: paid,
                                  due, short or ended. Reads only, needs no key
@@ -127,6 +131,8 @@ Administration
   propose-admin <addr> | accept-admin
 
   demo                           run the whole flow on testnet with fresh keys
+  verify [record.json]           check what the README says about the reference deployment (or
+                                 what a run of the demo recorded) against the network, with no key
 
 Common flags
   --as <key>          key that signs (or set BERTH_SECRET)
@@ -182,6 +188,7 @@ const VALUED = new Set([
   'rpc-url',
   'secret',
   'share',
+  'site',
   'state',
   'threshold',
   'to',
@@ -293,6 +300,25 @@ export function span(seconds: number): string {
     }
   }
   return seconds === 1 ? 'second' : `${seconds} seconds`;
+}
+
+/** The plans given with --plan, each `<name>:<price>:<period>`. */
+function plansFrom(c: Context, token: string, usage: string): Plan[] {
+  const given = c.flags.plan;
+  const texts = Array.isArray(given) ? given : given === undefined ? [] : [String(given)];
+  if (texts.length === 0) throw new UsageError(`${usage}\n  for example --plan pro:5:30d`);
+  return texts.map((text) => {
+    const parts = text.split(':');
+    if (parts.length !== 3 || !parts[0]) {
+      throw new UsageError(`a plan is <name>:<price>:<period>, for example pro:5:30d, not "${text}"`);
+    }
+    return {
+      name: parts[0],
+      token,
+      price: c.amount(parts[1]),
+      periodSeconds: duration(parts[2], `the period of plan ${parts[0]}`),
+    };
+  });
 }
 
 const COMMANDS: Record<string, Handler> = {
@@ -806,21 +832,7 @@ const COMMANDS: Record<string, Handler> = {
     const usage = 'usage: berth bill once|run --merchant <id> --plan <name>:<price>:<period> [--plan ...]';
     if (mode !== 'once' && mode !== 'run') throw new UsageError(usage);
     const token = c.token();
-    const given = c.flags.plan;
-    const texts = Array.isArray(given) ? given : given === undefined ? [] : [String(given)];
-    if (texts.length === 0) throw new UsageError(`${usage}\n  for example --plan pro:5:30d`);
-    const plans: Plan[] = texts.map((text) => {
-      const parts = text.split(':');
-      if (parts.length !== 3 || !parts[0]) {
-        throw new UsageError(`a plan is <name>:<price>:<period>, for example pro:5:30d, not "${text}"`);
-      }
-      return {
-        name: parts[0],
-        token,
-        price: c.amount(parts[1]),
-        periodSeconds: duration(parts[2], `the period of plan ${parts[0]}`),
-      };
-    });
+    const plans = plansFrom(c, token, usage);
     const url = str(c.flags.url);
     const secret = str(c.flags.secret) ?? c.env.BERTH_WEBHOOK_SECRET;
     if (url && !/^https?:\/\//.test(url)) throw new UsageError('--url must be an http(s) address');
@@ -863,6 +875,32 @@ const COMMANDS: Record<string, Handler> = {
         `for ${c.describeId(merchant)}, every ${seconds}s, Ctrl-C stops`,
     );
     await biller.run(seconds * 1000, stop.signal);
+  },
+
+  async 'plan-link'(c) {
+    const usage =
+      'usage: berth plan-link --merchant <id> --plan <name>:<price>:<period> [--site <https://...>]';
+    const token = c.token();
+    const plans = plansFrom(c, token, usage);
+    if (plans.length !== 1) throw new UsageError(`${usage}\n  one plan per link`);
+    const plan = plans[0]!;
+    if (plan.price <= 0n) throw new UsageError('the price of a plan must be more than zero');
+    const merchant = c.id(str(c.flags.merchant));
+    if (merchant === 0n || isInvoiceId(merchant)) throw new UsageError('--merchant is the id of an account');
+    if (!(await c.berth.account(merchant))) throw new UsageError(`${c.describeId(merchant)} does not exist`);
+    const site = str(c.flags.site);
+    if (site && !/^https?:\/\//.test(site)) throw new UsageError('--site must be an http(s) address');
+    const query = new URLSearchParams({ price: c.show(plan.price), every: String(plan.periodSeconds) });
+    if (token !== c.token('XLM')) query.set('token', token);
+    query.set('name', plan.name);
+    const path = `#/subscribe/${depositAddress(c.contractId, merchant)}?${query.toString()}`;
+    const link = site ? `${site.replace(/#.*$/, '').replace(/\/?$/, '/')}${path}` : path;
+    c.print({ link, merchant: merchant.toString(), plan: plan.name }, [
+      link,
+      ...(site ? [] : ['put it after the address the web app is served at, or pass that with --site']),
+      `a customer who opens it gets an account, puts money in and signs "at most ${c.show(plan.price, token)} every ${span(plan.periodSeconds)}" with a wallet;`,
+      `"berth bill run --merchant ${merchant} --plan ${plan.name}:${c.show(plan.price)}:${plan.periodSeconds}" charges them from then on`,
+    ]);
   },
 
   async billing(c, [payerText, numberText]) {
@@ -1087,5 +1125,9 @@ const COMMANDS: Record<string, Handler> = {
 
   async demo(c) {
     await demo(c);
+  },
+
+  async verify(c, [file]) {
+    await verify(c, file);
   },
 };

@@ -202,3 +202,37 @@ test('asking where a subscription stands needs a price', async () => {
   await assert.rejects(run(['billing', '3', '1'], c), /usage: berth billing <payer-id> <number> --price <x>/);
   await assert.rejects(run(['billing', '3', 'first', '--price', '5'], c), /usage: berth billing/);
 });
+
+test('a plan link is checked before anything is read', async () => {
+  const link = async (flags: Record<string, string>, plans: string[], message: RegExp) => {
+    const made = context(flags);
+    made.c.flags.plan = plans;
+    await assert.rejects(run(['plan-link'], made.c), message);
+  };
+  await link({ merchant: '1' }, [], /usage: berth plan-link/);
+  await link({ merchant: '1' }, ['pro:5:30d', 'basic:1:30d'], /one plan per link/);
+  await link({ merchant: '1' }, ['pro:5'], /a plan is <name>:<price>:<period>/);
+  await link({ merchant: '1' }, ['pro:5:whenever'], /the period of plan pro/);
+  // Only an account can be subscribed to.
+  await link({ merchant: '0' }, ['pro:5:30d'], /--merchant is the id of an account/);
+  await link({ merchant: 'inv:1-2' }, ['pro:5:30d'], /--merchant is the id of an account/);
+});
+
+test('verify needs a record of the network it is asked about', async () => {
+  const { c, dir } = context();
+  await assert.rejects(run(['verify', join(dir, 'nothing.json')], c), /no record at .*berth demo/);
+  const { writeFileSync } = await import('node:fs');
+  const file = join(dir, 'record.json');
+  writeFileSync(
+    file,
+    JSON.stringify({
+      network: 'mainnet',
+      contract: CONTRACT,
+      codeHash: '',
+      dropCodeHash: '',
+      transactions: [],
+      expect: [],
+    }),
+  );
+  await assert.rejects(run(['verify', file], c), /the record is of mainnet/);
+});

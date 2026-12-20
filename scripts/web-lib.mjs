@@ -1,0 +1,96 @@
+// What the browser tests share: the preview server, the browser and the
+// list of checks. They need Playwright, which is not a dependency of this
+// repository:
+//
+//   npm install --no-save playwright && npx playwright install chromium
+//   npm run web:build
+//   npm run web:e2e
+//
+// Set BERTH_WEB_URL to test a site that is already being served, and
+// BERTH_SHOTS to a directory to keep screenshots.
+import { spawn } from 'node:child_process';
+import { mkdirSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+const PORT = 4173;
+/** Where the page keeps its sandbox. The version is the one in apps/web/src/sandbox.ts. */
+export const STORE = 'berth.sandbox.v4';
+
+/** Starts the preview server (unless a site was named) and a browser with one page. */
+export async function openSite(options = {}) {
+  const { chromium } = createRequire(import.meta.url)('playwright');
+  const url = process.env.BERTH_WEB_URL ?? `http://localhost:${PORT}/`;
+  let server;
+  if (!process.env.BERTH_WEB_URL) {
+    // Started as a node process of its own, so that stopping it stops the server.
+    const vite = fileURLToPath(new URL('../node_modules/vite/bin/vite.js', import.meta.url));
+    server = spawn(process.execPath, [vite, 'preview', '--port', String(PORT), '--strictPort'], {
+      cwd: new URL('../apps/web', import.meta.url),
+      stdio: 'ignore',
+    });
+    // The server needs a moment, longer on a slow machine: wait until it answers.
+    for (let tries = 0; ; tries += 1) {
+      const up = await fetch(url).then(
+        (response) => response.ok,
+        () => false,
+      );
+      if (up) break;
+      if (tries >= 120) {
+        server.kill();
+        throw new Error(`the preview server did not answer at ${url} within a minute`);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+  }
+
+  const proxy = process.env.HTTPS_PROXY
+    ? { server: process.env.HTTPS_PROXY, bypass: 'localhost,127.0.0.1' }
+    : undefined;
+  const browser = await chromium.launch({ proxy });
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, ...options });
+  const errors = [];
+  /** Collects what a page logs as an error. Call it for every further page. */
+  const watch = (page) => {
+    page.on('pageerror', (error) => errors.push(String(error)));
+    return page;
+  };
+  const page = watch(await context.newPage());
+
+  const shots = process.env.BERTH_SHOTS;
+  if (shots) mkdirSync(shots, { recursive: true });
+  /** Keeps a picture of `target` when BERTH_SHOTS names a directory. */
+  const shot = async (target, name) => {
+    if (shots)
+      await target.screenshot({ path: `${shots}/${name}.png`, fullPage: true }).catch(() => undefined);
+  };
+
+  const started = Date.now();
+  let failed = 0;
+  let passed = 0;
+  /** Prints one line per thing checked and counts the ones that failed. */
+  const check = (ok, what) => {
+    if (ok) passed += 1;
+    else failed += 1;
+    console.log(
+      `${`${Math.round((Date.now() - started) / 1000)}s`.padStart(5)} ${ok ? 'ok  ' : 'FAIL'} ${what}`,
+    );
+  };
+  /** The words on the page under `locator`, on one line. */
+  const text = async (locator) => (await locator.innerText()).replace(/\s+/g, ' ');
+
+  /** Closes everything, prints the verdict and sets the exit code. */
+  const finish = async (error) => {
+    if (error) {
+      failed += 1;
+      console.log(`FAIL stopped: ${String(error).slice(0, 600)}`);
+      for (const [index, open] of context.pages().entries()) await shot(open, `failed-${index}`);
+    }
+    await browser.close();
+    server?.kill();
+    console.log(failed === 0 ? `PASSED: ${passed} checks` : `FAILED: ${failed} of ${passed + failed} checks`);
+    process.exitCode = failed === 0 ? 0 : 1;
+  };
+
+  return { url, browser, context, page, errors, watch, shot, check, text, finish, server };
+}

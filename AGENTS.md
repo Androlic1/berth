@@ -5,7 +5,8 @@ Notes for anyone, person or agent, who has just cloned this repository and wants
 ## Requirements
 
 - Node 22.12 or newer and npm. Nothing else for the demos.
-- Network access to `soroban-testnet.stellar.org` and `friendbot.stellar.org`.
+- Network access to `soroban-testnet.stellar.org` and `friendbot.stellar.org`. `npm run verify` also asks
+  `horizon-testnet.stellar.org` about transactions older than the RPC keeps.
 - Rust (stable) only for `cargo test`. The Stellar CLI only for `npm run bindings`.
 
 No secret, key or environment variable is needed. Every demo creates its own keys and funds them from the
@@ -15,15 +16,23 @@ testnet faucet.
 
 ```
 npm install
+npm run verify
 npm run demo
 ```
 
+`npm run verify` takes half a minute and only reads. It compares the contract code in this repository with the
+code of the reference deployment on testnet, looks up every transaction the README lists and reads the state
+they left. It prints one line per claim, `ok`, `FAIL` or `?` (could not be checked), and ends with
+`Everything listed holds.` Exit code 0 means every claim was confirmed, 2 that one failed, 3 that one could not
+be checked, for example because testnet was reset since.
+
 `npm run demo` builds the TypeScript packages and runs the whole flow against testnet with fresh keys. It takes
-about three minutes and ends with the line `OK: nothing contradicts the ledger`. Exit code 0 means every step did
+about four minutes and ends with the line `OK: nothing contradicts the ledger`. Exit code 0 means every step did
 what it should; a failed audit exits with 2.
 
-It writes the deployment and its keys to `.berth/` in the repository root, which is ignored by git. After it, these
-work without further setup:
+It writes the deployment and its keys to `.berth/` in the repository root, which is ignored by git, and what it
+did to `.berth/record.json`; `npm run berth -- verify .berth/record.json` checks that record against the network.
+After it, these work without further setup:
 
 ```
 npm run berth -- info
@@ -45,16 +54,30 @@ npm run berth -- invoice show 1-3
 ```
 
 The demo leaves account 1 (merchant) with a rule that gives 20% of its income to account 2 (partner), account 3
-(customer) with money in it, and one cancelled subscription. To try the newer features by hand:
+(customer) with money in it, and two ended subscriptions, 3/1 and 3/2. To try more by hand:
 
 ```
 npm run berth -- rule show 1
-npm run berth -- subscribe 3 --merchant 1 --limit 2 --every 1d --as demo-customer
-npm run berth -- charge 3 2 1.5 --as demo-merchant
-npm run berth -- subscription show 3 2
 npm run berth -- invoice create --merchant 1 --amount 5 --exact --as demo-merchant
 npm run berth -- notify once --url http://localhost:9000/hook --secret anything
 ```
+
+Billing a plan. The customer agrees to at most 1 XLM a minute, the merchant's biller charges the plan, and a
+second run inside the same minute charges nothing:
+
+```
+npm run berth -- subscribe 3 --merchant 1 --limit 1 --every 60 --as demo-customer    # prints "subscription 3/3"
+npm run berth -- bill once --merchant 1 --plan basic:1:60 --as demo-merchant
+npm run berth -- billing 3 3 --price 1          # paid until the end of the period
+npm run berth -- bill once --merchant 1 --plan basic:1:60 --as demo-merchant        # 0 charged now
+npm run berth -- plan-link --merchant 1 --plan basic:1:60    # the link a customer with a wallet would open
+```
+
+`bill run` keeps charging every period until stopped; with `--url` and `--secret` it posts the notices
+`billing.paid`, `billing.past_due`, `billing.lapsed` and `billing.ended`. `npm run billing:test` checks all of
+it against testnet in about five minutes and prints `PASSED`: six billers started at the same instant never
+charge a period twice, and an account that runs short is reported once, charged when topped up and ended only
+when the merchant asked for that.
 
 A payment with no attester, through a drop address:
 
@@ -85,12 +108,23 @@ README has the two commands; both use keys the demo left in `.berth/keys`.
 npm run web
 ```
 
-Serves the sandbox on http://localhost:5173. Press "Start the sandbox"; setup takes about half a minute. To check
-it without a person, see `scripts/web-walkthrough.mjs`, which drives the page with Playwright through the whole
-flow, in XLM and in the sandbox's test USDC, and prints `PASSED`.
+Serves the app on http://localhost:5173. "Try the demo shop" opens a shop that is paid on testnet;
+"Start the sandbox" opens every role side by side. Either takes about half a minute to set up, because the page
+makes its own keys and deploys its own contract.
 
-Two pages work without the sandbox, for any Berth contract on testnet: `#/audit/<contract id>` and
-`#/pay/<W address>`. For example http://localhost:5173/#/audit/ followed by the contract id from the README.
+To check it without a person, `npm run web:e2e` drives the pages in a browser with Playwright, which is not a
+dependency of this repository (`scripts/web-lib.mjs` has the two commands to install it). It runs four scripts,
+each of which can be run alone and prints `PASSED`:
+
+- `scripts/web-walkthrough.mjs`: the sandbox through the whole flow, in XLM and in its test USDC
+- `scripts/web-shop.mjs`: the demo shop, from order to download, receipt and audit
+- `scripts/web-subscribe.mjs`: a subscribe link and the customer's account page, with the sandbox's customer key
+  signing in place of a wallet
+- `scripts/web-billing.mjs`: a biller left running in the page across a period and a reload
+
+Four pages work without the sandbox, for any Berth contract on testnet: `#/audit/<contract id>`,
+`#/pay/<W address>`, `#/subscribe/<merchant W address>?price=..&every=..` and `#/account/<W address>`. For
+example http://localhost:5173/#/audit/ followed by the contract id from the README.
 
 `npm run web:build` produces a static site in `apps/web/dist` that can be hosted anywhere. The workflow
 `.github/workflows/pages.yml` publishes it to GitHub Pages; it runs only when started by hand.
@@ -98,7 +132,7 @@ Two pages work without the sandbox, for any Berth contract on testnet: `#/audit/
 ## Tests
 
 ```
-npm test             # SDK, attester, audit, command line: 114 tests, no network
+npm test             # SDK, attester, audit, biller, command line: 177 tests, no network
 cargo test           # contract: 77 tests, about a minute
 ```
 
@@ -109,7 +143,8 @@ cargo test           # contract: 77 tests, about a minute
   not use the proxy settings of the system by itself. Set `NODE_USE_ENV_PROXY=1` (Node 22.21 or newer) and run it
   again; in PowerShell, `$env:NODE_USE_ENV_PROXY='1'`.
 - `getEvents failed`: the public RPC limits request rates. Wait a few seconds and run it again.
-- The reference deployment in the README is gone: testnet was reset. `npm run demo` creates a new one.
+- The reference deployment in the README is gone, and `npm run verify` prints `?` lines: testnet was reset.
+  `npm run demo` creates a new deployment and `npm run berth -- verify .berth/record.json` checks it.
 
 ## Working on the code
 
@@ -118,4 +153,6 @@ cargo test           # contract: 77 tests, about a minute
   copies the wasm files into `packages/cli/wasm` (and the drop into `contracts/drop/wasm`, which the contract
   tests read).
 - `npm run format` formats the TypeScript, `cargo fmt` the Rust.
+- To make a run of the demo the reference deployment: `node scripts/reference.mjs .berth/record.json`. It writes
+  `packages/cli/reference.json`, the table in the README and the contract the landing page links to.
 - Never commit anything under `.berth/` or any `*.secret` file.
