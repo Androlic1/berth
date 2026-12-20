@@ -27,8 +27,8 @@ export interface DueReads {
   invoice(): Promise<At<Invoice | undefined>>;
   /** Every plain transfer to the invoice's W address, in any token. */
   deposits(): Promise<At<Deposit[]>>;
-  /** What waits at the invoice's drop address in `token`. Zero where drop addresses are off. */
-  atDrop(token: string): Promise<At<bigint>>;
+  /** What waits at the invoice's drop address in `token`. Left out where drop addresses are off. */
+  atDrop?(token: string): Promise<At<bigint>>;
   receipt(deposit: Deposit): Promise<At<Receipt | undefined>>;
   /** Whether the operator refused to credit the deposit. */
   rejected(deposit: Deposit): Promise<At<boolean>>;
@@ -51,12 +51,15 @@ export class StillChanging extends Error {
  * collect that lands after the invoice was read and before its drop
  * address is read would show an invoice with nothing credited next to an
  * empty drop address, and the sum would ask for money that has just been
- * paid. So the invoice is read first and last: the answer is given only
- * when both reads agree and the last one is from a ledger at least as new
- * as every read in between. Money can leave the drop address or the
- * waiting deposits only by being credited to the invoice, so an unchanged
- * invoice means the amounts read in between belong with it. Otherwise
- * everything is read again, and after `attempts` rounds the call fails.
+ * paid. So the invoice is read first and last, and the answer is given
+ * only when both reads agree and every read in between comes from a ledger
+ * no older than the first read and no newer than the last. Money can leave
+ * the drop address or the waiting deposits only by being credited to the
+ * invoice, so an unchanged invoice means the amounts read in between belong
+ * with it. A read from before the first one proves nothing of the kind: a
+ * server that is behind would still show an empty drop address after the
+ * payment arrived. Otherwise everything is read again, and after `attempts`
+ * rounds the call fails.
  *
  * Any read that fails makes the whole call fail. An amount that could not
  * be read is not zero, and a payment sent on a guess could pay twice.
@@ -67,7 +70,7 @@ export async function readDue(reads: DueReads, attempts = 4, pauseMs = 500): Pro
     if (!first.value) throw new Error('this invoice is not on the ledger');
     const token = first.value.token;
     const [drop, waiting] = await Promise.all([
-      reads.atDrop(token),
+      reads.atDrop?.(token),
       Promise.all(
         scan.value
           .filter((deposit) => deposit.token === token)
@@ -87,7 +90,7 @@ export async function readDue(reads: DueReads, attempts = 4, pauseMs = 500): Pro
       ),
     ]);
     const last = await reads.invoice();
-    const newest = Math.max(scan.ledger, drop.ledger, ...waiting.map((read) => read.ledger));
+    const between = [scan.ledger, ...(drop ? [drop.ledger] : []), ...waiting.map((read) => read.ledger)];
     const invoice = last.value;
     if (
       invoice &&
@@ -95,9 +98,10 @@ export async function readDue(reads: DueReads, attempts = 4, pauseMs = 500): Pro
       invoice.received === first.value.received &&
       invoice.amount === first.value.amount &&
       invoice.token === token &&
-      last.ledger >= newest
+      first.ledger <= Math.min(...between) &&
+      last.ledger >= Math.max(...between)
     ) {
-      const atDrop = drop.value;
+      const atDrop = drop?.value ?? 0n;
       const onWay = waiting.reduce((sum, read) => sum + read.value, 0n);
       const open = invoice.status === InvoiceStatus.Open;
       const due = invoice.amount > invoice.received ? invoice.amount - invoice.received : 0n;

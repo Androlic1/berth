@@ -30,6 +30,7 @@ import { readDue, type At, type Due, type DueReads } from './due.js';
 import {
   TransactionFailedError,
   BerthError,
+  NotSentError,
   errorName,
   errorText,
   isServerAnswer,
@@ -398,10 +399,7 @@ export class Berth {
         });
         return { value: scan.deposits.filter((deposit) => deposit.id === id), ledger: scan.latestLedger };
       },
-      atDrop: (token) =>
-        drop
-          ? this.readAt(() => this.client.collectable({ id, token }))
-          : Promise.resolve({ value: 0n, ledger: 0 }),
+      atDrop: drop ? (token) => this.readAt(() => this.client.collectable({ id, token })) : undefined,
       receipt: async (deposit) => {
         const read = await this.readAt(() => this.client.receipt({ event: toEventRef(deposit.event) }));
         return { value: read.value ?? undefined, ledger: read.ledger };
@@ -546,9 +544,11 @@ export class Berth {
    */
   private async write<T>(make: () => Promise<AssembledTransaction<T>>): Promise<Sent<Unwrapped<T>>> {
     this.me();
+    let busy = 0;
     for (let attempt = 1; ; attempt += 1) {
       try {
-        const sent = await (await make()).signAndSend();
+        const assembled = await make();
+        const sent = await assembled.signAndSend({ watcher: dropWatcher(this.network, assembled) });
         const hash = sent.sendTransactionResponse?.hash ?? '';
         const status = sent.getTransactionResponse?.status;
         if (status !== rpc.Api.GetTransactionStatus.SUCCESS) {
@@ -557,11 +557,181 @@ export class Berth {
         return { value: unwrap(sent.result), hash };
       } catch (error) {
         if (error instanceof TransactionFailedError && attempt < WRITE_ATTEMPTS) continue;
+        if (error instanceof Dropped) {
+          // Proven never to be applied, so sending the call again cannot do it twice.
+          if (attempt < REFUSED_ATTEMPTS) continue;
+          throw new NotSentError(
+            'the transaction was pushed aside by other transactions of the same key and was not applied. Nothing changed; try again',
+          );
+        }
+        // The network did not take the transaction at all. It is in no
+        // queue, so nothing can come of it, and the call is built and sent
+        // again: a busy network a few seconds later, a refusal (another
+        // transaction of the same key went through first) straight away.
+        const refused = notTaken(error);
+        if (refused) {
+          if (refused.busy ? (busy += 1) <= BUSY_ATTEMPTS : attempt < REFUSED_ATTEMPTS) {
+            if (refused.busy) await pause(2000);
+            continue;
+          }
+          throw new NotSentError(refused.text);
+        }
         rethrow(error);
       }
     }
   }
 }
+
+/** A transaction that was sent and is proven never to be applied. */
+class Dropped extends Error {
+  constructor(
+    readonly hash: string,
+    /** Its sequence number was used by another transaction; otherwise its time ran out. */
+    readonly outrun: boolean,
+  ) {
+    super(`transaction ${hash} was not applied and cannot be any more`);
+    this.name = 'Dropped';
+  }
+}
+
+/** The sequence number of an account, with the ledger the server read it from. */
+async function sequenceAt(server: rpc.Server, address: string): Promise<At<bigint> | undefined> {
+  const key = xdr.LedgerKey.account(
+    new xdr.LedgerKeyAccount({ accountId: Keypair.fromPublicKey(address).xdrPublicKey() }),
+  );
+  const found = await server.getLedgerEntries(key);
+  const data = found.entries[0]?.val as unknown as
+    { type?: string; value?: { seqNum?: { toString(): string } } } | undefined;
+  if (data?.type !== 'account' || data.value?.seqNum === undefined) return undefined;
+  return { value: BigInt(data.value.seqNum.toString()), ledger: found.latestLedger };
+}
+
+/**
+ * Tells when a transaction that was sent can never be applied.
+ *
+ * A transaction a server took into its queue is not yet in a ledger. When
+ * another transaction of the same account gets in first, this one is
+ * dropped without a word, and waiting for it means waiting until its time
+ * runs out. Two things prove it gone. Its account's sequence number has
+ * reached its own while no ledger up to and past that point holds it: the
+ * number is spent, and a transaction is valid for one number only. Or a ledger closed
+ * after its time bound without it. Either has to be seen twice, in answers
+ * that say the transaction is unknown, so one answer taken in the middle of
+ * the server's writes does not decide it.
+ */
+class DropProof {
+  private usedAt: number | undefined;
+  private looking = false;
+  private seen = 0;
+
+  constructor(
+    private readonly server: rpc.Server,
+    private readonly source: string,
+    private readonly sequence: bigint,
+    private readonly expires: number,
+  ) {}
+
+  /** Takes one "not found" answer about the transaction; returns the proof once there is one. */
+  note(answer: {
+    latestLedger: number;
+    latestLedgerCloseTime: number | string;
+  }): 'outrun' | 'expired' | undefined {
+    const expired = this.expires > 0 && Number(answer.latestLedgerCloseTime) > this.expires;
+    // A ledger later than the one the spent number was read from: by then the
+    // server has had a whole ledger to learn of the transaction, were it applied.
+    const outrun = this.usedAt !== undefined && answer.latestLedger > this.usedAt;
+    if (expired || outrun) {
+      this.seen += 1;
+      return this.seen >= 2 ? (outrun ? 'outrun' : 'expired') : undefined;
+    }
+    if (this.usedAt === undefined && !this.looking) {
+      this.looking = true;
+      sequenceAt(this.server, this.source)
+        .then((now) => {
+          if (now && now.value >= this.sequence) this.usedAt = now.ledger;
+        })
+        // A read that failed says nothing; the next answer asks again.
+        .catch(() => {})
+        .finally(() => {
+          this.looking = false;
+        });
+    }
+    return undefined;
+  }
+}
+
+/** The account and sequence number a signed transaction spends, and when its time runs out. */
+function spends(tx: unknown): { source: string; sequence: bigint; expires: number } | undefined {
+  const outer = tx as { innerTransaction?: unknown } | undefined;
+  const inner = (outer?.innerTransaction ?? outer) as
+    { source?: string; sequence?: string; timeBounds?: { maxTime?: string } } | undefined;
+  if (!inner?.source || !inner.sequence) return undefined;
+  return {
+    source: inner.source,
+    sequence: BigInt(inner.sequence),
+    expires: Number(inner.timeBounds?.maxTime ?? 0),
+  };
+}
+
+/**
+ * What the Stellar SDK is handed while it waits for a call it sent: it
+ * stops the wait as soon as the transaction is proven gone, instead of
+ * after the five minutes the SDK would give it.
+ */
+function dropWatcher(network: Network, assembled: { signed?: unknown }) {
+  let hash = '';
+  let proof: DropProof | undefined;
+  return {
+    onSubmitted: (response?: { hash?: string }) => {
+      hash = response?.hash ?? '';
+      const spent = spends(assembled.signed);
+      if (spent) proof = new DropProof(rpcServer(network), spent.source, spent.sequence, spent.expires);
+    },
+    onProgress: (answer?: rpc.Api.GetTransactionResponse) => {
+      if (!answer || answer.status !== rpc.Api.GetTransactionStatus.NOT_FOUND) return;
+      const gone = proof?.note(answer);
+      if (gone) throw new Dropped(hash, gone === 'outrun');
+    },
+  };
+}
+
+/**
+ * Reads the Stellar SDK's report of a send the network did not accept. It
+ * comes as a sentence followed by the server's answer as JSON.
+ */
+function notTaken(error: unknown): { busy: boolean; text: string } | undefined {
+  const text = error instanceof Error ? error.message : '';
+  if (!text.startsWith('Sending the transaction to the network failed')) return undefined;
+  if (/"status":\s*"TRY_AGAIN_LATER"/.test(text)) {
+    return {
+      busy: true,
+      text: 'the network is too busy to take the transaction right now. Nothing was sent and nothing changed; try again in a moment',
+    };
+  }
+  if (/"status":\s*"ERROR"/.test(text)) {
+    // The result code is printed as `tx_bad_seq`, or `txBadSeq` by older versions.
+    const printed = /"(tx_[a-z_]+|tx[A-Z][A-Za-z]+)"/.exec(text)?.[1] ?? '';
+    const code = printed.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase());
+    const why: Record<string, string> = {
+      txBadSeq: ': another transaction of the same key went through first',
+      txInsufficientBalance: ': the account does not hold enough XLM for the fee',
+      txInsufficientFee: ': its fee is too low right now',
+      txNoAccount: ': the signing account does not exist on this network',
+    };
+    const reason = why[code] ?? (code ? ` (its code: ${code})` : '');
+    return {
+      busy: false,
+      text: `the network refused the transaction${reason}. Nothing was sent and nothing changed`,
+    };
+  }
+  return undefined;
+}
+
+/** How many times a call is sent again when the network says it is too busy to take it. */
+const BUSY_ATTEMPTS = 5;
+
+/** How many times a call is built and sent before a refusal by the network is reported. */
+const REFUSED_ATTEMPTS = 3;
 
 /** How many times a read is asked before a failing connection is reported. */
 const READ_ATTEMPTS = 3;
@@ -769,6 +939,9 @@ function isMissingFunction(error: unknown): boolean {
 const TOO_LATE =
   'the transaction was signed too late to be sent before it expires. Nothing was paid; start again';
 
+const BUSY_TOO_LONG =
+  'the network was too busy to take the transaction while there was still time to send it. Nothing was paid; start again';
+
 /**
  * What to tell the sender when the network refuses a transaction outright,
  * by the network's own code for the refusal (`txBadSeq`, `txTooLate`, ...).
@@ -836,11 +1009,14 @@ export async function submitSigned(
   // A signer that took too long: sent now it would run out before a ledger
   // takes it, or be refused outright. It is not sent at all, and the
   // answer is immediate instead of a wait for something that will not come.
-  if (left < (options.margin ?? SEND_MARGIN)) throw new Error(TOO_LATE);
+  const margin = options.margin ?? SEND_MARGIN;
+  if (left < margin) throw new Error(TOO_LATE);
   let sent = await server.sendTransaction(tx);
   // A busy network asks to be tried again; the transaction is in no queue yet.
   for (let again = 0; sent.status === 'TRY_AGAIN_LATER' && again < 3; again += 1) {
     await pause(2000);
+    // Waiting used up validity. The same floor holds for every try, not only the first.
+    if (expires > 0 && expires - Date.now() / 1000 < margin) throw new Error(BUSY_TOO_LONG);
     sent = await server.sendTransaction(tx);
   }
   if (sent.status === 'TRY_AGAIN_LATER') {
@@ -863,7 +1039,8 @@ export async function submitSigned(
   }
   // With no time limit there is nothing to prove a miss by: look for a minute.
   const giveUp = Date.now() + (expires > 0 ? left + 120 : 60) * 1000;
-  let closedAfter = 0;
+  const spent = spends(tx);
+  const proof = spent ? new DropProof(server, spent.source, spent.sequence, expires) : undefined;
   for (;;) {
     let seen: rpc.Api.GetTransactionResponse | undefined;
     try {
@@ -880,17 +1057,20 @@ export async function submitSigned(
       );
     }
     // A ledger that closed after the transaction's time ran out cannot hold
-    // it, and neither can any later one. The server answering has read that
-    // ledger and does not know the transaction: it was not included. Seen
-    // twice, so one answer taken between two of the server's writes does
-    // not decide it.
-    if (seen && expires > 0 && Number(seen.latestLedgerCloseTime) > expires) {
-      closedAfter += 1;
-      if (closedAfter >= 2) {
-        throw new Error(
-          `transaction ${sent.hash} was not included before it expired; nothing was paid and it can be sent again`,
-        );
-      }
+    // it, and neither can any later one; and once another transaction of
+    // the same account has used its sequence number, no ledger will take
+    // it. The server answering has read that far and does not know the
+    // transaction: it was not included.
+    const gone = seen?.status === rpc.Api.GetTransactionStatus.NOT_FOUND ? proof?.note(seen) : undefined;
+    if (gone === 'expired') {
+      throw new Error(
+        `transaction ${sent.hash} was not included before it expired; nothing was paid and it can be sent again`,
+      );
+    }
+    if (gone === 'outrun') {
+      throw new Error(
+        `transaction ${sent.hash} was not included: another transaction of the same account went through first. Nothing was paid; start again`,
+      );
     }
     if (Date.now() > giveUp) {
       throw new Error(

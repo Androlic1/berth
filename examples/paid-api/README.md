@@ -36,6 +36,10 @@ sees it can make calls on the caller's limit until it expires. Serve this
 over HTTPS, as you would any bearer credential. The damage is bounded by
 the limit either way.
 
+If the network is too busy to take a charge, or refuses it because the same key sent something else in that
+moment, the charge is tried again a few times and otherwise goes into the next round; nothing was sent, so
+nothing is watched for. Give the server a key of its own if another program writes for the merchant too.
+
 If the answer to a charge is lost on the way, the server watches the ledger for as long as that transaction
 could still be applied, five minutes, before it decides whether to charge again. Calls on that subscription are
 still served meanwhile, counted against the same limit. If the contract refuses a charge because more was served

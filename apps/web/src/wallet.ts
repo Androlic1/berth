@@ -29,8 +29,11 @@ export interface Wallet {
   available(): Promise<boolean>;
   /** Asks for the address that will pay. Checks the network where the wallet tells it. */
   connect(network: Network): Promise<string>;
-  /** Asks for a signature and returns the signed transaction. */
-  sign(network: Network, address: string, xdr: string): Promise<string>;
+  /**
+   * Asks for a signature and returns the signed transaction. When `giveUp`
+   * fires the page no longer waits: a wallet with a window of its own closes it.
+   */
+  sign(network: Network, address: string, xdr: string, giveUp?: AbortSignal): Promise<string>;
 }
 
 export type WalletId = 'freighter' | 'xbull' | 'albedo';
@@ -55,7 +58,7 @@ function reason(error: unknown, fallback: string): Error {
  * that blocks that window tells the wallet's code nothing, and the page would
  * wait for an answer that cannot come; this notices the refusal and says so.
  */
-async function inItsWindow<T>(name: string, work: () => Promise<T>): Promise<T> {
+async function inItsWindow<T>(name: string, work: () => Promise<T>, giveUp?: AbortSignal): Promise<T> {
   const open = window.open;
   let fail: (error: Error) => void = () => {};
   const failed = new Promise<never>((_, reject) => (fail = reject));
@@ -81,13 +84,28 @@ async function inItsWindow<T>(name: string, work: () => Promise<T>): Promise<T> 
     clearInterval(watch);
     setTimeout(() => fail(new Error(closedText(name))), 1500);
   }, 300);
+  // The page stopped waiting: the window goes, so it cannot be answered by
+  // mistake later, and whatever the wallet's code still says is not heard.
+  const stop = () => {
+    try {
+      opened?.close();
+    } catch {
+      // A window that cannot be closed from here is left to the person.
+    }
+    fail(new Error(expiredText(name)));
+  };
+  giveUp?.addEventListener('abort', stop, { once: true });
   try {
     return await Promise.race([work(), failed]);
   } finally {
     window.open = open;
     clearInterval(watch);
+    giveUp?.removeEventListener('abort', stop);
   }
 }
+
+const expiredText = (name: string) =>
+  `${name} did not answer in the five minutes the request was good for, so nothing was sent and nothing was paid. Press the button again to start a new request.`;
 
 const closedText = (name: string) =>
   `${name}'s window was closed before it answered, so nothing was done. Press the button again to retry.`;
@@ -145,11 +163,13 @@ const xbull: Wallet = {
       bridge.closeConnections();
     }
   },
-  async sign(network, address, xdr) {
+  async sign(network, address, xdr, giveUp) {
     const bridge = new xBullWalletConnect();
     try {
-      return await inItsWindow('xBull', () =>
-        bridge.sign({ xdr, publicKey: address, network: network.networkPassphrase }),
+      return await inItsWindow(
+        'xBull',
+        () => bridge.sign({ xdr, publicKey: address, network: network.networkPassphrase }),
+        giveUp,
       );
     } catch (error) {
       throw reason(error, 'xBull did not sign the transaction.');
@@ -174,15 +194,18 @@ const albedoWallet: Wallet = {
       throw reason(error, 'Albedo did not share an address.');
     }
   },
-  async sign(network, address, xdr) {
+  async sign(network, address, xdr, giveUp) {
     try {
-      const signed = await inItsWindow('Albedo', () =>
-        albedo.tx({
-          xdr,
-          pubkey: address,
-          network: network.name === 'mainnet' ? 'public' : 'testnet',
-          submit: false,
-        }),
+      const signed = await inItsWindow(
+        'Albedo',
+        () =>
+          albedo.tx({
+            xdr,
+            pubkey: address,
+            network: network.name === 'mainnet' ? 'public' : 'testnet',
+            submit: false,
+          }),
+        giveUp,
       );
       return signed.signed_envelope_xdr;
     } catch (error) {
@@ -227,16 +250,38 @@ export const ANSWER_TIME = 300;
  */
 const SEND_RESERVE = 30;
 
-/** Asks the wallet to sign, and refuses an answer that comes after the time the page gave it. */
+/**
+ * Asks the wallet to sign and waits for as long as the page gave it. When
+ * the time is up the page stops waiting, so the buttons come back and a new
+ * request can be started; a wallet that never answers cannot hold the page.
+ * An answer that still comes after the time is refused: a signed transfer
+ * that is not sent moves nothing.
+ */
 async function signInTime(from: Connected, network: Network, xdr: string): Promise<string> {
   const asked = Date.now();
-  const signed = await from.wallet.sign(network, from.address, xdr);
-  if (Date.now() - asked > ANSWER_TIME * 1000) {
-    throw new Error(
-      `${from.wallet.name} answered after the request had expired, so nothing was sent and nothing was paid. Press the button again to start a new request.`,
-    );
+  const giveUp = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      giveUp.abort();
+      reject(new Error(expiredText(from.wallet.name)));
+    }, ANSWER_TIME * 1000);
+  });
+  const answer = from.wallet.sign(network, from.address, xdr, giveUp.signal);
+  // After the time is up nobody waits for this one any more.
+  answer.catch(() => {});
+  try {
+    const signed = await Promise.race([answer, expired]);
+    // A browser slows the timers of a page it does not show, so the clock is read as well.
+    if (Date.now() - asked > ANSWER_TIME * 1000) {
+      throw new Error(
+        `${from.wallet.name} answered after the request had expired, so nothing was sent and nothing was paid. Press the button again to start a new request.`,
+      );
+    }
+    return signed;
+  } finally {
+    clearTimeout(timer);
   }
-  return signed;
 }
 
 /**

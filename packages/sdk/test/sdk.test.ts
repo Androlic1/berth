@@ -1,12 +1,25 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Address, Keypair, StrKey, xdr } from '@stellar/stellar-sdk';
+import {
+  Account as StellarAccount,
+  Address,
+  Asset,
+  Keypair,
+  Operation,
+  StrKey,
+  TransactionBuilder,
+  rpc,
+  xdr,
+} from '@stellar/stellar-sdk';
 import type { RawEvent } from '../src/index.js';
 import {
   HOUSE_ACCOUNT,
   INVOICE_FLAG,
   TESTNET,
   TransactionFailedError,
+  NotSentError,
+  SEND_MARGIN,
+  submitSigned,
   Berth,
   BerthError,
   isNetworkError,
@@ -412,6 +425,185 @@ test('a call that loses a race on the ledger is simulated and sent again', async
   const { berth, sent } = berthAnswering(['FAILED', 'FAILED', 'SUCCESS']);
   assert.deepEqual(await berth.openAccount(), { value: 7n, hash: 'tx3' });
   assert.equal(sent(), 3);
+});
+
+/** A Berth whose `open_account` call is answered by the network as the Stellar SDK reports each of `answers`. */
+function berthSending(answers: Array<'SUCCESS' | object>) {
+  const berth = new Berth({ contractId: BERTH, network: TESTNET, signer: Keypair.random() });
+  let sent = 0;
+  const client = (berth as unknown as { client: Record<string, unknown> }).client;
+  client.open_account = async () => ({
+    signAndSend: async () => {
+      const answer = answers[Math.min(sent, answers.length - 1)]!;
+      sent += 1;
+      if (answer !== 'SUCCESS') {
+        // The sentence and the JSON after it are what the Stellar SDK throws.
+        throw new Error(`Sending the transaction to the network failed!\n${JSON.stringify(answer, null, 2)}`);
+      }
+      return {
+        sendTransactionResponse: { hash: `tx${sent}` },
+        getTransactionResponse: { status: 'SUCCESS' },
+        result: 7n,
+      };
+    },
+  });
+  return { berth, sent: () => sent };
+}
+
+const BUSY = { status: 'TRY_AGAIN_LATER', hash: 'aa', latestLedger: 1, latestLedgerCloseTime: '1' };
+const BAD_SEQ = {
+  status: 'ERROR',
+  hash: 'bb',
+  errorResult: { fee_charged: '100', result: 'tx_bad_seq', ext: 'v0' },
+};
+
+test('a call the network is too busy to take is sent again a moment later', async () => {
+  const { berth, sent } = berthSending([BUSY, 'SUCCESS']);
+  assert.deepEqual(await berth.openAccount(), { value: 7n, hash: 'tx2' });
+  assert.equal(sent(), 2);
+});
+
+test('a call refused because the same key sent something else first is built and sent again', async () => {
+  const { berth, sent } = berthSending([BAD_SEQ, 'SUCCESS']);
+  assert.deepEqual(await berth.openAccount(), { value: 7n, hash: 'tx2' });
+  assert.equal(sent(), 2);
+
+  // A refusal that repeats is reported in words, as a call that was never sent.
+  const stuck = berthSending([BAD_SEQ]);
+  await assert.rejects(stuck.berth.openAccount(), (error: unknown) => {
+    assert.ok(error instanceof NotSentError);
+    assert.equal(
+      error.message,
+      'the network refused the transaction: another transaction of the same key went through first. Nothing was sent and nothing changed',
+    );
+    return true;
+  });
+  assert.equal(stuck.sent(), 3);
+});
+
+test('a signed transaction is not sent again once too little of its time is left', async () => {
+  const key = Keypair.random();
+  const tx = new TransactionBuilder(new StellarAccount(key.publicKey(), '0'), {
+    fee: '100',
+    networkPassphrase: TESTNET.networkPassphrase,
+  })
+    .addOperation(
+      Operation.payment({ destination: Keypair.random().publicKey(), asset: Asset.native(), amount: '1' }),
+    )
+    .setTimeout(SEND_MARGIN + 1)
+    .build();
+  tx.sign(key);
+  const expires = Number(tx.timeBounds!.maxTime);
+  const leftAtEachTry: number[] = [];
+  const real = rpc.Server.prototype.sendTransaction;
+  rpc.Server.prototype.sendTransaction = (async () => {
+    leftAtEachTry.push(expires - Date.now() / 1000);
+    return { status: 'TRY_AGAIN_LATER' };
+  }) as unknown as typeof real;
+  try {
+    await assert.rejects(
+      submitSigned(TESTNET, tx.toXDR()),
+      /too busy to take the transaction while there was still time/,
+    );
+  } finally {
+    rpc.Server.prototype.sendTransaction = real;
+  }
+  assert.equal(
+    leftAtEachTry.length,
+    1,
+    'tried once; after the wait too little time was left for a second try',
+  );
+  assert.ok(leftAtEachTry[0]! >= SEND_MARGIN - 1);
+});
+
+/** A signed payment with sequence number 6, and a server whose answers the test sets. */
+function sentPayment(answers: {
+  /** What `getTransaction` says on each poll, with the ledger the answer is from. */
+  seen: (poll: number) => { status: string; latestLedger: number };
+  /** The account's sequence number on the ledger, and the ledger it is read from. */
+  account: () => { sequence: bigint; ledger: number };
+}) {
+  const key = Keypair.random();
+  const tx = new TransactionBuilder(new StellarAccount(key.publicKey(), '5'), {
+    fee: '100',
+    networkPassphrase: TESTNET.networkPassphrase,
+  })
+    .addOperation(
+      Operation.payment({ destination: Keypair.random().publicKey(), asset: Asset.native(), amount: '1' }),
+    )
+    .setTimeout(120)
+    .build();
+  tx.sign(key);
+  const proto = rpc.Server.prototype as unknown as Record<string, unknown>;
+  const real = { send: proto.sendTransaction, get: proto.getTransaction, entries: proto.getLedgerEntries };
+  let polls = 0;
+  proto.sendTransaction = async () => ({ status: 'PENDING', hash: 'cafe' });
+  proto.getTransaction = async () => {
+    polls += 1;
+    return { latestLedgerCloseTime: '1', ...answers.seen(polls) };
+  };
+  proto.getLedgerEntries = async () => {
+    const now = answers.account();
+    return {
+      entries: [{ val: { type: 'account', value: { seqNum: now.sequence } } }],
+      latestLedger: now.ledger,
+    };
+  };
+  const restore = () => {
+    proto.sendTransaction = real.send;
+    proto.getTransaction = real.get;
+    proto.getLedgerEntries = real.entries;
+  };
+  return { xdr: tx.toXDR(), restore, polls: () => polls };
+}
+
+test('a sent transaction whose sequence number another one used is reported at once, not after it expires', async () => {
+  // Another transaction of the same account got in first: the number is
+  // spent at ledger 101, and every ledger since does not know this one.
+  const world = sentPayment({
+    seen: (poll) => ({ status: 'NOT_FOUND', latestLedger: 100 + poll }),
+    account: () => ({ sequence: 6n, ledger: 101 }),
+  });
+  const started = Date.now();
+  try {
+    await assert.rejects(
+      submitSigned(TESTNET, world.xdr),
+      /cafe was not included: another transaction of the same account went through first\. Nothing was paid/,
+    );
+  } finally {
+    world.restore();
+  }
+  assert.ok(Date.now() - started < 10_000, 'told in seconds, with two minutes of validity still left');
+});
+
+test('a sequence number used by the transaction itself is not taken for a miss', async () => {
+  // The account read is from ledger 105, where this very transaction was
+  // applied. The server asked about the transaction is still at ledger 104
+  // and does not know it: that proves nothing. Then it catches up.
+  const world = sentPayment({
+    seen: (poll) =>
+      poll < 5 ? { status: 'NOT_FOUND', latestLedger: 104 } : { status: 'SUCCESS', latestLedger: 105 },
+    account: () => ({ sequence: 6n, ledger: 105 }),
+  });
+  try {
+    assert.equal(await submitSigned(TESTNET, world.xdr), 'cafe');
+  } finally {
+    world.restore();
+  }
+  assert.equal(world.polls(), 5);
+});
+
+test('a transaction still waiting its turn is waited for', async () => {
+  const world = sentPayment({
+    seen: (poll) =>
+      poll < 4 ? { status: 'NOT_FOUND', latestLedger: 100 + poll } : { status: 'SUCCESS', latestLedger: 104 },
+    account: () => ({ sequence: 5n, ledger: 100 }),
+  });
+  try {
+    assert.equal(await submitSigned(TESTNET, world.xdr), 'cafe');
+  } finally {
+    world.restore();
+  }
 });
 
 test('a call that keeps failing on the ledger is reported, not repeated forever', async () => {

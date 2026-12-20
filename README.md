@@ -401,7 +401,7 @@ scripts             bindings generation, load test, browser walkthrough
 
 ```
 cargo test          77 contract tests, including a randomised solvency invariant
-npm test            90 tests of the SDK, the attester, the audit, the notifier and the command line
+npm test            101 tests of the SDK, the attester, the audit, the notifier and the command line
 npm run demo        the whole flow against testnet
 npm run load        a load test against testnet, about ten minutes (see below)
 npm run web:e2e     the browser sandbox driven by Playwright (see the script for setup)
@@ -479,7 +479,14 @@ ledger; now it simulates and sends it again.
 - The notifier delivers each notice at least once and gives up after thirty tries, about a day. A receiver must
   treat a repeated `berth-delivery` id as already handled.
 - No request to the RPC waits longer than thirty seconds. A read is asked again; a write whose answer never came
-  is reported and not sent again, because it may have been applied.
+  is reported and not sent again, because it may have been applied. A write is sent again only when it is known
+  not to have been applied: the network did not take it (too busy, or it refused it), or it was taken into a
+  queue and then pushed aside by another transaction of the same key. The second case is proven from the
+  ledger: the key's sequence number has moved past the transaction's while no ledger holds the transaction.
+  Measured on testnet with two programs using one key at the same moment, the one that lost used to wait five
+  minutes for its transaction; now it is done in under half a minute. A key per program is still the better setup:
+  two programs that make the very same call with one key at the same moment build the same transaction, the
+  ledger applies it once, and both are told it succeeded.
 - Wallets on the payment page. The page builds the transaction and the wallet only signs it, so what a wallet
   can pay depends on what it can read. Tried on testnet on 19 December 2026:
   - Freighter (the extension, now called Varial) pays a `W...` address: transaction
@@ -507,17 +514,21 @@ ledger; now it simulates and sends it again.
   after the wallet has signed too (`Berth.due` in the SDK). Money waiting at the invoice's drop address counts
   as paid, and so does a payment to its `W...` address that is on the ledger and not credited yet. Those are
   separate reads and the ledger moves between them, so the invoice is read first and last: the answer is used
-  only when both reads agree and the last one comes from a ledger at least as new as the reads in between.
+  only when both reads agree and every read in between comes from a ledger no older than the first read and no
+  newer than the last. A server that is behind the others is not believed, in either direction.
   Otherwise everything is read again, and if a read fails or the invoice keeps changing the page does not
   guess: it sends nothing and says so. Two different browsers or devices cannot warn each other before either
   payment is on the ledger. If both pay, the contract credits the invoice once and holds the second amount
   apart until the merchant returns it.
 - A wallet has five minutes to answer a request from the page, and the page counts them down. The transaction
   itself stays valid thirty seconds longer, so an answer given in the last second can still be checked and
-  taken into a ledger; an answer after the five minutes is not sent. A transaction with less than fifteen
-  seconds left is never sent: measured on testnet, with ten seconds left it sometimes missed its last ledger.
-  A payment is reported as not made only once that is known: the network refused it, or a ledger has closed
-  after its time ran out without it. From the command line a transaction is valid for two minutes.
+  taken into a ledger; an answer after the five minutes is not sent. When the five minutes are over the page
+  stops waiting, closes the wallet's window if it has one, and gives the buttons back, so a wallet that never
+  answers cannot hold the page. A transaction with less than fifteen seconds left is never sent, on the first
+  try or on a later one after the network said it was busy: measured on testnet, with ten seconds left it
+  sometimes missed its last ledger. A payment is reported as not made only once that is known: the network
+  refused it, a ledger has closed after its time ran out without it, or another transaction of the same account
+  used its sequence number first. From the command line a transaction is valid for two minutes.
 - This version must be deployed fresh. Stored accounts gained a field since earlier versions, so upgrading an
   older deployment in place is not supported.
 - The contract and the code around it were reviewed four times by independent passes that tried to break them.

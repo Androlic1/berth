@@ -967,7 +967,7 @@ function AnswerClock({ name }: { name: string }) {
         ? `Waiting for ${name} to answer. The request is good for ${clock(left)} more; after that nothing is paid and you can start again.`
         : left > 0
           ? `${name} has ${clock(left)} left to answer this request. An answer after that is not sent: nothing is paid and you can start again.`
-          : `The request to ${name} has expired. If it answers now nothing is paid; you can start again.`}
+          : `The request to ${name} has expired. Nothing was paid.`}
     </span>
   );
 }

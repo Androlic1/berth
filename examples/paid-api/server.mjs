@@ -8,7 +8,7 @@
 // signs `charge`, and the contract refuses any charge above the limit.
 import http from 'node:http';
 import { Keypair } from '@stellar/stellar-sdk';
-import { Berth, BerthError, TESTNET, fromUnits, nativeToken, toUnits } from '@berth/sdk';
+import { Berth, BerthError, NotSentError, TESTNET, fromUnits, nativeToken, toUnits } from '@berth/sdk';
 
 if (!process.env.BERTH_CONTRACT || !process.env.BERTH_SECRET) {
   console.error('set BERTH_CONTRACT and BERTH_SECRET, see README.md');
@@ -196,6 +196,14 @@ async function chargeOne(name, entry) {
     if (error instanceof BerthError) {
       // The contract refused: cancelled or emptied in the meantime. Those calls were free.
       return console.log(`could not charge ${fromUnits(amount)} XLM under ${name}: ${error.errorName}`);
+    }
+    if (error instanceof NotSentError) {
+      // The network did not take the charge at all, after several tries: it
+      // is in no queue, so there is nothing to watch for. Next round.
+      entry.open += amount;
+      return console.log(
+        `charge of ${fromUnits(amount)} XLM under ${name} waits for the next round: ${error.message}`,
+      );
     }
     // The answer was lost. The charge may still be applied in the next
     // ledgers, so watch the ledger before deciding either way.

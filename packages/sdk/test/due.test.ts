@@ -246,3 +246,70 @@ test('an invoice that is not on the ledger is an error, not a zero', async () =>
   world.state.exists = false;
   await assert.rejects(quick(world.reads), /not on the ledger/);
 });
+
+/** Makes the first answer of one read come from a server that is `behind` ledgers back, with what it saw then. */
+function behindOnce<K extends 'atDrop' | 'deposits'>(
+  world: ReturnType<typeof ledgerWith>,
+  name: K,
+  old: Awaited<ReturnType<NonNullable<DueReads[K]>>>['value'],
+  always = false,
+) {
+  const real = world.reads[name] as () => Promise<{ value: unknown; ledger: number }>;
+  let asked = 0;
+  (world.reads[name] as unknown) = async () => {
+    const fresh = await real();
+    asked += 1;
+    return always || asked === 1 ? { value: old, ledger: world.state.ledger - 1 } : fresh;
+  };
+}
+
+test('a drop address read from before the first read of the invoice is not believed', async () => {
+  // The payment reached the drop address in the ledger the invoice was read
+  // from. A server one ledger behind still answers that nothing waits there.
+  const world = ledgerWith({ drop: AMOUNT });
+  behindOnce(world, 'atDrop', 0n);
+  const now = await quick(world.reads);
+  assert.equal(now.atDrop, AMOUNT);
+  assert.equal(now.left, 0n, 'money that waits at the drop address is not asked for again');
+  assert.equal(world.count.atDrop, 2, 'everything was read again');
+});
+
+test('an older drop address read next to a W payment is not believed either', async () => {
+  const world = ledgerWith({ drop: 50_000_000n });
+  world.sent(25_000_000n);
+  behindOnce(world, 'atDrop', 0n);
+  const now = await quick(world.reads);
+  assert.deepEqual([now.atDrop, now.onWay, now.left], [50_000_000n, 25_000_000n, 50_000_000n]);
+});
+
+test('a list of deposits read from before the first read of the invoice is not believed', async () => {
+  // The payment to the W address is on the ledger; the list comes from a
+  // server that has not seen that ledger yet and is empty.
+  const world = ledgerWith();
+  world.sent(AMOUNT);
+  behindOnce(world, 'deposits', []);
+  const now = await quick(world.reads);
+  assert.equal(now.onWay, AMOUNT);
+  assert.equal(now.left, 0n);
+  assert.equal(world.count.deposits, 2);
+});
+
+test('a server that stays behind for the reads in between gives no answer, not a wrong one', async () => {
+  const drop = ledgerWith({ drop: AMOUNT });
+  behindOnce(drop, 'atDrop', 0n, true);
+  await assert.rejects(quick(drop.reads), StillChanging);
+
+  const list = ledgerWith();
+  list.sent(AMOUNT);
+  behindOnce(list, 'deposits', [], true);
+  await assert.rejects(quick(list.reads), StillChanging);
+});
+
+test('where drop addresses are off nothing is read there and nothing waits there', async () => {
+  const world = ledgerWith({ drop: 30_000_000n });
+  world.sent(20_000_000n);
+  delete world.reads.atDrop;
+  const now = await quick(world.reads);
+  assert.deepEqual([now.atDrop, now.onWay, now.left], [0n, 20_000_000n, AMOUNT - 20_000_000n]);
+  assert.equal(world.count.atDrop, undefined);
+});

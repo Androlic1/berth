@@ -43,6 +43,18 @@ export class TransactionFailedError extends Error {
 }
 
 /**
+ * The network did not take a transaction: it is in no queue and no ledger
+ * will apply it. Nothing changed, and the same call can be made again
+ * without a risk of doing it twice.
+ */
+export class NotSentError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'NotSentError';
+  }
+}
+
+/**
  * The sentence inside whatever was thrown. Most failures are an `Error`.
  * A server that answers a request with an error of its own is passed on by
  * the Stellar SDK as the plain object the server sent (`{ code, message }`),

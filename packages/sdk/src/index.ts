@@ -61,6 +61,7 @@ export {
   BerthError,
   WrongSignerError,
   TransactionFailedError,
+  NotSentError,
   errorName,
   errorText,
   isServerAnswer,
