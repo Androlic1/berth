@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { PublicAudit } from './views/PublicAudit';
 import { PublicPay } from './views/PublicPay';
 import { Subscriptions } from './views/Subscriptions';
-import { ROLE_LABEL, Sandbox, type SetupStep, type Snapshot } from './sandbox';
+import { MERCHANT_ACCOUNT, ROLE_LABEL, Sandbox, type SetupStep, type Snapshot } from './sandbox';
 import { ActionsProvider, Chip, Copy, explain, money, short, tokenName, tokenNote } from './ui';
 import { Accounts } from './views/Accounts';
 import { Attesters } from './views/Attesters';
@@ -138,6 +138,21 @@ function Workspace(props: { sandbox: Sandbox; onReset: () => void }) {
       }
     };
     void work();
+    // The merchant's biller, while it is switched on.
+    const bill = async () => {
+      while (!stopped) {
+        if (sandbox.billing.on) {
+          try {
+            const round = await sandbox.bill(MERCHANT_ACCOUNT);
+            if (round && round.charged + round.ended > 0) refresh();
+          } catch {
+            // The next pass tries again.
+          }
+        }
+        await new Promise((resolve) => setTimeout(resolve, 6000));
+      }
+    };
+    void bill();
     return () => {
       stopped = true;
       clearInterval(poll);

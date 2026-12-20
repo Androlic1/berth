@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { toUnits } from '@berth/sdk';
+import { billingOf, toUnits } from '@berth/sdk';
 import type { ViewProps } from '../App';
-import { XLM, type Snapshot } from '../sandbox';
+import { MERCHANT_ACCOUNT, XLM, type BillingSetup, type Sandbox, type Snapshot } from '../sandbox';
 import {
   Button,
   Chip,
@@ -112,6 +112,22 @@ export function Subscriptions({ sandbox, snap }: ViewProps) {
               />
             </Field>
           </div>
+          <p className="hint">
+            <button
+              type="button"
+              className="link"
+              data-action="match-plan"
+              onClick={() => {
+                const plan = sandbox.billing;
+                setLimit(plan.price);
+                setPeriod(plan.period);
+                setToken(plan.token);
+              }}
+            >
+              Use the terms of the merchant’s plan
+            </button>
+            , so that the biller on the right charges it by itself.
+          </p>
           <div className="actions">
             <Button
               kind="primary"
@@ -172,6 +188,7 @@ export function Subscriptions({ sandbox, snap }: ViewProps) {
       </div>
 
       <div className="stack">
+        <Billing sandbox={sandbox} snap={snap} />
         {rows.length === 0 && (
           <Panel className="pay-empty">
             <p className="empty">Subscriptions show here with what is left of their limit.</p>
@@ -182,6 +199,126 @@ export function Subscriptions({ sandbox, snap }: ViewProps) {
         ))}
       </div>
     </div>
+  );
+}
+
+/** What the biller would make of a subscription right now, in a few words. */
+function standing(row: Row, setup: BillingSetup, price: bigint, balance: bigint, now: number): string {
+  if (row.token !== setup.token || Number(row.period) !== setup.period)
+    return 'fits no plan: other token or period';
+  if (row.limit < price && row.active) return 'fits no plan: its limit is below the price';
+  const billing = billingOf(row, price, BigInt(now), { balance });
+  const time = (seconds: bigint) => new Date(Number(seconds) * 1000).toLocaleTimeString('en-GB');
+  if (billing.state === 'paid') return `paid until ${time(billing.paidThrough)}`;
+  if (billing.state === 'due') return 'due: the next run charges it';
+  if (billing.state === 'short') return 'short: the account holds less than the price';
+  return (
+    `ended: ${billing.reason}` +
+    (billing.paidThrough !== 0n ? `, paid until ${time(billing.paidThrough)}` : '')
+  );
+}
+
+/** The merchant's plan and the biller that charges it. */
+function Billing({ sandbox, snap }: { sandbox: Sandbox; snap: Snapshot }) {
+  const { run } = useActions();
+  const now = useNow();
+  const [setup, setSetup] = useState<BillingSetup>(() => sandbox.billing);
+  const change = (next: Partial<BillingSetup>) => {
+    sandbox.setBilling(next);
+    setSetup(sandbox.billing);
+  };
+  const price = parseAmount(setup.price);
+  const rows = snap.subscriptions.filter((row) => row.merchant === MERCHANT_ACCOUNT);
+  const log = sandbox.billerLog.slice(0, 5);
+  return (
+    <Panel className="billing" title="Automatic billing" aside={<span className="who">as the merchant</span>}>
+      <p className="prose">
+        A plan is a price per period. The biller charges every subscription that fits it once per period. It
+        keeps no record of its own: the ledger says which periods are paid, so stopping it, starting it again
+        or running it twice cannot charge a period twice.
+      </p>
+      <div className="form-row even">
+        <Field label={`Price, ${tokenName(setup.token)}`}>
+          <input
+            value={setup.price}
+            onChange={(e) => change({ price: e.target.value })}
+            inputMode="decimal"
+            aria-label="Plan price"
+            aria-invalid={!price}
+          />
+        </Field>
+        <Field label="Token">
+          <TokenSelect tokens={sandbox.tokens} value={setup.token} onChange={(token) => change({ token })} />
+        </Field>
+        <Field label="Every">
+          <select
+            value={setup.period}
+            aria-label="Plan period"
+            onChange={(e) => change({ period: Number(e.target.value) })}
+          >
+            {PERIODS.map((p) => (
+              <option key={p.seconds} value={p.seconds}>
+                {p.label.replace('every ', '')}
+              </option>
+            ))}
+          </select>
+        </Field>
+      </div>
+      <div className="actions">
+        <Button
+          kind="primary"
+          action="bill-once"
+          disabled={!price}
+          onClick={() =>
+            run('bill-once', 'The biller ran', async () => {
+              const round = await sandbox.bill(MERCHANT_ACCOUNT);
+              if (!round) throw new Error('the plan needs a price above zero');
+              const said = `${round.charged} charged, ${round.paid - round.charged} already paid, ${round.short} short of money`;
+              sandbox.billerLog = [{ at: Date.now(), line: `ran once: ${said}` }, ...sandbox.billerLog].slice(
+                0,
+                40,
+              );
+              return undefined;
+            })
+          }
+        >
+          Run the biller once
+        </Button>
+        <Button
+          action="bill-auto"
+          disabled={!price}
+          title="Runs every few seconds for as long as this page is open."
+          onClick={() => change({ on: !setup.on })}
+        >
+          {setup.on ? 'Stop running it by itself' : 'Keep it running by itself'}
+        </Button>
+        {setup.on && <Chip tone="ok">running</Chip>}
+      </div>
+      {rows.length === 0 ? (
+        <p className="hint">Nobody has subscribed to the merchant yet.</p>
+      ) : (
+        <ul className="billing-rows">
+          {rows.map((row) => {
+            const balance = snap.accounts.find((a) => a.id === row.payer)?.balances[row.token] ?? 0n;
+            return (
+              <li key={row.name} data-subscription={row.name}>
+                <span className="mono">{row.name}</span>
+                <span>{price ? standing(row, setup, price, balance, now) : 'the plan has no price'}</span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {log.length > 0 && (
+        <ul className="billing-log mono">
+          {log.map((entry) => (
+            <li key={`${entry.at}-${entry.line}`}>
+              {new Date(entry.at).toLocaleTimeString('en-GB')} {entry.line}
+            </li>
+          ))}
+        </ul>
+      )}
+    </Panel>
   );
 }
 

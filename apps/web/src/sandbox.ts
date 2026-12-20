@@ -1,6 +1,15 @@
 import { Buffer } from 'buffer';
 import { Keypair, hash } from '@stellar/stellar-sdk';
-import { Attester, audit, type AttesterState, type AuditReport, type RoundResult } from '@berth/attester';
+import {
+  Attester,
+  Biller,
+  audit,
+  type AttesterState,
+  type AuditReport,
+  type BillerRound,
+  type BillerState,
+  type RoundResult,
+} from '@berth/attester';
 import {
   TESTNET,
   Berth,
@@ -9,6 +18,7 @@ import {
   codeExists,
   deployBerth,
   ensureAssetContract,
+  fromUnits,
   fundWithFriendbot,
   invoiceId,
   invoiceLabel,
@@ -42,6 +52,9 @@ export const USDC_CODE = 'USDC';
 /** What the customer wallet starts with. */
 export const USDC_START = toUnits('1000');
 
+/** The merchant's first account: accounts are opened in a fixed order when the sandbox is made. */
+export const MERCHANT_ACCOUNT = 1n;
+
 export const ROLES = ['admin', 'attesterA', 'attesterB', 'merchant', 'customer', 'partner'] as const;
 export type Role = (typeof ROLES)[number];
 
@@ -69,6 +82,16 @@ interface Saved {
 const KEY_FAMILY = 'berth.sandbox.';
 /** The version changes whenever what is saved changes, so an older sandbox is never misread. */
 export const KEY = `${KEY_FAMILY}v4`;
+
+/** The plan the sandbox's merchant bills, and whether its biller runs by itself. */
+export interface BillingSetup {
+  /** As typed, e.g. `3`. */
+  price: string;
+  /** Seconds. */
+  period: number;
+  token: string;
+  on: boolean;
+}
 
 export interface SetupStep {
   title: string;
@@ -113,6 +136,7 @@ export class Sandbox {
   readonly attesters: Record<'attesterA' | 'attesterB', Attester>;
   private queues = new Map<Role, Promise<unknown>>();
   attesterLog: { at: number; who: Role; line: string }[] = [];
+  billerLog: { at: number; line: string }[] = [];
 
   private constructor(private saved: Saved) {
     this.keys = Object.fromEntries(
@@ -361,6 +385,61 @@ export class Sandbox {
   /** One pass of an attester. */
   attest(who: 'attesterA' | 'attesterB', rescan = false): Promise<RoundResult> {
     return this.queue(who, () => this.attesters[who].round({ rescan }));
+  }
+
+  /** The merchant's plan as last set in this browser. */
+  get billing(): BillingSetup {
+    const fallback: BillingSetup = { price: '3', period: 120, token: XLM, on: false };
+    try {
+      const raw = localStorage.getItem(`${KEY}.billing`);
+      const saved = raw ? (JSON.parse(raw) as Partial<BillingSetup>) : {};
+      const setup = { ...fallback, ...saved };
+      return this.tokens.includes(setup.token) ? setup : { ...setup, token: XLM };
+    } catch {
+      return fallback;
+    }
+  }
+
+  setBilling(change: Partial<BillingSetup>): void {
+    localStorage.setItem(`${KEY}.billing`, JSON.stringify({ ...this.billing, ...change }));
+  }
+
+  /**
+   * One pass of the biller, as the merchant: every subscription to
+   * `merchant` that fits the plan is charged the price of its current
+   * period, unless that period is paid already. Returns undefined when the
+   * plan has no valid price.
+   */
+  bill(merchant: bigint): Promise<BillerRound | undefined> {
+    const setup = this.billing;
+    let price: bigint;
+    try {
+      price = toUnits(setup.price);
+    } catch {
+      return Promise.resolve(undefined);
+    }
+    if (price <= 0n) return Promise.resolve(undefined);
+    const biller = new Biller({
+      berth: this.as('merchant'),
+      rpcUrl: NETWORK.rpcUrl,
+      merchant,
+      plans: [{ name: 'plan', token: setup.token, price, periodSeconds: setup.period }],
+      startLedger: this.saved.startLedger,
+      store: {
+        load: () => {
+          const raw = localStorage.getItem(`${KEY}.biller`);
+          return raw ? (JSON.parse(raw) as Partial<BillerState>) : undefined;
+        },
+        save: (state) => localStorage.setItem(`${KEY}.biller`, JSON.stringify(state)),
+      },
+      show: (amount, token) => `${fromUnits(amount)} ${token === XLM ? 'XLM' : USDC_CODE}`,
+      log: (line) => {
+        // A whole transaction hash does not fit a narrow panel; its start names it.
+        const brief = line.replace(/\b([0-9a-f]{8})[0-9a-f]{56}\b/, '$1…');
+        this.billerLog = [{ at: Date.now(), line: brief }, ...this.billerLog].slice(0, 40);
+      },
+    });
+    return this.queue('merchant', () => biller.round());
   }
 
   /** An attester reports a deposit of 1,000 XLM that never happened. */
