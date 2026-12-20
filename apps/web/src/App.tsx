@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { PublicAccount } from './views/PublicAccount';
 import { PublicAudit } from './views/PublicAudit';
 import { PublicPay } from './views/PublicPay';
+import { PublicSubscribe } from './views/PublicSubscribe';
 import { Subscriptions } from './views/Subscriptions';
 import { MERCHANT_ACCOUNT, ROLE_LABEL, Sandbox, type SetupStep, type Snapshot } from './sandbox';
 import { ActionsProvider, Chip, Copy, explain, money, short, tokenName, tokenNote } from './ui';
@@ -10,6 +12,7 @@ import { Books } from './views/Books';
 import { Checkout } from './views/Checkout';
 import { Feed } from './views/Feed';
 import { Settings } from './views/Settings';
+import { Shop } from './views/Shop';
 import { Tour, markTour } from './views/Tour';
 import { Welcome } from './views/Welcome';
 
@@ -53,6 +56,10 @@ export function App() {
   // Pages anyone can open with a link. They need no sandbox and no key.
   if (hash.startsWith('/pay/')) return <PublicPay address={decoded(hash.slice(5))} />;
   if (hash.startsWith('/audit')) return <PublicAudit contract={decoded(hash.slice(7))} />;
+  if (hash.startsWith('/subscribe/')) return <PublicSubscribe target={decoded(hash.slice(11))} />;
+  if (hash.startsWith('/account/')) return <PublicAccount address={decoded(hash.slice(9))} />;
+  // A small shop on the sandbox's contract; it opens a sandbox itself if this browser has none.
+  if (hash === '/shop') return <Shop />;
   return <Home />;
 }
 
@@ -212,6 +219,9 @@ function Workspace(props: { sandbox: Sandbox; onReset: () => void }) {
                 </span>
               ))}
             {snap?.paused && <Chip tone="bad">paused</Chip>}
+            <a className="link top-shop" href="#/shop">
+              Demo shop ↗
+            </a>
           </div>
         </header>
 

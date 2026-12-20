@@ -162,6 +162,7 @@ export function Button(props: {
       onClick={props.onClick}
       title={props.title}
       aria-busy={running}
+      data-action={props.action}
     >
       {running && <span className="spinner" aria-hidden />}
       {props.children}

@@ -357,6 +357,27 @@ export class Berth {
     return this.write(() => this.client.cancel_subscription({ caller: this.me(), payer, number }));
   }
 
+  /**
+   * The accounts `owner` owns, newest first. The contract keeps no list by
+   * owner, so this reads accounts one by one from the newest back, at most
+   * `newest` of them: enough for a page that has just opened one, not a
+   * substitute for an index on a deployment with many accounts.
+   */
+  async accountsOf(owner: string, newest = 400): Promise<bigint[]> {
+    const count = await this.accountCount();
+    const first = count > BigInt(newest) ? count - BigInt(newest) + 1n : 1n;
+    const found: bigint[] = [];
+    for (let top = count; top >= first; top -= 20n) {
+      const low = top - 19n > first ? top - 19n : first;
+      const ids = Array.from({ length: Number(top - low) + 1 }, (_, i) => top - BigInt(i));
+      const accounts = await Promise.all(ids.map((id) => this.account(id)));
+      accounts.forEach((account, i) => {
+        if (account?.owner === owner) found.push(ids[i]!);
+      });
+    }
+    return found;
+  }
+
   // ---- billing -------------------------------------------------------------
 
   /** Every subscription the account has agreed to, with its number. */

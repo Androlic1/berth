@@ -12,6 +12,8 @@ export {
 } from './berth.js';
 export type { BerthOptions, Sent, NewInvoice, NewRule, NewSubscription, Billed } from './berth.js';
 export { billingOf, planOf, readBilling } from './billing.js';
+export { buildCall } from './calls.js';
+export type { OwnerCall } from './calls.js';
 export type { Plan, Billing, BillingState, EndReason, BillingReads, BillingRead } from './billing.js';
 export { deployBerth, enableDrops, codeExists, uploadWasm, latestLedger, DEFAULT_CONFIG } from './deploy.js';
 export {

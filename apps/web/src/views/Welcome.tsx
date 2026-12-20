@@ -26,8 +26,8 @@ const FEATURES = [
   },
   {
     mark: '↻',
-    title: 'Subscriptions the payer limits',
-    text: 'The customer signs once: at most this much per period. The merchant charges without asking again and the contract refuses anything above the limit.',
+    title: 'Subscriptions the payer limits, billed by themselves',
+    text: 'The customer signs once: at most this much per period. A biller charges each period exactly once, tells your server what was paid and what is past due, and the contract refuses anything above the limit.',
   },
   {
     mark: '%',
@@ -112,6 +112,9 @@ export function Welcome(props: { steps: SetupStep[] | null; error: string | null
                 <Button kind="primary" onClick={props.onStart}>
                   Start the sandbox
                 </Button>
+                <a className="btn btn-plain" href="#/shop">
+                  Buy something in the demo shop
+                </a>
                 <a className="btn btn-plain" href={`#/audit/${REFERENCE_CONTRACT}`}>
                   See a public audit
                 </a>

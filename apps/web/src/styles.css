@@ -1834,3 +1834,195 @@ button.link {
   padding: 2px 0;
   overflow-wrap: anywhere;
 }
+
+/* ---- the demo shop --------------------------------------------------------- */
+
+.shop .pub-main {
+  gap: 18px;
+}
+.shop a.btn {
+  text-decoration: none;
+}
+.shop-wallet {
+  width: 100%;
+  max-width: 1000px;
+  display: flex;
+  justify-content: flex-end;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 13px;
+}
+.shop-products {
+  width: 100%;
+  max-width: 1000px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+.shop-product {
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  overflow: hidden;
+  box-shadow: var(--shadow);
+}
+.shop-product img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 30 / 17;
+  object-fit: cover;
+  border-bottom: 1px solid var(--line);
+}
+.shop-product h2 {
+  font: 600 18px/1.2 var(--serif);
+  margin: 14px 16px 4px;
+}
+.shop-product p {
+  flex: 1;
+  margin: 0 16px;
+  color: var(--ink-2);
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+.shop-buy {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px 16px;
+}
+.shop-order,
+.shop-orders {
+  max-width: 1000px;
+}
+.shop-pay,
+.shop-done {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 16px;
+  margin-top: 18px;
+}
+.shop-orders h2 {
+  font-size: 16px;
+  margin: 0 0 10px;
+}
+.shop-orders ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.shop-orders .row {
+  width: 100%;
+}
+.shop-more {
+  max-width: 1000px;
+}
+.top-shop {
+  font-size: 13px;
+  white-space: nowrap;
+}
+@media (max-width: 760px) {
+  .shop-products {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .shop-wallet {
+    justify-content: flex-start;
+  }
+}
+
+/* ---- subscribing with a wallet, and the payer's own page ------------------- */
+
+.terms {
+  margin: 0 0 6px;
+  padding-left: 20px;
+  display: grid;
+  gap: 8px;
+  color: var(--ink-2);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.terms strong {
+  color: var(--ink);
+}
+.signer {
+  display: grid;
+  gap: 8px;
+}
+.sub-steps {
+  margin-top: 16px;
+}
+.sub-steps .step > span:last-child {
+  min-width: 0;
+}
+.sub-act {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+}
+.sub-act small {
+  flex-basis: 100%;
+}
+.sub-amount {
+  width: 130px;
+}
+.sub-done {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  line-height: 1.5;
+}
+.sub-done p {
+  margin: 0 0 10px;
+}
+.sub-manage {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.sub-manage a.btn {
+  text-decoration: none;
+}
+.account .facts {
+  margin: 10px 0 12px;
+}
+.account-subs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+.account-subs li {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px 16px;
+}
+.account-sub-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+.account-sub-act {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.account-out {
+  margin-top: 14px;
+}
+.shop-order .hint {
+  margin-top: 12px;
+}
+.account-out .hint {
+  margin-top: 10px;
+}

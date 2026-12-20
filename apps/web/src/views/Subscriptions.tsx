@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
 import { billingOf, toUnits } from '@berth/sdk';
 import type { ViewProps } from '../App';
+import { planLink } from '../plan';
 import { MERCHANT_ACCOUNT, XLM, type BillingSetup, type Sandbox, type Snapshot } from '../sandbox';
 import {
   Button,
   Chip,
+  Copy,
   Field,
   Panel,
   TokenSelect,
@@ -294,6 +296,38 @@ function Billing({ sandbox, snap }: { sandbox: Sandbox; snap: Snapshot }) {
         </Button>
         {setup.on && <Chip tone="ok">running</Chip>}
       </div>
+      {price !== undefined && price > 0n && (
+        <p className="hint billing-link">
+          A link for customers with a wallet of their own:{' '}
+          <a
+            className="link"
+            data-action="plan-link"
+            href={`#${planLink({
+              address: sandbox.berth.addressOf(MERCHANT_ACCOUNT),
+              price: setup.price.trim(),
+              period: setup.period,
+              token: setup.token,
+              name: 'Sandbox plan',
+            })}`}
+            target="_blank"
+            rel="noreferrer"
+          >
+            subscribe to this plan ↗
+          </a>{' '}
+          <Copy
+            text={`${location.origin}${location.pathname}#${planLink({
+              address: sandbox.berth.addressOf(MERCHANT_ACCOUNT),
+              price: setup.price.trim(),
+              period: setup.period,
+              token: setup.token,
+              name: 'Sandbox plan',
+            })}`}
+            label="copy the link"
+          />
+          . The page behind it takes them through an account, money in it and their signature, and the biller
+          here charges them from then on.
+        </p>
+      )}
       {rows.length === 0 ? (
         <p className="hint">Nobody has subscribed to the merchant yet.</p>
       ) : (

@@ -1,0 +1,196 @@
+import { useEffect, useMemo, useState } from 'react';
+import { TransactionBuilder } from '@stellar/stellar-sdk';
+import { buildCall, submitSigned, type OwnerCall } from '@berth/sdk';
+import { NETWORK, Sandbox } from './sandbox';
+import { explain } from './ui';
+import { ANSWER_TIME, WALLETS, callWithWallet, connectWallet, usableWallets, type Wallet } from './wallet';
+
+/**
+ * Whoever signs for the owner of an account on a public page: a wallet the
+ * person connected, or the customer key of the sandbox made in this
+ * browser. Both make the same calls, built the same way.
+ */
+export interface Signer {
+  /** What the page calls it, e.g. `Freighter`. */
+  name: string;
+  address: string;
+  /** True for a wallet, which shows each call to a person and waits for an answer. */
+  asks: boolean;
+  /**
+   * Makes one call and returns its transaction hash once the ledger has
+   * applied it. `beforeSending` runs after the signature and before
+   * anything is sent, and throws to call it off.
+   */
+  send(call: OwnerCall, beforeSending?: () => Promise<void>): Promise<string>;
+}
+
+/** The sandbox made in this browser, when the page is about its contract. */
+export function ownSandbox(contractId: string): Sandbox | null {
+  const own = Sandbox.load();
+  return own && own.contractId === contractId ? own : null;
+}
+
+function walletSigner(wallet: Wallet, address: string, contractId: string): Signer {
+  return {
+    name: wallet.name,
+    address,
+    asks: true,
+    send: (call, beforeSending) =>
+      callWithWallet({ wallet, address }, { network: NETWORK, contractId }, call, beforeSending),
+  };
+}
+
+function sandboxSigner(sandbox: Sandbox): Signer {
+  const key = sandbox.keys.customer;
+  return {
+    name: 'the sandbox customer wallet',
+    address: key.publicKey(),
+    asks: false,
+    // One transaction of a key at a time, like everything else the sandbox sends.
+    send: (call, beforeSending) =>
+      sandbox.queue('customer', async () => {
+        const built = await buildCall(
+          { network: NETWORK, contractId: sandbox.contractId, from: key.publicKey() },
+          call,
+        );
+        const tx = TransactionBuilder.fromXDR(built, NETWORK.networkPassphrase);
+        tx.sign(key);
+        await beforeSending?.();
+        return submitSigned(NETWORK, tx.toXDR());
+      }),
+  };
+}
+
+/**
+ * The choice of who signs: the wallets this browser can use and, on a page
+ * about the sandbox's own contract, the sandbox's customer key. Shows the
+ * connected address once there is one.
+ */
+export function SignerPick(props: {
+  contractId: string;
+  signer: Signer | null;
+  onChange: (signer: Signer | null) => void;
+  /** True while something is being signed or sent; nothing can be changed then. */
+  locked: boolean;
+}) {
+  // Web wallets need nothing installed, so they are there from the start;
+  // extensions join once they answer.
+  const [usable, setUsable] = useState<Wallet[]>(() => WALLETS.filter((w) => w.kind === 'web'));
+  const [connecting, setConnecting] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const sandbox = useMemo(() => ownSandbox(props.contractId), [props.contractId]);
+  useEffect(() => {
+    let live = true;
+    void usableWallets().then((found) => live && setUsable(found));
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  const connect = async (choice: Wallet) => {
+    if (connecting !== null || props.locked) return;
+    setConnecting(choice.id);
+    setProblem(null);
+    try {
+      const { address } = await connectWallet(choice, NETWORK);
+      props.onChange(walletSigner(choice, address, props.contractId));
+    } catch (error) {
+      setProblem(explain(error));
+    } finally {
+      setConnecting(null);
+    }
+  };
+
+  const { signer } = props;
+  if (signer) {
+    return (
+      <div className="signer">
+        <span className="wallet-on">
+          <span className="who">signing with {signer.name}</span>
+          <span className="mono" title={signer.address}>
+            {signer.address.slice(0, 4)}…{signer.address.slice(-4)}
+          </span>
+          <button
+            type="button"
+            className="link"
+            disabled={props.locked}
+            onClick={() => {
+              setProblem(null);
+              props.onChange(null);
+            }}
+          >
+            change wallet
+          </button>
+        </span>
+      </div>
+    );
+  }
+  return (
+    <div className="signer">
+      <div className="wallet-pick" role="group" aria-label="Choose a wallet">
+        <span className="who">connect a wallet</span>
+        {WALLETS.map((choice) => {
+          const here = usable.includes(choice);
+          // An extension that is not installed is left out, except the
+          // first, which stays as the one to install.
+          if (!here && choice !== WALLETS[0]) return null;
+          return (
+            <button
+              key={choice.id}
+              type="button"
+              className="btn btn-plain wallet-choice"
+              disabled={!here || props.locked || connecting !== null}
+              aria-busy={connecting === choice.id}
+              title={here ? choice.needs : `${choice.name} is not installed in this browser`}
+              onClick={() => void connect(choice)}
+            >
+              {connecting === choice.id && <span className="spinner" aria-hidden />}
+              {choice.name}
+            </button>
+          );
+        })}
+        {sandbox && (
+          <button
+            type="button"
+            className="btn btn-plain"
+            data-action="use-sandbox"
+            disabled={props.locked || connecting !== null}
+            onClick={() => {
+              setProblem(null);
+              props.onChange(sandboxSigner(sandbox));
+            }}
+          >
+            Use the sandbox customer wallet
+          </button>
+        )}
+      </div>
+      <p className="hint">
+        Choosing a wallet only asks it for an address. Nothing is signed until you press a button below, and
+        the wallet shows every call before it signs.
+      </p>
+      {problem && <p className="error">{problem}</p>}
+    </div>
+  );
+}
+
+/** Counts down the time a wallet has to answer a request to sign. */
+export function SignerClock({ name }: { name: string }) {
+  const [left, setLeft] = useState(ANSWER_TIME);
+  useEffect(() => {
+    const started = Date.now();
+    const timer = setInterval(
+      () => setLeft(Math.max(0, ANSWER_TIME - Math.floor((Date.now() - started) / 1000))),
+      1000,
+    );
+    return () => clearInterval(timer);
+  }, []);
+  const minutes = Math.floor(left / 60);
+  const seconds = (left % 60).toString().padStart(2, '0');
+  return (
+    <span className={left > 60 ? 'hint answer-clock' : 'hint answer-clock answer-clock-late'}>
+      {left > 0
+        ? `Waiting for ${name} to answer. The request is good for ${minutes}:${seconds} more; after that nothing is sent and you can start again.`
+        : `The request to ${name} has expired. Nothing was sent.`}
+    </span>
+  );
+}

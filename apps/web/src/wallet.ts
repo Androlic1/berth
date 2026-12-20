@@ -1,7 +1,14 @@
 import { getNetworkDetails, isConnected, requestAccess, signTransaction } from '@stellar/freighter-api';
 import albedo from '@albedo-link/intent';
 import { xBullWalletConnect } from '@creit.tech/xbull-wallet-connect';
-import { buildCollect, buildPayment, submitSigned, type Network } from '@berth/sdk';
+import {
+  buildCall,
+  buildCollect,
+  buildPayment,
+  submitSigned,
+  type Network,
+  type OwnerCall,
+} from '@berth/sdk';
 
 /**
  * A wallet the payment page can ask to sign. The page builds the transaction
@@ -339,4 +346,26 @@ export async function collectWithWallet(
   const validFor = ANSWER_TIME + SEND_RESERVE;
   const xdr = await buildCollect({ ...options, from: from.address, validFor });
   return submitSigned(options.network, await signInTime(from, options.network, xdr));
+}
+
+/**
+ * Makes one call of the contract as the owner of an account, signed by a
+ * connected wallet: opening an account, putting money in it, agreeing to a
+ * subscription, ending one, taking money out. Returns the transaction hash
+ * once the ledger has applied it.
+ */
+export async function callWithWallet(
+  from: Connected,
+  options: { network: Network; contractId: string },
+  call: OwnerCall,
+  /** Called after the wallet signed and before the call is sent; throws to call it off. */
+  beforeSending?: () => Promise<void>,
+): Promise<string> {
+  const validFor = ANSWER_TIME + SEND_RESERVE;
+  const xdr = await buildCall({ ...options, from: from.address, validFor }, call);
+  const signed = await signInTime(from, options.network, xdr);
+  // A wallet can take minutes to answer; what the call was for may have
+  // been done some other way by then. A signed call that is not sent does nothing.
+  await beforeSending?.();
+  return submitSigned(options.network, signed);
 }
