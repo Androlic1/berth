@@ -70,9 +70,9 @@ What Berth does not do, where it needs trust, and what was measured. The README 
 - Wallets on the payment page. The page builds the transaction and the wallet only signs it, so what a wallet
   can pay depends on what it can read. Tried on testnet on 19 December 2026:
   - Freighter (the extension, now called Varial) pays a `W...` address: transaction
-    `9372eefb210e3ade621d6e873e48f0b37811683a9aec73942cd3af89104481c7`. Its package, `@stellar/freighter-api`, is
-    marked as superseded by `@stellar/varial-sdk`; it still receives fixes and works, and moving is left for
-    later. Before asking for a signature the wallet once showed a warning about the fee that did not apply.
+    `9372eefb210e3ade621d6e873e48f0b37811683a9aec73942cd3af89104481c7`. The page talks to it through
+    `@stellar/varial-sdk`, which took the place of `@stellar/freighter-api` after that payment was made; the two
+    send the extension the same messages, and the newer one was not tried with the extension itself. Before asking for a signature the wallet once showed a warning about the fee that did not apply.
     That payment was made before the page offered a choice of wallets; Freighter was not tried again since.
   - Albedo 1.3.0 pays a `W...` address (`1b8d9a59e66cc6b41ee1085cf78dd84cb7512631ec753848196147a604d0aa68`) and
     a drop address, and collects (`fa60f4635d15b395d437282ef0a8953c6fb23972aaeba2535bda2f01c23ceafb`,

@@ -36,7 +36,7 @@
   "description": "Berth: one Stellar contract, a deposit address for every customer.",
   "license": "Apache-2.0",
   "overrides": {
-    "@stellar/freighter-api": {
+    "@stellar/varial-sdk": {
       "semver": "^7.8.6"
     }
   }

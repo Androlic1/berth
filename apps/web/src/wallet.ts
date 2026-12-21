@@ -1,4 +1,4 @@
-import { getNetworkDetails, isConnected, requestAccess, signTransaction } from '@stellar/freighter-api';
+import { getNetworkDetails, isConnected, requestAccess, signTransaction } from '@stellar/varial-sdk';
 import albedo from '@albedo-link/intent';
 import { xBullWalletConnect } from '@creit.tech/xbull-wallet-connect';
 import {
