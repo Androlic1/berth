@@ -1,4 +1,11 @@
-import { GuardianSignatureError, guardianMessage, upgradePayload, type GuardianAction } from './guardian.js';
+import {
+  GuardianSignatureError,
+  guardianKeyHash,
+  guardianMessage,
+  upgradePayload,
+  type GuardianAction,
+  type GuardianProof,
+} from './guardian.js';
 import { Buffer } from 'buffer';
 import {
   Account,
@@ -697,46 +704,40 @@ export class Berth {
   }
 
   /**
-   * Sets, replaces or removes (`null`) the guardian key. Signed by the
-   * admin; when a key is already set, `signature` is that key's signature
-   * over `setGuardianPayload(key, delayLedgers)`.
+   * Sets, replaces or removes (`null`) the guardian key. `key` is the
+   * public key; the contract is given, and keeps, only its hash. Signed by
+   * the admin; when a key is already set, `proof` is that key's word on
+   * `setGuardianPayload(key, delayLedgers)`.
    */
-  setGuardian(key: Uint8Array | null, delayLedgers: number, signature?: Uint8Array): Promise<Sent<void>> {
+  setGuardian(key: Uint8Array | null, delayLedgers: number, proof?: GuardianProof): Promise<Sent<void>> {
+    const keyHash = key ? Buffer.from(guardianKeyHash(key), 'hex') : undefined;
     return guarded(
       this.write(() =>
-        this.client.set_guardian({
-          key: key ? Buffer.from(key) : undefined,
-          delay_ledgers: delayLedgers,
-          signature: signature ? Buffer.from(signature) : undefined,
-        }),
+        this.client.set_guardian({ key_hash: keyHash, delay_ledgers: delayLedgers, proof: proofArg(proof) }),
       ).then(done),
     );
   }
 
   /**
    * Replaces the contract's code with uploaded code. Signed by the admin;
-   * when a guardian is set, `signature` is its signature over
+   * when a guardian is set, `proof` is its word on
    * `upgradePayload(wasmHash)`.
    */
-  upgrade(wasmHash: string | Uint8Array, signature?: Uint8Array): Promise<Sent<void>> {
+  upgrade(wasmHash: string | Uint8Array, proof?: GuardianProof): Promise<Sent<void>> {
     const code = Buffer.from(upgradePayload(wasmHash));
     return guarded(
-      this.write(() =>
-        this.client.upgrade({ wasm_hash: code, signature: signature ? Buffer.from(signature) : undefined }),
-      ).then(done),
+      this.write(() => this.client.upgrade({ wasm_hash: code, proof: proofArg(proof) })).then(done),
     );
   }
 
   /**
-   * Starts moving the admin role to `newAdmin` on the guardian's signature
-   * over `recoverPayload(newAdmin)`. Any account can send it. Gives the
-   * first ledger in which `finishRecovery` goes through.
+   * Starts moving the admin role to `newAdmin` on the guardian's word on
+   * `recoverPayload(newAdmin)`. Any account can send it. Gives the first
+   * ledger in which `finishRecovery` goes through.
    */
-  startRecovery(newAdmin: string, signature: Uint8Array): Promise<Sent<number>> {
+  startRecovery(newAdmin: string, proof: GuardianProof): Promise<Sent<number>> {
     return guarded(
-      this.write(() =>
-        this.client.start_recovery({ new_admin: newAdmin, signature: Buffer.from(signature) }),
-      ),
+      this.write(() => this.client.start_recovery({ new_admin: newAdmin, proof: proofArg(proof)! })),
     );
   }
 
@@ -1168,6 +1169,11 @@ async function guarded<T>(sending: Promise<T>): Promise<T> {
     if (/Error\(Crypto,/.test(String((error as Error)?.message ?? error))) throw new GuardianSignatureError();
     throw error;
   }
+}
+
+/** A proof in the shape the contract call takes. */
+function proofArg(proof: GuardianProof | undefined): { key: Buffer; signature: Buffer } | undefined {
+  return proof ? { key: Buffer.from(proof.key), signature: Buffer.from(proof.signature) } : undefined;
 }
 
 /** The guardian key as the contract reports it. */

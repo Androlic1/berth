@@ -18,7 +18,8 @@ import {
   guardianKey,
   recoverPayload,
   setGuardianPayload,
-  signGuardianMessage,
+  guardianProof,
+  type GuardianProof,
   upgradePayload,
   type GuardianState,
   type RecoveryState,
@@ -539,11 +540,11 @@ export class Sandbox {
     return fresh.seed;
   }
 
-  /** The guardian's signature for an action now, made with the key this browser holds. */
-  private async guardianSigns(action: GuardianAction, payload: Uint8Array): Promise<Uint8Array> {
+  /** The guardian's word on an action now, made with the key this browser holds. */
+  private async guardianSigns(action: GuardianAction, payload: Uint8Array): Promise<GuardianProof> {
     const seed = this.guardianSeed();
     if (!seed) throw new Error('this browser does not hold the guardian key of this sandbox');
-    return signGuardianMessage(seed, await this.berth.guardianMessage(action, payload));
+    return guardianProof(seed, await this.berth.guardianMessage(action, payload));
   }
 
   /** The operator puts a guardian key in. The key is made here and never leaves the browser. */

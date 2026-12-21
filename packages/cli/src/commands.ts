@@ -30,7 +30,10 @@ import {
   scanContractEvents,
   scanDeposits,
   setGuardianPayload,
-  signGuardianMessage,
+  decodeGuardianProof,
+  encodeGuardianProof,
+  guardianProof,
+  type GuardianProof,
   toClaim,
   toEventRef,
   tokenBalance,
@@ -145,21 +148,21 @@ Administration
   propose-admin <addr> | accept-admin
   upgrade                        admin: replace the contract's code
       --wasm <file> | --wasm-hash <hex>   the new code, default the code that comes with this tool
-      --guardian <name> | --signature <hex|file>   needed when a guardian key is set
+      --guardian <name> | --proof <hex|file>   needed when a guardian key is set
 
 Guardian key (a post-quantum second key, ML-DSA-65; it needs no account and can stay offline)
   guardian new <name>            make a guardian key in .berth/keys
   guardian show                  the guardian set on the contract, and a recovery under way
   guardian set <name>            admin: put the key in as guardian
       --delay <ledgers>          how long a recovery waits, default 17280 (about a day)
-      --guardian <old> | --signature <hex|file>   needed when a guardian key is already set
-  guardian remove                admin: take the guardian away; needs --guardian or --signature
+      --guardian <old> | --proof <hex|file>   needed when a guardian key is already set
+  guardian remove                admin: take the guardian away; needs --guardian or --proof
   guardian sign upgrade <wasm-hash> | set <name|none> [--delay n] | recover <new-admin>
-      --guardian <name>          the key that signs; prints the signature, sends nothing
+      --guardian <name>          the key that signs; prints its proof (key and signature), sends nothing
       --nonce <n>                with --contract, signs without asking the network
-      --out <file>               write the signature to a file
+      --out <file>               write the proof to a file
   recover start <new-admin>      move the admin role on the guardian's word; any key may send it
-      --guardian <name> | --signature <hex|file>
+      --guardian <name> | --proof <hex|file>
   recover finish                 complete it once the delay has passed; any key may send it
 
   demo                           run the whole flow on testnet with fresh keys
@@ -205,7 +208,7 @@ const VALUED = new Set([
   'guardian',
   'nonce',
   'out',
-  'signature',
+  'proof',
   'attester',
   'contract',
   'decimals',
@@ -478,8 +481,8 @@ function recoveryLine(recovery: { newAdmin: string; readyLedger: number }, ledge
 }
 
 /**
- * The guardian's signature for a call, when the contract has a guardian:
- * given as --signature (hex, or a file that holds it), or made here with
+ * The guardian's word on a call, when the contract has a guardian: given
+ * as --proof (hex, or a file that holds it), or made here with
  * the key named by --guardian. Undefined when no guardian is set.
  */
 async function guardianSignature(
@@ -487,23 +490,31 @@ async function guardianSignature(
   action: GuardianAction,
   payload: Uint8Array,
   toDo: string,
-): Promise<Uint8Array | undefined> {
+): Promise<GuardianProof | undefined> {
   const state = await c.berth.guardian();
   if (!state) return undefined;
-  const given = str(c.flags.signature);
+  const given = str(c.flags.proof);
   if (given !== undefined) {
-    const text = (existsSync(given) ? readFileSync(given, 'utf8') : given).trim();
-    if (!/^[0-9a-f]{6618}$/i.test(text)) {
+    const text = existsSync(given) ? readFileSync(given, 'utf8') : given;
+    let proof: GuardianProof;
+    try {
+      proof = decodeGuardianProof(text);
+    } catch {
       throw new UsageError(
-        '--signature takes a guardian signature: 6618 hex characters, or a file that holds them',
+        '--proof takes what "berth guardian sign" printed: 10522 hex characters, or a file that holds them',
       );
     }
-    return Uint8Array.from(Buffer.from(text, 'hex'));
+    if (guardianKeyHash(proof.key) !== state.keyHash) {
+      throw new UsageError(
+        `that proof is by another key than the guardian key of this contract (${state.keyHash.slice(0, 16)}…)`,
+      );
+    }
+    return proof;
   }
   const name = str(c.flags.guardian);
   if (!name) {
     throw new UsageError(
-      `this contract has a guardian key (${state.keyHash.slice(0, 16)}…): to ${toDo}, pass --guardian <name> or --signature <hex|file>`,
+      `this contract has a guardian key (${state.keyHash.slice(0, 16)}…): to ${toDo}, pass --guardian <name> or --proof <hex|file>`,
     );
   }
   const key = c.loadGuardian(name);
@@ -519,7 +530,7 @@ async function guardianSignature(
     nonce: state.nonce,
     payload,
   });
-  return signGuardianMessage(key.seed, message);
+  return guardianProof(key.seed, message);
 }
 
 const COMMANDS: Record<string, Handler> = {
@@ -1535,16 +1546,16 @@ const COMMANDS: Record<string, Handler> = {
         nonce,
         payload,
       });
-      const signature = Buffer.from(signGuardianMessage(key.seed, message)).toString('hex');
+      const signature = encodeGuardianProof(guardianProof(key.seed, message));
       const out = str(c.flags.out);
       if (out) writeFileSync(out, signature + '\n');
       c.print(
-        { for: words, contract: c.contractId, network: c.network.name, nonce, signature },
+        { for: words, contract: c.contractId, network: c.network.name, nonce, proof: signature },
         out
           ? [
               `signed for ${words}`,
               `on ${c.contractId} (${c.network.name}), number ${nonce}`,
-              `signature written to ${out}; pass it as --signature ${out}`,
+              `proof written to ${out}; pass it as --proof ${out}`,
             ]
           : [signature],
       );

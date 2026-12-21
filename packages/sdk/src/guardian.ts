@@ -96,6 +96,35 @@ export function guardianMessage(parts: GuardianMessageParts): Uint8Array {
   );
 }
 
+/** The guardian's word on one action: its public key and its signature over the message for it. */
+export interface GuardianProof {
+  key: Uint8Array;
+  signature: Uint8Array;
+}
+
+/**
+ * Signs a guardian message with the key made from `seed` and gives the
+ * public key with it, which is what the contract asks for: it keeps only
+ * the key's hash.
+ */
+export function guardianProof(seed: Uint8Array, message: Uint8Array): GuardianProof {
+  return { key: guardianKey(seed).publicKey, signature: signGuardianMessage(seed, message) };
+}
+
+/** A proof as one line of hex, key first: how it travels from the machine that signs to the one that sends. */
+export function encodeGuardianProof(proof: GuardianProof): string {
+  checked(proof.key, GUARDIAN_KEY_BYTES, 'guardian key');
+  checked(proof.signature, GUARDIAN_SIGNATURE_BYTES, 'guardian signature');
+  return Buffer.concat([proof.key, proof.signature]).toString('hex');
+}
+
+/** Reads a proof written by `encodeGuardianProof`. */
+export function decodeGuardianProof(text: string): GuardianProof {
+  const all = bytes(text.trim(), 'guardian proof');
+  checked(all, GUARDIAN_KEY_BYTES + GUARDIAN_SIGNATURE_BYTES, 'guardian proof');
+  return { key: all.slice(0, GUARDIAN_KEY_BYTES), signature: all.slice(GUARDIAN_KEY_BYTES) };
+}
+
 /** Signs a guardian message with the key made from `seed`. */
 export function signGuardianMessage(seed: Uint8Array, message: Uint8Array): Uint8Array {
   const { secretKey } = ml_dsa65.keygen(checked(seed, GUARDIAN_SEED_BYTES, 'guardian seed'));
@@ -120,7 +149,7 @@ export function verifyGuardianSignature(
 export class GuardianSignatureError extends Error {
   constructor() {
     super(
-      'the guardian signature was not accepted: it is by another key, for another action, contract or network, or it was used already. Nothing changed',
+      'the guardian signature was not accepted: it is for another action, contract or network, or it was used already. Nothing changed',
     );
     this.name = 'GuardianSignatureError';
   }

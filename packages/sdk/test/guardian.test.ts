@@ -3,6 +3,9 @@ import { test } from 'node:test';
 import { Keypair, Networks } from '@stellar/stellar-sdk';
 import {
   GuardianAction,
+  decodeGuardianProof,
+  encodeGuardianProof,
+  guardianProof,
   guardianKey,
   guardianKeyHash,
   guardianMessage,
@@ -109,4 +112,26 @@ test('payloads say what is being signed for', () => {
       }),
     /contract/,
   );
+});
+
+test('a proof carries the key with the signature and survives being written down', () => {
+  const key = guardianKey(new Uint8Array(32).fill(3));
+  const message = guardianMessage({
+    networkPassphrase: Networks.TESTNET,
+    contractId: CONTRACT,
+    action: GuardianAction.Recover,
+    nonce: 0,
+    payload: recoverPayload(Keypair.random().publicKey()),
+  });
+  const proof = guardianProof(key.seed, message);
+  assert.equal(hex(proof.key), hex(key.publicKey));
+  assert.ok(verifyGuardianSignature(proof.key, message, proof.signature));
+  const text = encodeGuardianProof(proof);
+  assert.equal(text.length, 2 * (1952 + 3309));
+  const back = decodeGuardianProof(`${text}\n`);
+  assert.equal(hex(back.key), hex(proof.key));
+  assert.equal(hex(back.signature), hex(proof.signature));
+  assert.throws(() => decodeGuardianProof(text.slice(2)), /bytes/);
+  assert.throws(() => decodeGuardianProof('not hex'), /hex/);
+  assert.throws(() => encodeGuardianProof({ key: proof.key, signature: proof.signature.slice(1) }), /bytes/);
 });

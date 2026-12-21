@@ -18,13 +18,12 @@ import {
   scanDeposits,
   BerthError,
   GuardianAction,
-  GuardianSignatureError,
   WrongSignerError,
   guardianKey,
   guardianKeyHash,
   latestLedger,
   recoverPayload,
-  signGuardianMessage,
+  guardianProof,
   upgradePayload,
 } from '@berth/sdk';
 import { UsageError, type Context } from './context.js';
@@ -363,14 +362,14 @@ export async function demo(c: Context): Promise<void> {
     say(`the admin key alone tries to replace the code: refused, ${error.errorName}`);
   }
   try {
-    const forged = signGuardianMessage(
+    const forged = guardianProof(
       guardianKey().seed,
       await berth.guardianMessage(GuardianAction.Upgrade, upgradePayload(otherCode)),
     );
     await thief.upgrade(otherCode, forged);
   } catch (error) {
-    if (!(error instanceof GuardianSignatureError)) throw error;
-    say('with a signature by a key of its own: refused, the signature does not verify');
+    if (!(error instanceof BerthError)) throw error;
+    say(`with a signature by a key of its own: refused, ${error.errorName}`);
   }
   // The owner takes the contract back: the guardian signs for a new admin,
   // and a bystander sends it. The stolen key cannot stop it.
@@ -378,7 +377,7 @@ export async function demo(c: Context): Promise<void> {
   const bystander = berth.as(keys.partner);
   const started = await bystander.startRecovery(
     newAdmin,
-    signGuardianMessage(
+    guardianProof(
       guardian.seed,
       await berth.guardianMessage(GuardianAction.Recover, recoverPayload(newAdmin)),
     ),

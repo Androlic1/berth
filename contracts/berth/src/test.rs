@@ -2662,7 +2662,7 @@ fn the_contract_remembers_the_ledger_it_was_deployed_in() {
 use ml_dsa::{ExpandedSigningKey, MlDsa65};
 use soroban_sdk::{xdr::ToXdr, Bytes};
 
-use crate::{guardian_action, MAX_RECOVERY_DELAY};
+use crate::{guardian_action, GuardianProof, MAX_RECOVERY_DELAY};
 
 /// An ML-DSA-65 key pair made from a seed, the way a wallet would hold one.
 struct GuardianKey {
@@ -2681,6 +2681,12 @@ impl GuardianKey {
         BytesN::from_array(env, &bytes)
     }
 
+    fn hash(&self, env: &Env) -> BytesN<32> {
+        env.crypto()
+            .sha256(&Bytes::from_array(env, &self.public(env).to_array()))
+            .into()
+    }
+
     fn sign_bytes(&self, env: &Env, message: &Bytes) -> BytesN<3309> {
         let mut buffer = std::vec![0u8; message.len() as usize];
         message.copy_into_slice(&mut buffer);
@@ -2689,13 +2695,17 @@ impl GuardianKey {
         BytesN::from_array(env, &bytes)
     }
 
-    /// Signs what the contract expects now for an action.
-    fn sign(&self, f: &Fixture, action: u8, payload: &Bytes) -> BytesN<3309> {
+    /// Signs what the contract expects now for an action, and gives the
+    /// key with it.
+    fn sign(&self, f: &Fixture, action: u8, payload: &Bytes) -> GuardianProof {
         let message = f.berth.guardian_message(&(action as u32), payload);
-        self.sign_bytes(&f.env, &message)
+        GuardianProof {
+            key: self.public(&f.env),
+            signature: self.sign_bytes(&f.env, &message),
+        }
     }
 
-    fn for_upgrade(&self, f: &Fixture, hash: &BytesN<32>) -> BytesN<3309> {
+    fn for_upgrade(&self, f: &Fixture, hash: &BytesN<32>) -> GuardianProof {
         self.sign(
             f,
             guardian_action::UPGRADE,
@@ -2706,25 +2716,18 @@ impl GuardianKey {
     fn for_change(
         &self,
         f: &Fixture,
-        next: Option<&BytesN<1952>>,
+        next: Option<&BytesN<32>>,
         delay_ledgers: u32,
-    ) -> BytesN<3309> {
+    ) -> GuardianProof {
         let mut payload = match next {
-            Some(key) => {
-                let hash: BytesN<32> = f
-                    .env
-                    .crypto()
-                    .sha256(&Bytes::from_array(&f.env, &key.to_array()))
-                    .into();
-                Bytes::from_array(&f.env, &hash.to_array())
-            }
+            Some(hash) => Bytes::from_array(&f.env, &hash.to_array()),
             None => Bytes::from_array(&f.env, &[0; 32]),
         };
         payload.extend_from_array(&delay_ledgers.to_be_bytes());
         self.sign(f, guardian_action::SET_GUARDIAN, &payload)
     }
 
-    fn for_recovery(&self, f: &Fixture, new_admin: &Address) -> BytesN<3309> {
+    fn for_recovery(&self, f: &Fixture, new_admin: &Address) -> GuardianProof {
         self.sign(
             f,
             guardian_action::RECOVER,
@@ -2739,7 +2742,7 @@ impl<'a> Fixture<'a> {
         let f = Fixture::new(config(1), 1);
         let guardian = GuardianKey::new(7);
         f.berth
-            .set_guardian(&Some(guardian.public(&f.env)), &delay_ledgers, &None);
+            .set_guardian(&Some(guardian.hash(&f.env)), &delay_ledgers, &None);
         (f, guardian)
     }
 
@@ -2761,14 +2764,9 @@ fn a_contract_without_a_guardian_is_upgraded_by_the_admin_alone() {
 fn the_first_guardian_key_is_set_by_the_admin_alone() {
     let f = Fixture::new(config(1), 1);
     let guardian = GuardianKey::new(7);
-    let key = guardian.public(&f.env);
-    f.berth.set_guardian(&Some(key.clone()), &100, &None);
+    let hash = guardian.hash(&f.env);
+    f.berth.set_guardian(&Some(hash.clone()), &100, &None);
     let info = f.berth.guardian().unwrap();
-    let hash: BytesN<32> = f
-        .env
-        .crypto()
-        .sha256(&Bytes::from_array(&f.env, &key.to_array()))
-        .into();
     assert_eq!(info.key_hash, hash);
     assert_eq!(info.delay_ledgers, 100);
     assert_eq!(info.nonce, 0);
@@ -2780,7 +2778,7 @@ fn the_first_guardian_key_is_set_by_the_admin_alone() {
 #[test]
 fn a_delay_longer_than_the_limit_is_refused() {
     let f = Fixture::new(config(1), 1);
-    let key = GuardianKey::new(7).public(&f.env);
+    let key = GuardianKey::new(7).hash(&f.env);
     assert_eq!(
         f.berth
             .try_set_guardian(&Some(key.clone()), &(MAX_RECOVERY_DELAY + 1), &None),
@@ -2805,7 +2803,16 @@ fn with_a_guardian_the_admin_alone_cannot_replace_the_code() {
 
     // Signed by a key that is not the guardian.
     let stranger = GuardianKey::new(8).for_upgrade(&f, &hash);
-    assert!(f.berth.try_upgrade(&hash, &Some(stranger)).is_err());
+    assert_eq!(
+        f.berth.try_upgrade(&hash, &Some(stranger.clone())),
+        Err(Ok(Error::WrongGuardianKey))
+    );
+    // The stranger's signature under the guardian's key.
+    let dressed = GuardianProof {
+        key: guardian.public(&f.env),
+        signature: stranger.signature,
+    };
+    assert!(f.berth.try_upgrade(&hash, &Some(dressed)).is_err());
 
     // A refused attempt uses nothing up.
     assert_eq!(f.berth.guardian().unwrap().nonce, 0);
@@ -2826,19 +2833,16 @@ fn with_a_guardian_the_admin_alone_cannot_replace_the_code() {
 fn a_guardian_signature_works_once() {
     let (f, guardian) = Fixture::with_guardian(100);
     let next = GuardianKey::new(8);
-    let signature = guardian.for_change(&f, Some(&guardian.public(&f.env)), 50);
-    f.berth.set_guardian(
-        &Some(guardian.public(&f.env)),
-        &50,
-        &Some(signature.clone()),
-    );
+    let signature = guardian.for_change(&f, Some(&guardian.hash(&f.env)), 50);
+    f.berth
+        .set_guardian(&Some(guardian.hash(&f.env)), &50, &Some(signature.clone()));
     assert_eq!(f.berth.guardian().unwrap().delay_ledgers, 50);
     assert_eq!(f.berth.guardian().unwrap().nonce, 1);
 
     // The same signature again, for the same change.
     assert!(f
         .berth
-        .try_set_guardian(&Some(guardian.public(&f.env)), &50, &Some(signature))
+        .try_set_guardian(&Some(guardian.hash(&f.env)), &50, &Some(signature))
         .is_err());
 
     // A signature for one kind of action does not pass as another.
@@ -2853,7 +2857,7 @@ fn a_guardian_signature_works_once() {
 fn the_guardian_key_is_replaced_or_removed_only_with_its_own_signature() {
     let (f, old) = Fixture::with_guardian(100);
     let new = GuardianKey::new(8);
-    let new_key = new.public(&f.env);
+    let new_key = new.hash(&f.env);
 
     assert_eq!(
         f.berth.try_set_guardian(&Some(new_key.clone()), &10, &None),
@@ -2865,10 +2869,17 @@ fn the_guardian_key_is_replaced_or_removed_only_with_its_own_signature() {
     );
     // The new key cannot let itself in.
     let by_new = new.for_change(&f, Some(&new_key), 10);
-    assert!(f
-        .berth
-        .try_set_guardian(&Some(new_key.clone()), &10, &Some(by_new))
-        .is_err());
+    assert_eq!(
+        f.berth
+            .try_set_guardian(&Some(new_key.clone()), &10, &Some(by_new)),
+        Err(Ok(Error::WrongGuardianKey))
+    );
+    // All zeros means "no key", so it is not taken as the hash of one.
+    assert_eq!(
+        f.berth
+            .try_set_guardian(&Some(BytesN::from_array(&f.env, &[0; 32])), &10, &None),
+        Err(Ok(Error::InvalidConfig))
+    );
     // A signature for one delay does not carry another.
     let for_ten = old.for_change(&f, Some(&new_key), 10);
     assert!(f
@@ -2885,7 +2896,10 @@ fn the_guardian_key_is_replaced_or_removed_only_with_its_own_signature() {
     // The old key is out.
     let hash = f.env.deployer().upload_contract_wasm(DROP_WASM);
     let stale = old.for_upgrade(&f, &hash);
-    assert!(f.berth.try_upgrade(&hash, &Some(stale)).is_err());
+    assert_eq!(
+        f.berth.try_upgrade(&hash, &Some(stale)),
+        Err(Ok(Error::WrongGuardianKey))
+    );
 
     // Removed with the signature of the key in place.
     let removal = new.for_change(&f, None, 0);
@@ -2945,7 +2959,10 @@ fn a_recovery_needs_the_guardian() {
     let (f, guardian) = Fixture::with_guardian(100);
     let new_admin = Address::generate(&f.env);
     let signature = stranger.for_recovery(&f, &new_admin);
-    assert!(f.berth.try_start_recovery(&new_admin, &signature).is_err());
+    assert_eq!(
+        f.berth.try_start_recovery(&new_admin, &signature),
+        Err(Ok(Error::WrongGuardianKey))
+    );
     // Signed for someone else.
     let other = Address::generate(&f.env);
     let signature = guardian.for_recovery(&f, &other);
@@ -2963,7 +2980,7 @@ fn replacing_the_guardian_key_ends_a_recovery() {
 
     // The owner, who holds both keys, puts a fresh guardian key in.
     let fresh = GuardianKey::new(9);
-    let fresh_key = fresh.public(&f.env);
+    let fresh_key = fresh.hash(&f.env);
     let signature = guardian.for_change(&f, Some(&fresh_key), 100);
     f.berth
         .set_guardian(&Some(fresh_key), &100, &Some(signature));

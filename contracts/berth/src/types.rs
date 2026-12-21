@@ -293,18 +293,30 @@ pub const MAX_RECOVERY_DELAY: u32 = 30 * 17_280;
 /// lost is replaced without a custodian.
 ///
 /// The key is an ML-DSA-65 verifying key (FIPS 204), checked by the host
-/// function Protocol 30 added.
+/// function Protocol 30 added. It is two kilobytes, so the contract keeps
+/// only its SHA-256: 32 bytes of state instead of 1,952. The key itself
+/// comes with each signature and is checked against that hash, which also
+/// means it is not published until the first time it is used.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Guardian {
-    pub key: BytesN<1952>,
+    /// SHA-256 of the key.
+    pub key_hash: BytesN<32>,
     /// Ledgers between the start of a recovery and the moment it can be
     /// finished.
     pub delay_ledgers: u32,
 }
 
-/// What `guardian` answers: the key by its hash, since the key itself is
-/// two kilobytes.
+/// The guardian's word on one action: its key and its signature over the
+/// message for that action.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GuardianProof {
+    pub key: BytesN<1952>,
+    pub signature: BytesN<3309>,
+}
+
+/// What `guardian` answers.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GuardianInfo {

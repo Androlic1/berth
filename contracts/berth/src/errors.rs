@@ -85,4 +85,6 @@ pub enum Error {
     NoRecovery = 36,
     /// The recovery cannot be finished yet: its delay has not passed.
     RecoveryNotReady = 37,
+    /// The key that came with a guardian signature is not the guardian key.
+    WrongGuardianKey = 38,
 }

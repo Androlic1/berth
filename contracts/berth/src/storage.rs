@@ -327,16 +327,16 @@ pub fn set_drop(env: &Env, id: u64) {
 
 // ---- guardian ----------------------------------------------------------
 
-/// The guardian key is two kilobytes, so it is kept in an entry of its own
-/// and read only by the calls that check it.
+/// Only the hash of the guardian key is kept, so it sits with the other
+/// settings and needs no entry of its own.
 pub fn guardian(env: &Env) -> Option<Guardian> {
-    get_persistent(env, &DataKey::Guardian)
+    env.storage().instance().get(&DataKey::Guardian)
 }
 
 pub fn set_guardian(env: &Env, guardian: Option<&Guardian>) {
     match guardian {
-        Some(g) => set_persistent(env, &DataKey::Guardian, g),
-        None => env.storage().persistent().remove(&DataKey::Guardian),
+        Some(g) => env.storage().instance().set(&DataKey::Guardian, g),
+        None => env.storage().instance().remove(&DataKey::Guardian),
     }
 }
 

@@ -27,8 +27,11 @@ export {
   GUARDIAN_SEED_BYTES,
   GUARDIAN_SIGNATURE_BYTES,
   MAX_RECOVERY_DELAY,
+  decodeGuardianProof,
+  encodeGuardianProof,
   guardianKey,
   guardianKeyHash,
+  guardianProof,
   guardianMessage,
   recoverPayload,
   setGuardianPayload,
@@ -36,7 +39,7 @@ export {
   upgradePayload,
   verifyGuardianSignature,
 } from './guardian.js';
-export type { GuardianKey, GuardianMessageParts } from './guardian.js';
+export type { GuardianKey, GuardianMessageParts, GuardianProof } from './guardian.js';
 export { billingOf, planOf, readBilling } from './billing.js';
 export { buildCall } from './calls.js';
 export {

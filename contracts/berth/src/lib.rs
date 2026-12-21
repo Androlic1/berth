@@ -931,18 +931,12 @@ impl Berth {
     pub fn upgrade(
         env: Env,
         wasm_hash: BytesN<32>,
-        signature: Option<BytesN<3309>>,
+        proof: Option<GuardianProof>,
     ) -> Result<(), Error> {
         storage::admin(&env).require_auth();
         if let Some(guardian) = storage::guardian(&env) {
             let payload = Bytes::from_array(&env, &wasm_hash.to_array());
-            guardian_signed(
-                &env,
-                &guardian,
-                guardian_action::UPGRADE,
-                &payload,
-                signature,
-            )?;
+            guardian_signed(&env, &guardian, guardian_action::UPGRADE, &payload, proof)?;
         }
         env.deployer()
             .update_current_contract(ContractExecutable::Wasm(wasm_hash.clone()));
@@ -954,42 +948,52 @@ impl Berth {
 
     /// Sets, replaces or removes the guardian key: an ML-DSA-65 key that
     /// has to sign beside the admin for the code to be replaced, and that
-    /// can move the admin role after `delay_ledgers`. Signed by the admin.
-    /// When a key is already set, the change needs that key's signature as
-    /// well, so the admin key alone cannot take the guard away. Any
-    /// recovery under way ends.
+    /// can move the admin role after `delay_ledgers`. The key is named by
+    /// its SHA-256, which is all the contract keeps of it. Signed by the
+    /// admin. When a key is already set, the change needs that key's
+    /// signature as well, so the admin key alone cannot take the guard
+    /// away. Any recovery under way ends.
     pub fn set_guardian(
         env: Env,
-        key: Option<BytesN<1952>>,
+        key_hash: Option<BytesN<32>>,
         delay_ledgers: u32,
-        signature: Option<BytesN<3309>>,
+        proof: Option<GuardianProof>,
     ) -> Result<(), Error> {
         storage::admin(&env).require_auth();
         if delay_ledgers > MAX_RECOVERY_DELAY {
             return Err(Error::InvalidConfig);
         }
-        let key_hash = match &key {
-            Some(key) => guardian_key_hash(&env, key),
-            None => BytesN::from_array(&env, &[0; 32]),
-        };
+        // All zeros is how "no key" is written in the message and the event,
+        // so it cannot also be the hash of a key.
+        let none = BytesN::from_array(&env, &[0; 32]);
+        if key_hash.as_ref() == Some(&none) {
+            return Err(Error::InvalidConfig);
+        }
+        let named = key_hash.clone().unwrap_or(none);
         if let Some(current) = storage::guardian(&env) {
-            let mut payload = Bytes::from_array(&env, &key_hash.to_array());
+            let mut payload = Bytes::from_array(&env, &named.to_array());
             payload.extend_from_array(&delay_ledgers.to_be_bytes());
             guardian_signed(
                 &env,
                 &current,
                 guardian_action::SET_GUARDIAN,
                 &payload,
-                signature,
+                proof,
             )?;
         }
-        match key {
-            Some(key) => storage::set_guardian(&env, Some(&Guardian { key, delay_ledgers })),
+        match key_hash {
+            Some(key_hash) => storage::set_guardian(
+                &env,
+                Some(&Guardian {
+                    key_hash,
+                    delay_ledgers,
+                }),
+            ),
             None => storage::set_guardian(&env, None),
         }
         storage::set_recovery(&env, None);
         GuardianChanged {
-            key_hash,
+            key_hash: named,
             delay_ledgers,
         }
         .publish(&env);
@@ -1007,7 +1011,7 @@ impl Berth {
     pub fn start_recovery(
         env: Env,
         new_admin: Address,
-        signature: BytesN<3309>,
+        proof: GuardianProof,
     ) -> Result<u32, Error> {
         let guardian = storage::guardian(&env).ok_or(Error::GuardianNotSet)?;
         let payload = new_admin.clone().to_xdr(&env);
@@ -1016,7 +1020,7 @@ impl Berth {
             &guardian,
             guardian_action::RECOVER,
             &payload,
-            Some(signature),
+            Some(proof),
         )?;
         let ready_ledger = env
             .ledger()
@@ -1070,7 +1074,7 @@ impl Berth {
     /// message has to carry. None when no key is set.
     pub fn guardian(env: Env) -> Option<GuardianInfo> {
         storage::guardian(&env).map(|guardian| GuardianInfo {
-            key_hash: guardian_key_hash(&env, &guardian.key),
+            key_hash: guardian.key_hash,
             delay_ledgers: guardian.delay_ledgers,
             nonce: storage::guardian_nonce(&env),
         })
@@ -1666,22 +1670,26 @@ fn guardian_message(env: &Env, action: u8, nonce: u32, payload: &Bytes) -> Bytes
     message
 }
 
-/// Checks the guardian key's signature for an action and uses up its
-/// nonce. A signature that does not verify ends the transaction: the host
-/// function traps, and nothing the call did is kept.
+/// Checks the guardian's word on an action and uses up its nonce: the key
+/// that came with it has to be the one whose hash is kept, and its
+/// signature has to verify. A signature that does not verify ends the
+/// transaction: the host function traps, and nothing the call did is kept.
 fn guardian_signed(
     env: &Env,
     guardian: &Guardian,
     action: u8,
     payload: &Bytes,
-    signature: Option<BytesN<3309>>,
+    proof: Option<GuardianProof>,
 ) -> Result<(), Error> {
-    let signature = signature.ok_or(Error::GuardianSignatureNeeded)?;
+    let proof = proof.ok_or(Error::GuardianSignatureNeeded)?;
+    if guardian_key_hash(env, &proof.key) != guardian.key_hash {
+        return Err(Error::WrongGuardianKey);
+    }
     let nonce = storage::take_guardian_nonce(env);
     env.crypto().ml_dsa_65_verify(
-        &guardian.key,
+        &proof.key,
         &guardian_message(env, action, nonce, payload),
-        &signature,
+        &proof.signature,
         &Bytes::from_slice(env, GUARDIAN_CONTEXT),
     );
     Ok(())
