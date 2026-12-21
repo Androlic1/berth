@@ -1,19 +1,19 @@
 {
   "network": "testnet",
-  "contract": "CBKCLCQRHPT3O6Z7QKZCXB3OM77GR5NZP3K6ANOVMR2IEHMDSXU3A3FZ",
-  "codeHash": "4e475c8f11e40625b7de96fed6db5e2b7f2d31c89f59c9d9dd61952fe66b87d8",
+  "contract": "CA4E3SYZLV42JDMHJNUFJDWC7KPUEAJA5HIUM6ZOJJSTVQQTMUACI7PS",
+  "codeHash": "5bd365b0574112743e625642927afc934a87758d4cb77398fcdef8809c7e4a6a",
   "dropCodeHash": "38b3ffc7d9364e9c2874f56ee33b83ee3c42794e9967d75c821a1c733e22f1bc",
   "transactions": [
     {
       "what": "Deployment",
-      "hash": "80b4b18cd8e140b296cb5330d8bd5d2a2df337f7702cdd56cff6ffb03dfb9cbd",
+      "hash": "e6420bc32f75f8f34c446d47bf0b867c70c79f636ba3de31d3a153786dd1fbc9",
       "does": {
         "kind": "deploy"
       }
     },
     {
       "what": "Payment to a W address",
-      "hash": "fd4fea719a8e9632cca94c470fb8c7d9055b732aa948bb73a78a05f5581cdda3",
+      "hash": "fa97e93d0382e00a872154796ea76baa309d9807f3f5bb70ccaa526e38d0fecb",
       "does": {
         "kind": "pay",
         "id": "1",
@@ -22,7 +22,7 @@
     },
     {
       "what": "Refund from an invoice",
-      "hash": "bb7a2518dcf7f4e9ef745e3761334ce045789768364759311631a6c2811cf1f9",
+      "hash": "a487b811aee0b9b494ec5bb257d6f38e8230b310bdc9d8a3eb9687551db61b56",
       "does": {
         "kind": "call",
         "fn": "refund_invoice"
@@ -30,7 +30,7 @@
     },
     {
       "what": "Income rule set",
-      "hash": "640f9dec607ee32ac688f50fde798a20a5ef0bac8bb129c21271aa878eb5f7aa",
+      "hash": "ac6a504f885ac072d03922366e9890a1a60aa9b0fc0e71401c956649c439bf23",
       "does": {
         "kind": "call",
         "fn": "set_rule"
@@ -38,7 +38,7 @@
     },
     {
       "what": "Subscription charge",
-      "hash": "a61fbb47104674006893f7bba14bf07715c1704573582557f1bfb4f082317e83",
+      "hash": "a753a45819607b97b7111bf40144b6de369ac251b13e79fd4fa8d57f083179b0",
       "does": {
         "kind": "call",
         "fn": "charge"
@@ -46,7 +46,7 @@
     },
     {
       "what": "Billing, first period",
-      "hash": "2d167f8e809ea999e389e02e0d9631d163498f51dfe07532e8ee52a24b3c7611",
+      "hash": "333e5eed087db87d95c42de84ea4c4e37b74afd3466d025fe06d3cc8299e7ef1",
       "does": {
         "kind": "call",
         "fn": "charge"
@@ -54,7 +54,7 @@
     },
     {
       "what": "Billing, next period",
-      "hash": "e150635f20b97ba6e4a884bdbbd726ce81dde9966a04a93f4e04152df9182978",
+      "hash": "a0ec55bedc49c89c5edb80c4b036d8c3844f12f7ebd2b4b7f96748e4f7d3a671",
       "does": {
         "kind": "call",
         "fn": "charge"
@@ -62,7 +62,7 @@
     },
     {
       "what": "Payment to a drop address",
-      "hash": "5512012fd06559744128b34b5da9fc86eea479a7ba25da6e992630fdea1d0980",
+      "hash": "e46de5a8d46059be1b13e9ab750d78afc9011ed333d48891c5d3074b5b4c5217",
       "does": {
         "kind": "pay",
         "id": "9223372041149743107",
@@ -71,7 +71,7 @@
     },
     {
       "what": "Its collection by a bystander",
-      "hash": "3a171042258157dd0f41444a5c442486ed1a8b59bb8f493e5d08c3c46dd652b3",
+      "hash": "50aba93eb7b7b4f758cf5d12d32b5957a44604104430b1700df18b5f9748490d",
       "does": {
         "kind": "call",
         "fn": "collect"
@@ -79,18 +79,34 @@
     },
     {
       "what": "Withdrawal",
-      "hash": "0c72bd4c6946322519b5ec4e3146de5111c65a931ef9f51947ce4300e2d40f65",
+      "hash": "e50782372ed41cd9294f06a101db16d51caf1633240c9cdbe65136d7836a49b1",
       "does": {
         "kind": "call",
         "fn": "withdraw"
       }
     },
     {
-      "what": "Charge by the paid-API server",
-      "hash": "61d27341e10718a3c035aa762aaf38150253e176a2c9bc4939ffe2ae94866f0f",
+      "what": "The guardian key is set",
+      "hash": "497ae962ba218950cce9ed2b052b0a17eea968e96df0795ccd2d0c9c438b013a",
       "does": {
         "kind": "call",
-        "fn": "charge"
+        "fn": "set_guardian"
+      }
+    },
+    {
+      "what": "The guardian starts a recovery",
+      "hash": "22fa315b21875bea3b110c53ecead63014ac7314a8715a8fb30e992061805f47",
+      "does": {
+        "kind": "call",
+        "fn": "start_recovery"
+      }
+    },
+    {
+      "what": "The recovery is finished",
+      "hash": "bbe2e9794c714d30738f62b0e202ce0a23ff3731a5c4415f49aa41795daaf5e2",
+      "does": {
+        "kind": "call",
+        "fn": "finish_recovery"
       }
     }
   ],
@@ -119,7 +135,7 @@
     {
       "check": "drop",
       "id": "9223372041149743107",
-      "address": "CBL7BIYJ3YKYXAI2AITA4AC3OQGAPW6KFU4A7E3AFHZCMFNE54VVOH4O",
+      "address": "CBXEZOINOU2RVG4NFXRXAMCGEGNVP53G6F3EQTSSFPUO7AH33PVRDXW5",
       "says": "anyone can work it out from the contract id and the invoice id"
     },
     {
@@ -144,6 +160,13 @@
       "active": false,
       "chargedTotal": "20000000",
       "says": "the biller ran four times over two periods and charged each period once"
+    },
+    {
+      "check": "guardian",
+      "keyHash": "51b5e589841ee1dc869d414fd2a3764d5ffaa950cff637378e5aa5fcf7ee1e0d",
+      "delayLedgers": 2,
+      "admin": "GB5XHEIJFRPKNIUG2GA4YEZDVQX7IXZE4FQEGQBSGWHAB2GQKBG4TPWD",
+      "says": "the guardian moved the admin role to a new key after the first one was treated as stolen"
     }
   ]
 }

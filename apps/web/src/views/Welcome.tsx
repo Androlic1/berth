@@ -2,6 +2,7 @@ import { Logo } from '../App';
 import { REFERENCE_CONTRACT } from '../reference';
 import type { SetupStep } from '../sandbox';
 import { Button } from '../ui';
+import { Live } from './Live';
 
 const FEATURES = [
   {
@@ -38,6 +39,11 @@ const FEATURES = [
     mark: '=',
     title: 'Exact invoices',
     text: 'Overpaid or paid late? An exact invoice keeps what it asked for and returns the rest to the sender by itself. No support ticket.',
+  },
+  {
+    mark: 'PQ',
+    title: 'A post-quantum guardian key',
+    text: 'A second key of the ML-DSA-65 kind, verified by the ledger since Protocol 30. The code changes only with both signatures, and the guardian can put a new operator in if the first key is lost or stolen.',
   },
   {
     mark: '$',
@@ -181,6 +187,9 @@ export function Welcome(props: { steps: SetupStep[] | null; error: string | null
           </div>
         </div>
       </section>
+
+      <h2 className="section-title">Live on testnet right now</h2>
+      <Live />
 
       <section className="numbers" aria-label="Berth in four numbers">
         {NUMBERS.map((n) => (

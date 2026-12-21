@@ -1172,3 +1172,84 @@ td,
 .answer-clock-late {
   color: var(--wait);
 }
+
+/* ---- the live contract on the landing page ---- */
+.live-now {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin: 0 0 30px;
+}
+.live-card {
+  padding: 20px 22px;
+  border-radius: 16px;
+  border: 1px solid var(--line-strong);
+  background: linear-gradient(160deg, rgba(41, 230, 255, 0.06), rgba(143, 107, 255, 0.05) 60%, transparent);
+  box-shadow: 0 0 34px rgba(41, 230, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.live-card header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.live-card p {
+  margin: 0;
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+.live-card .hero-cta {
+  margin-top: auto;
+}
+.live-id {
+  font-size: 13px;
+  color: var(--ink-3);
+  overflow-wrap: anywhere;
+}
+.live-facts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+}
+.live-facts div {
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.025);
+  min-width: 0;
+}
+.live-facts dt {
+  font: 600 11px var(--mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+.live-facts dd {
+  margin: 4px 0 0;
+  font: 600 17px/1.2 var(--serif);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.live-line strong {
+  color: var(--ink);
+}
+@media (max-width: 900px) {
+  .live-now {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .live-facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.guardian-refusal {
+  display: block;
+  margin-top: 4px;
+  color: var(--ok, #3dffa2);
+  font: 12.5px var(--mono);
+}

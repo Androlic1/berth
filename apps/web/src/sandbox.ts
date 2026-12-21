@@ -13,6 +13,15 @@ import {
 import {
   TESTNET,
   Berth,
+  BerthError,
+  GuardianAction,
+  guardianKey,
+  recoverPayload,
+  setGuardianPayload,
+  signGuardianMessage,
+  upgradePayload,
+  type GuardianState,
+  type RecoveryState,
   assetContractId,
   assetPaymentOperation,
   codeExists,
@@ -117,7 +126,16 @@ export interface Snapshot {
   events: DecodedEvent[];
   /** By token. Only wallets that can hold a token have an entry for it. */
   wallets: Record<Role, Record<string, bigint>>;
+  /** The guardian key, when one is set. */
+  guardian?: GuardianState;
+  /** A change of admin the guardian has started. */
+  recovery?: RecoveryState;
+  /** False for a sandbox whose contract was deployed before guardian keys existed. */
+  guardianKnown: boolean;
 }
+
+/** How many ledgers the sandbox's guardian makes a recovery wait: long enough to watch, short enough to finish. */
+export const GUARDIAN_DELAY = 4;
 
 /**
  * A private Berth deployment on testnet that lives in this browser. The
@@ -508,14 +526,107 @@ export class Sandbox {
     );
   }
 
+  // ---- guardian key ------------------------------------------------------
+
+  /** The seed of this sandbox's guardian key, kept in this browser like its other keys. */
+  private guardianSeed(make = false): Uint8Array | undefined {
+    const name = `${KEY}.guardian.${this.contractId}`;
+    const stored = localStorage.getItem(name);
+    if (stored && /^[0-9a-f]{64}$/.test(stored)) return Uint8Array.from(Buffer.from(stored, 'hex'));
+    if (!make) return undefined;
+    const fresh = guardianKey();
+    localStorage.setItem(name, Buffer.from(fresh.seed).toString('hex'));
+    return fresh.seed;
+  }
+
+  /** The guardian's signature for an action now, made with the key this browser holds. */
+  private async guardianSigns(action: GuardianAction, payload: Uint8Array): Promise<Uint8Array> {
+    const seed = this.guardianSeed();
+    if (!seed) throw new Error('this browser does not hold the guardian key of this sandbox');
+    return signGuardianMessage(seed, await this.berth.guardianMessage(action, payload));
+  }
+
+  /** The operator puts a guardian key in. The key is made here and never leaves the browser. */
+  setGuardian(): Promise<string> {
+    return this.queue('admin', async () => {
+      const key = guardianKey(this.guardianSeed(true));
+      return (await this.as('admin').setGuardian(key.publicKey, GUARDIAN_DELAY)).hash;
+    });
+  }
+
+  /** The operator takes the guardian key away, which the guardian has to sign too. */
+  removeGuardian(): Promise<string> {
+    return this.queue('admin', async () => {
+      const signature = await this.guardianSigns(GuardianAction.SetGuardian, setGuardianPayload(null, 0));
+      return (await this.as('admin').setGuardian(null, 0, signature)).hash;
+    });
+  }
+
+  /**
+   * What a thief with the operator's key would try: replace the code with
+   * the operator's signature alone. Gives the contract's refusal in words;
+   * fails if the contract let it through.
+   */
+  takeover(): Promise<string> {
+    return this.queue('admin', async () => {
+      const other = (await this.berth.dropCode()) ?? '00'.repeat(32);
+      try {
+        await this.as('admin').upgrade(other);
+      } catch (error) {
+        if (error instanceof BerthError && error.errorName === 'GuardianSignatureNeeded') {
+          return 'Refused by the contract: the guardian key has not signed (GuardianSignatureNeeded).';
+        }
+        throw error;
+      }
+      throw new Error('the contract replaced its code on the operator key alone');
+    });
+  }
+
+  /**
+   * The guardian signs for an admin and a bystander sends it. The sandbox
+   * names the operator it already has, so that the rest of the page keeps
+   * working; a real recovery names a new key.
+   */
+  startRecovery(): Promise<string> {
+    return this.queue('partner', async () => {
+      const admin = this.address('admin');
+      const signature = await this.guardianSigns(GuardianAction.Recover, recoverPayload(admin));
+      return (await this.as('partner').startRecovery(admin, signature)).hash;
+    });
+  }
+
+  /** Completes the recovery once its delay has passed. Sent by a bystander. */
+  finishRecovery(): Promise<string> {
+    return this.queue('partner', async () => (await this.as('partner').finishRecovery()).hash);
+  }
+
+  /** The operator replaces the code with the same code, signed by the guardian too: the way that works. */
+  upgradeWithGuardian(): Promise<string> {
+    return this.queue('admin', async () => {
+      const code = Buffer.from(hash(Buffer.from(await (await fetch(wasmUrl)).arrayBuffer()))).toString('hex');
+      const signature = await this.guardianSigns(GuardianAction.Upgrade, upgradePayload(code));
+      return (await this.as('admin').upgrade(code, signature)).hash;
+    });
+  }
+
+  /** True when this browser holds the guardian key the contract names. */
+  holdsGuardian(): boolean {
+    return this.guardianSeed() !== undefined;
+  }
+
   async snapshot(): Promise<Snapshot> {
     const w = this.berth;
-    const [config, attesters, paused, accountCount, ledger] = await Promise.all([
+    const [config, attesters, paused, accountCount, ledger, guard] = await Promise.all([
       w.config(),
       w.attesters(),
       w.paused(),
       w.accountCount(),
       latestLedger(NETWORK),
+      // A contract deployed before guardian keys existed has no such question to answer.
+      Promise.all([w.guardian(), w.recovery()]).then(
+        ([guardian, recovery]) => ({ guardian, recovery, known: true }),
+        () => ({ guardian: undefined, recovery: undefined, known: false }),
+      ),
     ]);
     const ids = Array.from({ length: Number(accountCount) + 1 }, (_, i) => BigInt(i));
     // Every account numbers its own invoices from 1.
@@ -587,6 +698,9 @@ export class Sandbox {
       report,
       events: events.decoded.reverse(),
       wallets: Object.fromEntries(ROLES.map((role, i) => [role, wallets[i]!])) as Snapshot['wallets'],
+      guardian: guard.guardian,
+      recovery: guard.recovery,
+      guardianKnown: guard.known,
     };
   }
 }

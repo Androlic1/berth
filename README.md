@@ -144,22 +144,24 @@ to the explorer:
 
 <!-- reference:start -->
 
-| What                          | Value                                                                                                                                                                             |
-| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Contract                      | [`CBKCLCQRHPT3O6Z7QKZCXB3OM77GR5NZP3K6ANOVMR2IEHMDSXU3A3FZ`](https://stellar.expert/explorer/testnet/contract/CBKCLCQRHPT3O6Z7QKZCXB3OM77GR5NZP3K6ANOVMR2IEHMDSXU3A3FZ)           |
-| Code hash                     | `4e475c8f11e40625b7de96fed6db5e2b7f2d31c89f59c9d9dd61952fe66b87d8`                                                                                                                |
-| Code hash of a drop           | `38b3ffc7d9364e9c2874f56ee33b83ee3c42794e9967d75c821a1c733e22f1bc`                                                                                                                |
-| Deployment                    | [`80b4b18cd8e140b296cb5330d8bd5d2a2df337f7702cdd56cff6ffb03dfb9cbd`](https://stellar.expert/explorer/testnet/tx/80b4b18cd8e140b296cb5330d8bd5d2a2df337f7702cdd56cff6ffb03dfb9cbd) |
-| Payment to a W address        | [`fd4fea719a8e9632cca94c470fb8c7d9055b732aa948bb73a78a05f5581cdda3`](https://stellar.expert/explorer/testnet/tx/fd4fea719a8e9632cca94c470fb8c7d9055b732aa948bb73a78a05f5581cdda3) |
-| Refund from an invoice        | [`bb7a2518dcf7f4e9ef745e3761334ce045789768364759311631a6c2811cf1f9`](https://stellar.expert/explorer/testnet/tx/bb7a2518dcf7f4e9ef745e3761334ce045789768364759311631a6c2811cf1f9) |
-| Income rule set               | [`640f9dec607ee32ac688f50fde798a20a5ef0bac8bb129c21271aa878eb5f7aa`](https://stellar.expert/explorer/testnet/tx/640f9dec607ee32ac688f50fde798a20a5ef0bac8bb129c21271aa878eb5f7aa) |
-| Subscription charge           | [`a61fbb47104674006893f7bba14bf07715c1704573582557f1bfb4f082317e83`](https://stellar.expert/explorer/testnet/tx/a61fbb47104674006893f7bba14bf07715c1704573582557f1bfb4f082317e83) |
-| Billing, first period         | [`2d167f8e809ea999e389e02e0d9631d163498f51dfe07532e8ee52a24b3c7611`](https://stellar.expert/explorer/testnet/tx/2d167f8e809ea999e389e02e0d9631d163498f51dfe07532e8ee52a24b3c7611) |
-| Billing, next period          | [`e150635f20b97ba6e4a884bdbbd726ce81dde9966a04a93f4e04152df9182978`](https://stellar.expert/explorer/testnet/tx/e150635f20b97ba6e4a884bdbbd726ce81dde9966a04a93f4e04152df9182978) |
-| Payment to a drop address     | [`5512012fd06559744128b34b5da9fc86eea479a7ba25da6e992630fdea1d0980`](https://stellar.expert/explorer/testnet/tx/5512012fd06559744128b34b5da9fc86eea479a7ba25da6e992630fdea1d0980) |
-| Its collection by a bystander | [`3a171042258157dd0f41444a5c442486ed1a8b59bb8f493e5d08c3c46dd652b3`](https://stellar.expert/explorer/testnet/tx/3a171042258157dd0f41444a5c442486ed1a8b59bb8f493e5d08c3c46dd652b3) |
-| Withdrawal                    | [`0c72bd4c6946322519b5ec4e3146de5111c65a931ef9f51947ce4300e2d40f65`](https://stellar.expert/explorer/testnet/tx/0c72bd4c6946322519b5ec4e3146de5111c65a931ef9f51947ce4300e2d40f65) |
-| Charge by the paid-API server | [`61d27341e10718a3c035aa762aaf38150253e176a2c9bc4939ffe2ae94866f0f`](https://stellar.expert/explorer/testnet/tx/61d27341e10718a3c035aa762aaf38150253e176a2c9bc4939ffe2ae94866f0f) |
+| What                           | Value                                                                                                                                                                             |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Contract                       | [`CA4E3SYZLV42JDMHJNUFJDWC7KPUEAJA5HIUM6ZOJJSTVQQTMUACI7PS`](https://stellar.expert/explorer/testnet/contract/CA4E3SYZLV42JDMHJNUFJDWC7KPUEAJA5HIUM6ZOJJSTVQQTMUACI7PS)           |
+| Code hash                      | `5bd365b0574112743e625642927afc934a87758d4cb77398fcdef8809c7e4a6a`                                                                                                                |
+| Code hash of a drop            | `38b3ffc7d9364e9c2874f56ee33b83ee3c42794e9967d75c821a1c733e22f1bc`                                                                                                                |
+| Deployment                     | [`e6420bc32f75f8f34c446d47bf0b867c70c79f636ba3de31d3a153786dd1fbc9`](https://stellar.expert/explorer/testnet/tx/e6420bc32f75f8f34c446d47bf0b867c70c79f636ba3de31d3a153786dd1fbc9) |
+| Payment to a W address         | [`fa97e93d0382e00a872154796ea76baa309d9807f3f5bb70ccaa526e38d0fecb`](https://stellar.expert/explorer/testnet/tx/fa97e93d0382e00a872154796ea76baa309d9807f3f5bb70ccaa526e38d0fecb) |
+| Refund from an invoice         | [`a487b811aee0b9b494ec5bb257d6f38e8230b310bdc9d8a3eb9687551db61b56`](https://stellar.expert/explorer/testnet/tx/a487b811aee0b9b494ec5bb257d6f38e8230b310bdc9d8a3eb9687551db61b56) |
+| Income rule set                | [`ac6a504f885ac072d03922366e9890a1a60aa9b0fc0e71401c956649c439bf23`](https://stellar.expert/explorer/testnet/tx/ac6a504f885ac072d03922366e9890a1a60aa9b0fc0e71401c956649c439bf23) |
+| Subscription charge            | [`a753a45819607b97b7111bf40144b6de369ac251b13e79fd4fa8d57f083179b0`](https://stellar.expert/explorer/testnet/tx/a753a45819607b97b7111bf40144b6de369ac251b13e79fd4fa8d57f083179b0) |
+| Billing, first period          | [`333e5eed087db87d95c42de84ea4c4e37b74afd3466d025fe06d3cc8299e7ef1`](https://stellar.expert/explorer/testnet/tx/333e5eed087db87d95c42de84ea4c4e37b74afd3466d025fe06d3cc8299e7ef1) |
+| Billing, next period           | [`a0ec55bedc49c89c5edb80c4b036d8c3844f12f7ebd2b4b7f96748e4f7d3a671`](https://stellar.expert/explorer/testnet/tx/a0ec55bedc49c89c5edb80c4b036d8c3844f12f7ebd2b4b7f96748e4f7d3a671) |
+| Payment to a drop address      | [`e46de5a8d46059be1b13e9ab750d78afc9011ed333d48891c5d3074b5b4c5217`](https://stellar.expert/explorer/testnet/tx/e46de5a8d46059be1b13e9ab750d78afc9011ed333d48891c5d3074b5b4c5217) |
+| Its collection by a bystander  | [`50aba93eb7b7b4f758cf5d12d32b5957a44604104430b1700df18b5f9748490d`](https://stellar.expert/explorer/testnet/tx/50aba93eb7b7b4f758cf5d12d32b5957a44604104430b1700df18b5f9748490d) |
+| Withdrawal                     | [`e50782372ed41cd9294f06a101db16d51caf1633240c9cdbe65136d7836a49b1`](https://stellar.expert/explorer/testnet/tx/e50782372ed41cd9294f06a101db16d51caf1633240c9cdbe65136d7836a49b1) |
+| The guardian key is set        | [`497ae962ba218950cce9ed2b052b0a17eea968e96df0795ccd2d0c9c438b013a`](https://stellar.expert/explorer/testnet/tx/497ae962ba218950cce9ed2b052b0a17eea968e96df0795ccd2d0c9c438b013a) |
+| The guardian starts a recovery | [`22fa315b21875bea3b110c53ecead63014ac7314a8715a8fb30e992061805f47`](https://stellar.expert/explorer/testnet/tx/22fa315b21875bea3b110c53ecead63014ac7314a8715a8fb30e992061805f47) |
+| The recovery is finished       | [`bbe2e9794c714d30738f62b0e202ce0a23ff3731a5c4415f49aa41795daaf5e2`](https://stellar.expert/explorer/testnet/tx/bbe2e9794c714d30738f62b0e202ce0a23ff3731a5c4415f49aa41795daaf5e2) |
 
 <!-- reference:end -->
 
@@ -169,8 +171,8 @@ demo left behind and that the contract holds what it owes. The list it checks is
 
 ```
 npm run build
-BERTH_CONTRACT=CBKCLCQRHPT3O6Z7QKZCXB3OM77GR5NZP3K6ANOVMR2IEHMDSXU3A3FZ npm run berth -- info
-BERTH_CONTRACT=CBKCLCQRHPT3O6Z7QKZCXB3OM77GR5NZP3K6ANOVMR2IEHMDSXU3A3FZ npm run berth -- audit
+BERTH_CONTRACT=CA4E3SYZLV42JDMHJNUFJDWC7KPUEAJA5HIUM6ZOJJSTVQQTMUACI7PS npm run berth -- info
+BERTH_CONTRACT=CA4E3SYZLV42JDMHJNUFJDWC7KPUEAJA5HIUM6ZOJJSTVQQTMUACI7PS npm run berth -- audit
 ```
 
 The code on the ledger is the code in this repository. `berth deploy` uploads the built contract kept in
@@ -178,7 +180,7 @@ The code on the ledger is the code in this repository. `berth deploy` uploads th
 
 ```
 sha256sum packages/cli/wasm/berth.wasm packages/cli/wasm/berth_drop.wasm
-stellar contract fetch --id CBKCLCQRHPT3O6Z7QKZCXB3OM77GR5NZP3K6ANOVMR2IEHMDSXU3A3FZ --network testnet --out-file onchain.wasm
+stellar contract fetch --id CA4E3SYZLV42JDMHJNUFJDWC7KPUEAJA5HIUM6ZOJJSTVQQTMUACI7PS --network testnet --out-file onchain.wasm
 sha256sum onchain.wasm
 ```
 

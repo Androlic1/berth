@@ -170,6 +170,30 @@ function describe(
       return { text: `Attester set changed, ${d.count} attester(s)`, tone: 'mute' };
     case 'paused_changed':
       return { text: d.paused ? 'Contract paused' : 'Contract resumed', tone: d.paused ? 'bad' : 'ok' };
+    case 'guardian_changed': {
+      const hash = (e.data as { key_hash?: Uint8Array } | null)?.key_hash;
+      const set = hash !== undefined && hash.some((byte) => byte !== 0);
+      return {
+        text: set
+          ? 'Guardian key set: the code now changes only with its signature too'
+          : 'Guardian key removed',
+        tone: set ? 'ok' : 'mute',
+      };
+    }
+    case 'recovery_started': {
+      const started = e.data as { new_admin: string; ready_ledger: number };
+      return {
+        text: `The guardian named ${who(sandbox, started.new_admin)} as operator, from ledger ${started.ready_ledger}`,
+        tone: 'wait',
+      };
+    }
+    case 'admin_changed':
+      return {
+        text: `The operator role is now with ${who(sandbox, (e.data as { admin: string }).admin)}`,
+        tone: 'ok',
+      };
+    case 'upgraded':
+      return { text: 'Contract code replaced', tone: 'info' };
     case 'approved':
       return {
         text: `${target(t[0]!)} allowed ${who(sandbox, String(e.topics[1]))} to move ${show(d.amount)}`,
