@@ -1,9 +1,23 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, readdirSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { TESTNET, depositAddress, dropAddress, invoiceId, nativeToken } from '@berth/sdk';
+import {
+  GuardianAction,
+  TESTNET,
+  decodeGuardianProof,
+  depositAddress,
+  dropAddress,
+  guardianKeyHash,
+  guardianMessage,
+  invoiceId,
+  nativeToken,
+  recoverPayload,
+  setGuardianPayload,
+  upgradePayload,
+  verifyGuardianSignature,
+} from '@berth/sdk';
 import { KNOWN_FLAGS, duration, notBerth, parse, run, shellWord, siteBase, span } from '../src/commands.js';
 import { Context, UsageError } from '../src/context.js';
 
@@ -414,4 +428,103 @@ test('every type a notice can have is an event the contract writes, and notify r
     run(['notify', 'once'], c),
     /--types names "nonsense", which the contract never writes/,
   );
+});
+
+test('a guardian key is made, kept and signs with no network', async () => {
+  const { c, lines, dir } = context();
+  await run(['guardian', 'new', 'vault'], c);
+  const file = join(dir, 'keys', 'vault.guardian');
+  assert.match(readFileSync(file, 'utf8'), /^[0-9a-f]{64}\n$/);
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  const key = c.loadGuardian('vault');
+  assert.match(lines[0]!, new RegExp(guardianKeyHash(key.publicKey)));
+  await assert.rejects(run(['guardian', 'new', 'vault'], c), /already exists/);
+  await assert.rejects(run(['guardian', 'new', '../x'], c), /not a usable key name/);
+  assert.throws(() => c.loadGuardian('nobody'), /no guardian key named "nobody"/);
+  writeFileSync(join(dir, 'keys', 'broken.guardian'), 'not a key\n');
+  assert.throws(() => c.loadGuardian('broken'), /does not hold a guardian key/);
+
+  // With the number given, signing asks nothing of the network: this context has no server to ask.
+  const sign = async (flags: Record<string, string>, words: string[]) => {
+    const made = new Context(
+      { dir, contract: CONTRACT, json: true, guardian: 'vault', ...flags },
+      {},
+      (line) => lines.push(line),
+    );
+    lines.length = 0;
+    await run(['guardian', 'sign', ...words], made);
+    return JSON.parse(lines.join('\n')) as { nonce: number; proof: string; contract: string };
+  };
+  const message = (action: GuardianAction, nonce: number, payload: Uint8Array) =>
+    guardianMessage({
+      networkPassphrase: TESTNET.networkPassphrase,
+      contractId: CONTRACT,
+      action,
+      nonce,
+      payload,
+    });
+  const code = 'ab'.repeat(32);
+  const upgrade = await sign({ nonce: '7' }, ['upgrade', code]);
+  assert.equal(upgrade.nonce, 7);
+  const proof = decodeGuardianProof(upgrade.proof);
+  assert.equal(guardianKeyHash(proof.key), guardianKeyHash(key.publicKey));
+  assert.ok(
+    verifyGuardianSignature(
+      proof.key,
+      message(GuardianAction.Upgrade, 7, upgradePayload(code)),
+      proof.signature,
+    ),
+  );
+  assert.ok(
+    !verifyGuardianSignature(
+      proof.key,
+      message(GuardianAction.Upgrade, 8, upgradePayload(code)),
+      proof.signature,
+    ),
+  );
+
+  const admin = 'GBE4RY3K42ERGOBZWMIQVQNT4WCL3MJUGOOATWFOOUHQWIREZ2462YSN';
+  const recover = decodeGuardianProof((await sign({ nonce: '0' }, ['recover', admin])).proof);
+  assert.ok(
+    verifyGuardianSignature(
+      recover.key,
+      message(GuardianAction.Recover, 0, recoverPayload(admin)),
+      recover.signature,
+    ),
+  );
+
+  const removal = decodeGuardianProof((await sign({ nonce: '2' }, ['set', 'none'])).proof);
+  assert.ok(
+    verifyGuardianSignature(
+      removal.key,
+      message(GuardianAction.SetGuardian, 2, setGuardianPayload(null, 0)),
+      removal.signature,
+    ),
+  );
+  const swap = decodeGuardianProof((await sign({ nonce: '2', delay: '50' }, ['set', 'vault'])).proof);
+  assert.ok(
+    verifyGuardianSignature(
+      swap.key,
+      message(GuardianAction.SetGuardian, 2, setGuardianPayload(key.publicKey, 50)),
+      swap.signature,
+    ),
+  );
+
+  // To a file, for the machine that sends.
+  const out = join(dir, 'proof.txt');
+  const made = new Context({ dir, contract: CONTRACT, guardian: 'vault', nonce: '1', out }, {}, (line) =>
+    lines.push(line),
+  );
+  lines.length = 0;
+  await run(['guardian', 'sign', 'upgrade', code], made);
+  assert.match(lines.join('\n'), /signed for replacing the code with abab/);
+  assert.equal(decodeGuardianProof(readFileSync(out, 'utf8')).signature.length, 3309);
+
+  await assert.rejects(sign({ nonce: '1' }, ['upgrade', 'abcd']), /32 bytes/);
+  await assert.rejects(sign({ nonce: '1' }, ['recover', 'nobody']), /neither an address/);
+  await assert.rejects(sign({ nonce: '1' }, ['destroy', 'x']), /usage: berth guardian sign/);
+  await assert.rejects(sign({ nonce: 'x' }, ['upgrade', code]), /--nonce must be a whole number/);
+  await assert.rejects(run(['guardian', 'sign', 'upgrade', code], c), /needs --guardian/);
+  await assert.rejects(run(['guardian', 'dance'], c), /usage: berth guardian/);
+  await assert.rejects(run(['recover', 'dance'], c), /usage: berth recover/);
 });

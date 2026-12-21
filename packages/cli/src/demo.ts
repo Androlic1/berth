@@ -110,7 +110,9 @@ export async function demo(c: Context): Promise<void> {
 
   step('The merchant opens an account');
   const merchant = berth.as(keys.merchant);
-  const account = (await merchant.openAccount()).value;
+  const opened = await merchant.openAccount();
+  const account = opened.value;
+  shown('An account is opened', opened.hash, { kind: 'call', fn: 'open_account' });
   const address = berth.addressOf(account);
   say(`account ${account}, deposit address:`);
   say(address);
@@ -129,18 +131,24 @@ export async function demo(c: Context): Promise<void> {
   say(`balance now: ${xlmOf(await berth.balance(account, xlm))}`);
 
   step('An invoice for 10 XLM, paid in two parts');
-  const invoice = (
-    await merchant.createInvoice({ merchant: account, token: xlm, amount: toUnits('10'), memo: 'order 1001' })
-  ).value;
+  const invoiced = await merchant.createInvoice({
+    merchant: account,
+    token: xlm,
+    amount: toUnits('10'),
+    memo: 'order 1001',
+  });
+  const invoice = invoiced.value;
+  shown('An invoice is created', invoiced.hash, { kind: 'call', fn: 'create_invoice' });
   say(`invoice address:`);
   say(invoice.address);
-  await payToAddress({
+  const part = await payToAddress({
     network,
     signer: keys.customer,
     token: xlm,
     to: invoice.address,
     amount: toUnits('4'),
   });
+  shown('Part of the invoice is paid', part, { kind: 'pay', id: invoice.id.toString(), via: 'w' });
   await attestAll(1);
   let state = (await berth.invoice(invoice.id))!;
   say(`after 4 XLM: ${InvoiceStatus[state.status]}, received ${xlmOf(state.received)}`);
@@ -173,20 +181,22 @@ export async function demo(c: Context): Promise<void> {
   shown('Refund from an invoice', refund.hash, { kind: 'call', fn: 'refund_invoice' });
 
   step('The merchant shares income: 20% of everything that comes in goes to a partner');
-  const partnerAccount = (await berth.as(keys.partner).openAccount()).value;
+  const partnered = await berth.as(keys.partner).openAccount();
+  const partnerAccount = partnered.value;
+  shown('The partner opens an account', partnered.hash, { kind: 'call', fn: 'open_account' });
   const ruled = await merchant.setRule(account, { shares: [{ to: partnerAccount, percent: 20 }] });
   shown('Income rule set', ruled.hash, { kind: 'call', fn: 'set_rule' });
 
   step('An exact invoice for 5 XLM: the customer sends 8, the extra 3 come back by themselves');
-  const exact = (
-    await merchant.createInvoice({
-      merchant: account,
-      token: xlm,
-      amount: toUnits('5'),
-      memo: 'order 1002',
-      refundExcess: true,
-    })
-  ).value;
+  const exacted = await merchant.createInvoice({
+    merchant: account,
+    token: xlm,
+    amount: toUnits('5'),
+    memo: 'order 1002',
+    refundExcess: true,
+  });
+  const exact = exacted.value;
+  shown('An exact invoice is created', exacted.hash, { kind: 'call', fn: 'create_invoice' });
   const merchantBefore = await berth.balance(account, xlm);
   const customerBefore = await tokenBalance(network, xlm, keys.customer.publicKey());
   await payToAddress({ network, signer: keys.customer, token: xlm, to: exact.address, amount: toUnits('8') });
@@ -205,16 +215,16 @@ export async function demo(c: Context): Promise<void> {
   const customer = berth.as(keys.customer);
   const customerAccount = (await customer.openAccount()).value;
   await customer.deposit(customerAccount, xlm, toUnits('10'));
-  const number = (
-    await customer.subscribe({
-      payer: customerAccount,
-      merchant: account,
-      token: xlm,
-      limit: toUnits('2'),
-      periodSeconds: 86_400,
-      maxTotal: toUnits('5'),
-    })
-  ).value;
+  const subscribed = await customer.subscribe({
+    payer: customerAccount,
+    merchant: account,
+    token: xlm,
+    limit: toUnits('2'),
+    periodSeconds: 86_400,
+    maxTotal: toUnits('5'),
+  });
+  const number = subscribed.value;
+  shown('The customer signs a limit', subscribed.hash, { kind: 'call', fn: 'subscribe' });
   say(`subscription ${customerAccount}/${number}`);
   const charged = await merchant.charge(customerAccount, number, toUnits('1.5'));
   say(`the merchant charges 1.5 XLM with no signature from the customer`);
@@ -238,15 +248,15 @@ export async function demo(c: Context): Promise<void> {
 
   step('Billing: a plan of 1 XLM every 15 seconds, charged by a biller that is run four times');
   const price = toUnits('1');
-  const planned = (
-    await customer.subscribe({
-      payer: customerAccount,
-      merchant: account,
-      token: xlm,
-      limit: price,
-      periodSeconds: 15,
-    })
-  ).value;
+  const signedUp = await customer.subscribe({
+    payer: customerAccount,
+    merchant: account,
+    token: xlm,
+    limit: price,
+    periodSeconds: 15,
+  });
+  const planned = signedUp.value;
+  shown('The customer signs up for a plan', signedUp.hash, { kind: 'call', fn: 'subscribe' });
   say(`subscription ${customerAccount}/${planned}: the customer allows 1 XLM every 15 seconds`);
   const hashes: string[] = [];
   const biller = new Biller({
@@ -321,7 +331,8 @@ export async function demo(c: Context): Promise<void> {
     amount: toUnits('1000'),
   };
   const before = await berth.balance(account, xlm);
-  await berth.as(keys['attester-a']).attest(lie);
+  const lied = await berth.as(keys['attester-a']).attest(lie);
+  shown('A false report by one attester', lied.hash, { kind: 'call', fn: 'attest' });
   say(`approvals for the false claim: ${(await berth.approvals(lie)).length} of 2`);
   say(`merchant balance unchanged: ${(await berth.balance(account, xlm)) === before}`);
   try {

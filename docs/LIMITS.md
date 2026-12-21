@@ -157,6 +157,31 @@ What Berth does not do, where it needs trust, and what was measured. The README 
   them, so a wallet that signs contract calls can make them. Tried on testnet on 20 December 2026 with Albedo
   1.3.0: opening an account, a deposit, subscribing, ending the subscription and taking the money out, each
   shown by the wallet with the function it calls. Freighter and xBull were not tried on these two pages.
+- Cost. Creating something costs far more than using it, because the network charges rent for every new
+  entry and the contract pays for 30 to 60 days of it at once: on testnet on 21 December 2026, about 0.18 XLM to
+  open an account, 0.35 to create an invoice and 0.44 to sign a subscription limit, against about 0.001 for a
+  charge or a withdrawal (the README has the table, written from the reference deployment's own transactions).
+  An invoice that lives for an hour pays for the same weeks of storage as one that is kept. A shorter first
+  lifetime for invoices would make them cheaper and is not done: an entry that outlives its paid time is
+  archived, and the audit and the receipts read invoices long after they are paid. Mainnet's rates are its
+  own; nothing here was measured there.
+- The guardian key. It guards two things: replacing the code, and replacing or removing itself. Pausing,
+  settings, the attester list, rejecting a claim and handing the role over stay with the admin key alone, so a
+  thief with the admin key can still pause the contract or name its own attesters until the guardian has put a
+  new admin in; what it cannot do is change the code. The guardian key alone can take the admin role after its
+  delay, and the admin key cannot stop that by itself: ending a recovery takes both keys (replacing the guardian
+  key ends it). An owner who has lost the admin key and whose guardian key is stolen has lost the contract. A
+  guardian key that is lost cannot be replaced, and the code then stays as it is for good, which is the point of
+  the key and also its price; keep a copy. The contract keeps the hash of the key, so `set_guardian` cannot check
+  that the hash names a key anybody holds: the command line and the SDK work the hash out from the key, a caller
+  who passes a hash by hand can lock the code with a typing mistake. A signature that does not verify stops the
+  transaction inside the ledger's own check, which reports a host error and not one of the contract's numbers;
+  the SDK says so in words. ML-DSA-65 is a standard (FIPS 204) and is believed to resist quantum computers; that
+  is the state of knowledge, not a proof. The admin's own signature is still an ordinary one, so the guardian
+  protects the code and the admin role against a broken admin key, not the admin's day-to-day powers.
+- The payment on the landing page uses the reference deployment, which is open to everyone on testnet: each
+  visitor's browser makes a key, asks the public faucet to fund it and opens an account there. It shows the
+  contract working; it is not a service, and a testnet reset or a faucet that is down stops it.
 - The demo shop page (`#/shop`) is a demonstration of the checkout, not a shop: the merchant's test key is in
   the visitor's browser, which is what lets a static page create invoices. `examples/shop` is the same flow
   with the key on a server, where it belongs.

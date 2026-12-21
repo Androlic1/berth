@@ -51,8 +51,11 @@ npm run berth -- account show 1
 npm run berth -- help
 ```
 
-To act as one of the demo's keys, add `--as demo-merchant`, `--as demo-customer`, `--as demo-admin`,
-`--as demo-attester-a`, `--as demo-attester-b` or `--as demo-partner`. For example:
+To act as one of the demo's keys, add `--as demo-merchant`, `--as demo-customer`, `--as demo-new-admin`,
+`--as demo-attester-a`, `--as demo-attester-b` or `--as demo-partner`. The demo ends with the admin role moved
+from `demo-admin` to `demo-new-admin` by the guardian key, so `demo-admin` is refused from then on. The guardian
+key it made is `demo-guardian`: `npm run berth -- guardian show`, and
+`npm run berth -- upgrade --as demo-new-admin --guardian demo-guardian` replaces the code with both signatures. For example:
 
 ```
 npm run berth -- invoice create --merchant 1 --amount 5 --memo test --as demo-merchant
@@ -123,7 +126,7 @@ makes its own keys and deploys its own contract.
 
 To check it without a person, `npm run web:e2e` drives the pages in a browser with Playwright, which is not a
 dependency of this repository (the first lines of `scripts/web-lib.mjs` have the command that installs it). It
-builds the site, then runs four scripts, each of which can be run alone once the site is built and prints
+builds the site, then runs six scripts, each of which can be run alone once the site is built and prints
 `PASSED`:
 
 - `scripts/web-walkthrough.mjs`: the sandbox through the whole flow, in XLM and in its test USDC
@@ -131,6 +134,10 @@ builds the site, then runs four scripts, each of which can be run alone once the
 - `scripts/web-subscribe.mjs`: a subscribe link and the customer's account page, with the sandbox's customer key
   signing in place of a wallet
 - `scripts/web-billing.mjs`: a biller left running in the page across a period and a reload
+- `scripts/web-guardian.mjs`: the guardian key in the sandbox: a takeover refused, an upgrade with both
+  signatures, a recovery through its delay
+- `scripts/web-live.mjs`: the landing page reading the reference deployment, and a payment into it with no
+  sandbox
 
 Four pages work without the sandbox, for any Berth contract on testnet: `#/audit/<contract id>`,
 `#/pay/<W address>`, `#/subscribe/<merchant W address>?price=..&every=..` and `#/account/<W address>`. For
@@ -142,8 +149,8 @@ example http://localhost:5173/#/audit/ followed by the contract id from the READ
 ## Tests
 
 ```
-npm test             # SDK, attester, audit, biller, command line, plan links: 209 tests, no network
-cargo test           # contract: 77 tests, about a minute
+npm test             # SDK, attester, audit, biller, command line, plan links: 215 tests, no network
+cargo test           # contract: 90 tests, about a minute
 ```
 
 ## If something fails
@@ -165,5 +172,6 @@ cargo test           # contract: 77 tests, about a minute
   tests read).
 - `npm run format` formats the TypeScript, `cargo fmt` the Rust.
 - To make a run of the demo the reference deployment: `node scripts/reference.mjs .berth/record.json`. It writes
-  `packages/cli/reference.json`, the table in the README and the contract the landing page links to.
+  `packages/cli/reference.json`, the table in the README with the fee each transaction paid (read from Horizon),
+  the two tables on cost and the contract the landing page reads.
 - Never commit anything under `.berth/` or any `*.secret` file.

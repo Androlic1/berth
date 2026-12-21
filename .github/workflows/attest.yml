@@ -1,0 +1,58 @@
+# Runs the attesters of one deployment from GitHub's machines, so that a
+# payment to a W address of that deployment is credited without anybody's
+# computer being on. A payment to a drop address never needs this.
+#
+# It does nothing until the repository is told which deployment and given
+# the attesters' keys (Settings, Secrets and variables, Actions):
+#
+#   variable BERTH_CONTRACT      the contract id, C...
+#   secret   ATTESTER_A_SECRET   the secret key of one attester, S...
+#   secret   ATTESTER_B_SECRET   the secret key of another, if two must agree
+#
+# For the deployment `npm run demo` makes, the keys are in .berth/keys:
+# demo-attester-a.secret and demo-attester-b.secret. They are testnet keys.
+# Never put a key in this file.
+#
+# GitHub starts scheduled workflows late when it is busy, so a credit can
+# take ten minutes or more. An attester that has to be prompt runs as
+# `berth attest run` on a machine of its own.
+name: attest
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: attest
+  cancel-in-progress: false
+
+jobs:
+  attest:
+    if: ${{ vars.BERTH_CONTRACT != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      BERTH_CONTRACT: ${{ vars.BERTH_CONTRACT }}
+      ATTESTER_A_SECRET: ${{ secrets.ATTESTER_A_SECRET }}
+      ATTESTER_B_SECRET: ${{ secrets.ATTESTER_B_SECRET }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      # Each attester reads the ledger for itself and reports what it finds.
+      # A run starts with no memory of the last one, so it reads everything
+      # the RPC still keeps; what is already reported is skipped.
+      - name: First attester
+        if: ${{ env.ATTESTER_A_SECRET != '' }}
+        run: BERTH_SECRET="$ATTESTER_A_SECRET" npm run berth -- attest once --rescan --state "$RUNNER_TEMP/a.json"
+      - name: Second attester
+        if: ${{ env.ATTESTER_B_SECRET != '' }}
+        run: BERTH_SECRET="$ATTESTER_B_SECRET" npm run berth -- attest once --rescan --state "$RUNNER_TEMP/b.json"

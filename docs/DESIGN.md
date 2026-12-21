@@ -352,41 +352,46 @@ first.
 
 ## Errors
 
-| Code | Name                 | Meaning                                                                |
-| ---- | -------------------- | ---------------------------------------------------------------------- |
-| 1    | Paused               | The contract is paused by its admin                                    |
-| 2    | InvalidAmount        | An amount was zero or negative                                         |
-| 3    | InvalidConfig        | Threshold, fee or attester list not acceptable                         |
-| 4    | AccountNotFound      | No account with this id                                                |
-| 5    | InsufficientBalance  | The account does not hold enough                                       |
-| 6    | NotAttester          | The caller is not on the attester list                                 |
-| 7    | ConflictingReceipt   | A different claim was already accepted for this event                  |
-| 8    | ClaimRejected        | The claim was vetoed                                                   |
-| 9    | NotBacked            | Crediting would make liabilities exceed holdings                       |
-| 10   | ReceiptNotFound      | No receipt for this event                                              |
-| 11   | ReceiptNotPending    | The receipt is not in the challenge window                             |
-| 12   | NotMature            | The challenge window has not passed                                    |
-| 13   | InvoiceNotFound      | No invoice with this id                                                |
-| 14   | InvoiceOpen          | The invoice is open, its escrow cannot be moved                        |
-| 15   | InvoiceClosed        | The invoice is not open                                                |
-| 16   | InsufficientEscrow   | The invoice does not hold that much                                    |
-| 17   | AllowanceExceeded    | The allowance is missing, expired or too small                         |
-| 18   | RegistrationClosed   | Reserved, not returned: a closed deployment asks for the admin's key   |
-| 19   | NoPendingAdmin       | No admin handover is waiting                                           |
-| 20   | EventFromFuture      | The claim names a ledger that has not closed                           |
-| 21   | InvalidId            | An account id was given where an invoice id is needed, or the reverse  |
-| 22   | InvalidExpiry        | The invoice expiry is not in the future                                |
-| 23   | WrongToken           | The invoice is denominated in a different token                        |
-| 24   | ClaimNotRejected     | Nothing to reinstate                                                   |
-| 25   | OutOfIds             | The account limit or the account's invoice numbers are used up         |
-| 26   | InvalidRule          | Shares over 100%, to itself, to an invoice, repeated, or an empty rule |
-| 27   | SubscriptionNotFound | No subscription with this number under this account                    |
-| 28   | SubscriptionEnded    | Cancelled, expired, or the paying account changed owner                |
-| 29   | LimitExceeded        | The charge is above what is left of the period limit or the total      |
-| 30   | NotParty             | The caller owns neither the paying nor the merchant account            |
-| 31   | DropsNotEnabled      | The admin has not named the drop code yet                              |
-| 32   | NothingToCollect     | Nothing is waiting at this drop address                                |
-| 33   | DropsAlreadyEnabled  | The drop code is set and cannot be changed                             |
+| Code | Name                    | Meaning                                                                |
+| ---- | ----------------------- | ---------------------------------------------------------------------- |
+| 1    | Paused                  | The contract is paused by its admin                                    |
+| 2    | InvalidAmount           | An amount was zero or negative                                         |
+| 3    | InvalidConfig           | Threshold, fee or attester list not acceptable                         |
+| 4    | AccountNotFound         | No account with this id                                                |
+| 5    | InsufficientBalance     | The account does not hold enough                                       |
+| 6    | NotAttester             | The caller is not on the attester list                                 |
+| 7    | ConflictingReceipt      | A different claim was already accepted for this event                  |
+| 8    | ClaimRejected           | The claim was vetoed                                                   |
+| 9    | NotBacked               | Crediting would make liabilities exceed holdings                       |
+| 10   | ReceiptNotFound         | No receipt for this event                                              |
+| 11   | ReceiptNotPending       | The receipt is not in the challenge window                             |
+| 12   | NotMature               | The challenge window has not passed                                    |
+| 13   | InvoiceNotFound         | No invoice with this id                                                |
+| 14   | InvoiceOpen             | The invoice is open, its escrow cannot be moved                        |
+| 15   | InvoiceClosed           | The invoice is not open                                                |
+| 16   | InsufficientEscrow      | The invoice does not hold that much                                    |
+| 17   | AllowanceExceeded       | The allowance is missing, expired or too small                         |
+| 18   | RegistrationClosed      | Reserved, not returned: a closed deployment asks for the admin's key   |
+| 19   | NoPendingAdmin          | No admin handover is waiting                                           |
+| 20   | EventFromFuture         | The claim names a ledger that has not closed                           |
+| 21   | InvalidId               | An account id was given where an invoice id is needed, or the reverse  |
+| 22   | InvalidExpiry           | The invoice expiry is not in the future                                |
+| 23   | WrongToken              | The invoice is denominated in a different token                        |
+| 24   | ClaimNotRejected        | Nothing to reinstate                                                   |
+| 25   | OutOfIds                | The account limit or the account's invoice numbers are used up         |
+| 26   | InvalidRule             | Shares over 100%, to itself, to an invoice, repeated, or an empty rule |
+| 27   | SubscriptionNotFound    | No subscription with this number under this account                    |
+| 28   | SubscriptionEnded       | Cancelled, expired, or the paying account changed owner                |
+| 29   | LimitExceeded           | The charge is above what is left of the period limit or the total      |
+| 30   | NotParty                | The caller owns neither the paying nor the merchant account            |
+| 31   | DropsNotEnabled         | The admin has not named the drop code yet                              |
+| 32   | NothingToCollect        | Nothing is waiting at this drop address                                |
+| 33   | DropsAlreadyEnabled     | The drop code is set and cannot be changed                             |
+| 34   | GuardianNotSet          | A recovery was asked for and no guardian key is set                    |
+| 35   | GuardianSignatureNeeded | A guardian key is set, and the call came without its proof             |
+| 36   | NoRecovery              | No recovery is under way                                               |
+| 37   | RecoveryNotReady        | The recovery's delay has not passed                                    |
+| 38   | WrongGuardianKey        | The key that came with a signature is not the guardian key             |
 
 ## Events
 
@@ -397,7 +402,46 @@ Every state change publishes a typed event; the first topic is its name in snake
 `transferred`, `approved`, `invoice_created`, `invoice_payment`, `invoice_paid`, `invoice_closed`,
 `invoice_refunded`, `invoice_swept`, `invoice_returned`, `rule_set`, `rule_cleared`, `forwarded`,
 `forward_failed`, `subscribed`, `subscription_charged`, `subscription_cancelled`, `config_changed`, `attesters_changed`, `admin_changed`, `paused_changed`,
-`upgraded`.
+`upgraded`, `guardian_changed`, `recovery_started`.
+
+## The guardian key
+
+The admin is one address with an ordinary signature, and `upgrade` lets it replace all the code. Two things can
+go wrong with one key: it is stolen, or the scheme it signs with is broken. The guardian key is a second key of
+another kind, ML-DSA-65, which Protocol 30 lets a contract verify with a host function
+(`crypto().ml_dsa_65_verify`).
+
+What it is asked for. `upgrade` and `set_guardian` need the admin's authorisation and, once a guardian is set,
+the guardian's proof as well. `start_recovery` needs only the guardian's proof and no authorisation at all, so
+that an owner without the admin key, and without any funded account of their own, can still have it sent.
+`finish_recovery` needs nothing: the delay is the check. Everything else the admin does is unchanged.
+
+What it signs. Not a transaction: a message of
+`"berth guardian v1"`, the network id, the contract's address as XDR, one byte for the action (1 upgrade, 2 set
+guardian, 3 recover), a 32-bit number that counts the guardian's signatures on this contract, and the thing
+itself (the code hash; the hash of the next key, or zeros, and the delay; the new admin's address as XDR). The
+ML-DSA context string is `berth`. Each accepted signature moves the number on, so none can be used twice, and a
+rejected one moves nothing because the call fails as a whole. The SDK builds the same bytes
+(`guardianMessage`), and one fixed vector is asserted on both sides, in `test.rs` and in `guardian.test.ts`;
+`guardian_message` on the contract gives them too, for a signer who wants to compare.
+
+What is stored. `Guardian { key_hash, delay_ledgers }` in instance storage, 36 bytes, with the counter and a
+pending `Recovery { new_admin, ready_ledger }` beside it. The first version stored the 1,952-byte key in an
+entry of its own, and setting it cost 1.6 XLM on testnet, nearly all of it rent. Now a call that needs the
+guardian carries `GuardianProof { key, signature }`, the contract compares the SHA-256 of the key with the hash
+it keeps (`WrongGuardianKey` if they differ) and only then verifies. Setting a guardian costs about 0.012 XLM,
+nothing has a lifetime of its own to extend, and the key is not on the ledger until its first use. All zeros is
+how "no key" is written in the message and in the `guardian_changed` event, so it is refused as a hash.
+
+Who can stop what. A thief with the admin key cannot upgrade and cannot remove the guardian. A thief with the
+guardian key can only start a recovery, which waits `delay_ledgers` (at most thirty days) and is public as an
+event from its first ledger; the owner, holding both keys, replaces the guardian key, and that clears the
+recovery. The admin alone cannot cancel a recovery, by design: the case the guardian exists for is an admin key
+in the wrong hands. A recovery that finishes also clears a handover that was waiting, so an address proposed by
+the old admin cannot take the role back.
+
+A verification that fails traps in the host; there is no error number to return. The SDK turns that into
+`GuardianSignatureError`.
 
 ## The attester
 

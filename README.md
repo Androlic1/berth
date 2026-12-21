@@ -26,6 +26,46 @@ The same contract serves an exchange or a custodian that wants a deposit address
 a marketplace that shares income with partners in the transaction that credits it, and an API that is paid per
 call inside a budget.
 
+### What it costs
+
+The usual way to give every customer an address of their own on Stellar is an account for each. An account must
+hold a minimum balance for as long as it exists, more for every token it can hold, and it has a key that somebody
+has to keep. A Berth account is a number in one contract. It is not free either: the network charges for every
+new entry a contract stores, and that charge is most of each fee below.
+
+Every fee in these tables is what a transaction of the reference deployment paid on testnet. Each of those
+transactions is in the list under [On testnet](#on-testnet) with a link to the explorer, and
+`node scripts/reference.mjs` writes the tables from them.
+
+<!-- costs:start -->
+
+| For 10,000 customers        | A Stellar account for each                                                                             | Berth                                                                                                           |
+| --------------------------- | ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
+| To have the addresses       | 10,000 XLM set aside, 1 XLM minimum balance each, returned only when an account is closed with its key | 1,755 XLM paid once, 0.1755456 for each account opened, most of it the network's charge for storing a new entry |
+| To hold USDC as well        | 5,000 XLM more, 0.5 XLM for each trustline                                                             | nothing more: the contract holds the token, an account is a number                                              |
+| Keys to keep safe           | 10,000                                                                                                 | none: an address is the contract and the id                                                                     |
+| Sweeping the money together | a transaction from each account                                                                        | none: one contract holds it, and each balance is a number in it                                                 |
+
+| What happens                                          | Who pays the network | Fee, XLM  |
+| ----------------------------------------------------- | -------------------- | --------- |
+| A customer pays a deposit address                     | the customer         | 0.0006496 |
+| An attester reports a deposit                         | the attester         | 0.0019504 |
+| A payment to a drop address is collected, no attester | whoever collects     | 0.1418701 |
+| A merchant creates an invoice                         | the merchant         | 0.3474144 |
+| A customer signs a subscription limit, once           | the customer         | 0.442623  |
+| A period of a subscription is charged                 | the merchant         | 0.0012935 |
+| A merchant withdraws                                  | the merchant         | 0.0010815 |
+| A guardian key is set, once                           | the operator         | 0.0494952 |
+
+<!-- costs:end -->
+
+Three things to read with them. The fees are testnet's on the day they were measured; mainnet charges by the same
+rules at rates its validators set, so take them as the size of the thing and not as a quote. A charge, a
+withdrawal or a report costs a hundredth of what creating something does, because nothing new is stored. And
+the dearest lines are paid once: an account is opened once, a limit is signed once. What that buys is storage
+ahead of time: the contract keeps every entry it writes alive for the next 30 to 60 days and extends it whenever
+it is used, and the network charges for that time when the entry is written.
+
 ## Try it
 
 Three ways, from the quickest. None needs a key, an account or a secret: every demo makes its own keys and funds
@@ -53,13 +93,14 @@ says about how a state came about, follow in square brackets as the record's own
 npm run demo
 ```
 
-This makes six keys of its own (a later run uses them again), deploys a new Berth with two attesters, and runs everything once: a customer pays a
-deposit address with an ordinary transfer, both attesters report it, an invoice is paid in two parts and settles
+This makes seven keys of its own (a later run uses them again), deploys a new Berth with two attesters, and runs
+everything once: a customer pays a deposit address with an ordinary transfer, both attesters report it, an invoice is paid in two parts and settles
 with a fee, a mistaken extra payment is held apart and refunded, the merchant starts sharing 20% of its income
 with a partner, an exact invoice returns an overpayment by itself, a subscription is charged inside the
 customer's limit and refused above it, a plan is billed once per period by a biller that is run four times, an
 invoice is paid through its drop address and collected by a bystander with no attester involved, one attester
-lies and gets nowhere, the merchant withdraws, and the books are audited against the ledger. Every step prints
+lies and gets nowhere, the merchant withdraws, a guardian key is set and the admin key is then treated as stolen
+(it cannot replace the code, and the guardian puts a new admin in), and the books are audited against the ledger. Every step prints
 its transaction hash with an explorer link. The audit at its end prints `OK: nothing contradicts the ledger`, and
 `npm run berth -- verify .berth/record.json` then checks that run the same way `npm run verify` checks the
 reference deployment.
@@ -70,7 +111,13 @@ reference deployment.
 npm run web
 ```
 
-Open the address it prints (http://localhost:5173). Two things to do there:
+Open the address it prints (http://localhost:5173). The first page reads the reference deployment the moment it
+opens: how many accounts it has, what it holds and what it owes. Three things to do there:
+
+- **Pay into the live contract, about 25 seconds.** One button makes a test key in the browser, opens an account
+  of your own on the reference deployment and pays 5 test XLM into it through a drop address: four transactions,
+  each with a link to the explorer, no wallet and no sandbox. The account's public page and the public audit of
+  the contract then show the payment.
 
 - **Buy something in the demo shop.** Three products, a button, and about half a minute while the page makes
   its own keys and deploys its own copy of the contract. Every order is an exact invoice with an address of its
@@ -104,7 +151,10 @@ that code again right before the wallet is asked; for anything else it says so a
 
 The app is a static site: `npm run web:build` writes it to `apps/web/dist`, and any static host serves it. It
 needs no server and no key of its own. For GitHub Pages the repository carries a workflow, `pages`, that builds
-and publishes it when started by hand, once Pages is switched on with "GitHub Actions" as its source.
+and publishes it when started by hand, once Pages is switched on with "GitHub Actions" as its source. A second
+workflow, `attest`, runs the attesters of one deployment on a schedule, once the repository is given that
+deployment's contract id and the attesters' keys as secrets; payments to its `W...` addresses are then credited
+with nobody's computer on.
 
 A three-minute walk through the shop, a subscription from link to charge to its end, a lying attester
 and the audit, recorded from the app running on testnet, is in [docs/demo.mp4](docs/demo.mp4).
@@ -122,16 +172,17 @@ npm run berth -- audit
 
 Everything in this table runs on testnet today. The middle column is the command that shows it.
 
-| What                                                                                        | Confirm it with                                                 | Takes      |
-| ------------------------------------------------------------------------------------------- | --------------------------------------------------------------- | ---------- |
-| The contract on testnet is the code in this repository, and the transactions below happened | `npm run verify`                                                | 30 seconds |
-| The whole flow works on a fresh deployment, from the first key to the audit                 | `npm run demo`                                                  | 4 minutes  |
-| The contract's rules, among them that the books always balance                              | `cargo test`                                                    | 1 minute   |
-| The SDK, the attester, the audit, the notifier, the biller and the command line             | `npm test`                                                      | 1 minute   |
-| A period is charged once, even by six billers at the same instant; short accounts, notices  | `npm run billing:test`                                          | 5 minutes  |
-| Nothing is lost or doubled when many pay, report and collect at once                        | `npm run load`                                                  | 10 minutes |
-| A shop that is paid by `W...` and by drop address and confirms orders by signed notice      | `node examples/shop/e2e.mjs`                                    | 2 minutes  |
-| The browser app: sandbox, shop, a subscribe link, the account page, billing                 | `npm run web:e2e` (needs Playwright, see `scripts/web-lib.mjs`) | 30 minutes |
+| What                                                                                                          | Confirm it with                                                 | Takes      |
+| ------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- | ---------- |
+| The contract on testnet is the code in this repository, and the transactions below happened                   | `npm run verify`                                                | 30 seconds |
+| The whole flow works on a fresh deployment, from the first key to the audit                                   | `npm run demo`                                                  | 4 minutes  |
+| The contract's rules, among them that the books always balance                                                | `cargo test`                                                    | 1 minute   |
+| The SDK, the attester, the audit, the notifier, the biller and the command line                               | `npm test`                                                      | 1 minute   |
+| A period is charged once, even by six billers at the same instant; short accounts, notices                    | `npm run billing:test`                                          | 5 minutes  |
+| Nothing is lost or doubled when many pay, report and collect at once                                          | `npm run load`                                                  | 10 minutes |
+| A shop that is paid by `W...` and by drop address and confirms orders by signed notice                        | `node examples/shop/e2e.mjs`                                    | 2 minutes  |
+| The browser app: sandbox, shop, a subscribe link, the account page, billing, the guardian key, a live payment | `npm run web:e2e` (needs Playwright, see `scripts/web-lib.mjs`) | 35 minutes |
+| A stolen admin key cannot replace the code, and a lost one is replaced by the guardian key                    | `npm run demo`, its last step but one; `cargo test guardian`    | 4 minutes  |
 
 Not finished, and not claimed: the contract has not been audited and is not on mainnet; attesters are a program
 anyone can run, not a network that exists today; on the subscribe and account pages only one wallet (Albedo) has
@@ -144,24 +195,33 @@ to the explorer:
 
 <!-- reference:start -->
 
-| What                           | Value                                                                                                                                                                             |
-| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Contract                       | [`CA4E3SYZLV42JDMHJNUFJDWC7KPUEAJA5HIUM6ZOJJSTVQQTMUACI7PS`](https://stellar.expert/explorer/testnet/contract/CA4E3SYZLV42JDMHJNUFJDWC7KPUEAJA5HIUM6ZOJJSTVQQTMUACI7PS)           |
-| Code hash                      | `5bd365b0574112743e625642927afc934a87758d4cb77398fcdef8809c7e4a6a`                                                                                                                |
-| Code hash of a drop            | `38b3ffc7d9364e9c2874f56ee33b83ee3c42794e9967d75c821a1c733e22f1bc`                                                                                                                |
-| Deployment                     | [`e6420bc32f75f8f34c446d47bf0b867c70c79f636ba3de31d3a153786dd1fbc9`](https://stellar.expert/explorer/testnet/tx/e6420bc32f75f8f34c446d47bf0b867c70c79f636ba3de31d3a153786dd1fbc9) |
-| Payment to a W address         | [`fa97e93d0382e00a872154796ea76baa309d9807f3f5bb70ccaa526e38d0fecb`](https://stellar.expert/explorer/testnet/tx/fa97e93d0382e00a872154796ea76baa309d9807f3f5bb70ccaa526e38d0fecb) |
-| Refund from an invoice         | [`a487b811aee0b9b494ec5bb257d6f38e8230b310bdc9d8a3eb9687551db61b56`](https://stellar.expert/explorer/testnet/tx/a487b811aee0b9b494ec5bb257d6f38e8230b310bdc9d8a3eb9687551db61b56) |
-| Income rule set                | [`ac6a504f885ac072d03922366e9890a1a60aa9b0fc0e71401c956649c439bf23`](https://stellar.expert/explorer/testnet/tx/ac6a504f885ac072d03922366e9890a1a60aa9b0fc0e71401c956649c439bf23) |
-| Subscription charge            | [`a753a45819607b97b7111bf40144b6de369ac251b13e79fd4fa8d57f083179b0`](https://stellar.expert/explorer/testnet/tx/a753a45819607b97b7111bf40144b6de369ac251b13e79fd4fa8d57f083179b0) |
-| Billing, first period          | [`333e5eed087db87d95c42de84ea4c4e37b74afd3466d025fe06d3cc8299e7ef1`](https://stellar.expert/explorer/testnet/tx/333e5eed087db87d95c42de84ea4c4e37b74afd3466d025fe06d3cc8299e7ef1) |
-| Billing, next period           | [`a0ec55bedc49c89c5edb80c4b036d8c3844f12f7ebd2b4b7f96748e4f7d3a671`](https://stellar.expert/explorer/testnet/tx/a0ec55bedc49c89c5edb80c4b036d8c3844f12f7ebd2b4b7f96748e4f7d3a671) |
-| Payment to a drop address      | [`e46de5a8d46059be1b13e9ab750d78afc9011ed333d48891c5d3074b5b4c5217`](https://stellar.expert/explorer/testnet/tx/e46de5a8d46059be1b13e9ab750d78afc9011ed333d48891c5d3074b5b4c5217) |
-| Its collection by a bystander  | [`50aba93eb7b7b4f758cf5d12d32b5957a44604104430b1700df18b5f9748490d`](https://stellar.expert/explorer/testnet/tx/50aba93eb7b7b4f758cf5d12d32b5957a44604104430b1700df18b5f9748490d) |
-| Withdrawal                     | [`e50782372ed41cd9294f06a101db16d51caf1633240c9cdbe65136d7836a49b1`](https://stellar.expert/explorer/testnet/tx/e50782372ed41cd9294f06a101db16d51caf1633240c9cdbe65136d7836a49b1) |
-| The guardian key is set        | [`497ae962ba218950cce9ed2b052b0a17eea968e96df0795ccd2d0c9c438b013a`](https://stellar.expert/explorer/testnet/tx/497ae962ba218950cce9ed2b052b0a17eea968e96df0795ccd2d0c9c438b013a) |
-| The guardian starts a recovery | [`22fa315b21875bea3b110c53ecead63014ac7314a8715a8fb30e992061805f47`](https://stellar.expert/explorer/testnet/tx/22fa315b21875bea3b110c53ecead63014ac7314a8715a8fb30e992061805f47) |
-| The recovery is finished       | [`bbe2e9794c714d30738f62b0e202ce0a23ff3731a5c4415f49aa41795daaf5e2`](https://stellar.expert/explorer/testnet/tx/bbe2e9794c714d30738f62b0e202ce0a23ff3731a5c4415f49aa41795daaf5e2) |
+| What                             | Value                                                                                                                                                                             | Fee paid, XLM |
+| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
+| Contract                         | [`CBGPIUOT6RNBVLXU7PQJP7GMBGYQZNQUX44744AM6LMIV6YKQGWTRDSD`](https://stellar.expert/explorer/testnet/contract/CBGPIUOT6RNBVLXU7PQJP7GMBGYQZNQUX44744AM6LMIV6YKQGWTRDSD)           |               |
+| Code hash                        | `6017b636f9482db8f24a28926107be6c02e72ca74bacd5e4747aed68a823a373`                                                                                                                |               |
+| Code hash of a drop              | `38b3ffc7d9364e9c2874f56ee33b83ee3c42794e9967d75c821a1c733e22f1bc`                                                                                                                |               |
+| Deployment                       | [`a58ee3c4af8a03b574544cf2091a039a8b5789aa47aa1cebdf0af15c8cba0b8c`](https://stellar.expert/explorer/testnet/tx/a58ee3c4af8a03b574544cf2091a039a8b5789aa47aa1cebdf0af15c8cba0b8c) | 0.0489706     |
+| An account is opened             | [`32cface85e59db297d32a466b2bb87cce3e5b81193605ed862cd7f960568a584`](https://stellar.expert/explorer/testnet/tx/32cface85e59db297d32a466b2bb87cce3e5b81193605ed862cd7f960568a584) | 0.3712886     |
+| Payment to a W address           | [`1f79c133852c4e55df2acf7fa8b140e7b75c78ab823d3c885febeacddc7f5f20`](https://stellar.expert/explorer/testnet/tx/1f79c133852c4e55df2acf7fa8b140e7b75c78ab823d3c885febeacddc7f5f20) | 0.0866709     |
+| An invoice is created            | [`55e8db80a189d0e1099eb8d439e657a078079ed8f0c894274e9a2b41e5d5d037`](https://stellar.expert/explorer/testnet/tx/55e8db80a189d0e1099eb8d439e657a078079ed8f0c894274e9a2b41e5d5d037) | 0.4334349     |
+| Part of the invoice is paid      | [`e7b49d96e7b1ea6e307fe98dfafaa1d6dc6489215ded9820b1c385042803568c`](https://stellar.expert/explorer/testnet/tx/e7b49d96e7b1ea6e307fe98dfafaa1d6dc6489215ded9820b1c385042803568c) | 0.0006496     |
+| Refund from an invoice           | [`434172dc2613c6df1de870f8fc97d3a633e342493b0fe2127bf1e52c718e7108`](https://stellar.expert/explorer/testnet/tx/434172dc2613c6df1de870f8fc97d3a633e342493b0fe2127bf1e52c718e7108) | 0.0010661     |
+| The partner opens an account     | [`434ca508ab2e3bd0aeb3351c9cfd12027dc53c862871aaa52d566986219a81e8`](https://stellar.expert/explorer/testnet/tx/434ca508ab2e3bd0aeb3351c9cfd12027dc53c862871aaa52d566986219a81e8) | 0.1755456     |
+| Income rule set                  | [`d997776e41abc228c7856e99a7cbe5119300a178e224989ed019d0a3f11606a9`](https://stellar.expert/explorer/testnet/tx/d997776e41abc228c7856e99a7cbe5119300a178e224989ed019d0a3f11606a9) | 0.1601142     |
+| An exact invoice is created      | [`03345c3498d2d93fec535774fe3b88ce446424c749464a67e2c7e33dde16aec0`](https://stellar.expert/explorer/testnet/tx/03345c3498d2d93fec535774fe3b88ce446424c749464a67e2c7e33dde16aec0) | 0.3474144     |
+| The customer signs a limit       | [`9b018ab990d40ed4e89fae972ddd754e4e1733d3eb9c0886ecb4f5bd27f78d8b`](https://stellar.expert/explorer/testnet/tx/9b018ab990d40ed4e89fae972ddd754e4e1733d3eb9c0886ecb4f5bd27f78d8b) | 0.5317112     |
+| Subscription charge              | [`e93b8f86a5459695b53d67f133c223f75aacd1c0ee190afc247ae0f443b04a97`](https://stellar.expert/explorer/testnet/tx/e93b8f86a5459695b53d67f133c223f75aacd1c0ee190afc247ae0f443b04a97) | 0.0012935     |
+| The customer signs up for a plan | [`22fb95166d2bae3047c550579e06f5798019eed449996cf073154fd3466f1ad4`](https://stellar.expert/explorer/testnet/tx/22fb95166d2bae3047c550579e06f5798019eed449996cf073154fd3466f1ad4) | 0.442623      |
+| Billing, first period            | [`f9fdc8cd220e0d41041c74f50b97836212557771f39f493e1764d4d168d078da`](https://stellar.expert/explorer/testnet/tx/f9fdc8cd220e0d41041c74f50b97836212557771f39f493e1764d4d168d078da) | 0.0012935     |
+| Billing, next period             | [`2e79d29433d56e481d16115f584859d980b8ecbe867ff2caf7f610abf7234a19`](https://stellar.expert/explorer/testnet/tx/2e79d29433d56e481d16115f584859d980b8ecbe867ff2caf7f610abf7234a19) | 0.0012935     |
+| Payment to a drop address        | [`8391fbc30af08c1897d51148900d283d077a31156737c42630eef0d11e8500c7`](https://stellar.expert/explorer/testnet/tx/8391fbc30af08c1897d51148900d283d077a31156737c42630eef0d11e8500c7) | 0.0866524     |
+| Its collection by a bystander    | [`6c74e7b4ea30778597873c7608966e9ca826db20706ab0bb0bcdeb4679101b20`](https://stellar.expert/explorer/testnet/tx/6c74e7b4ea30778597873c7608966e9ca826db20706ab0bb0bcdeb4679101b20) | 0.1418701     |
+| A false report by one attester   | [`889c3da1494805b5347b262bc1b7aca4ffc3860f6815005e80d1debaabc5f541`](https://stellar.expert/explorer/testnet/tx/889c3da1494805b5347b262bc1b7aca4ffc3860f6815005e80d1debaabc5f541) | 0.0019504     |
+| Withdrawal                       | [`ab94153753b67508dd60e68c745559caa8e656107510c65a7b6a04f83a9a1d2c`](https://stellar.expert/explorer/testnet/tx/ab94153753b67508dd60e68c745559caa8e656107510c65a7b6a04f83a9a1d2c) | 0.0010815     |
+| The guardian key is set          | [`0c44f233a00a75dcbee23bd07a9669e6215f5aa3534fae5c1f0c9b6d6bae64f2`](https://stellar.expert/explorer/testnet/tx/0c44f233a00a75dcbee23bd07a9669e6215f5aa3534fae5c1f0c9b6d6bae64f2) | 0.0494952     |
+| The guardian starts a recovery   | [`123bba9dc6938a6dbde0b06f8657115f3a53fc4b961d79d2dd2b528a3491a0f3`](https://stellar.expert/explorer/testnet/tx/123bba9dc6938a6dbde0b06f8657115f3a53fc4b961d79d2dd2b528a3491a0f3) | 0.0691345     |
+| The recovery is finished         | [`ce68547efa78502267643b253d85862c7f51c8278e794cea74603f2b6e641ec5`](https://stellar.expert/explorer/testnet/tx/ce68547efa78502267643b253d85862c7f51c8278e794cea74603f2b6e641ec5) | 0.0003748     |
+| Charge by the paid-API server    | [`385bfce46d38d3465a6ff56bd993069f1ff568babd53b39dae07a64c443c8400`](https://stellar.expert/explorer/testnet/tx/385bfce46d38d3465a6ff56bd993069f1ff568babd53b39dae07a64c443c8400) | 0.0012941     |
 
 <!-- reference:end -->
 
@@ -171,8 +231,8 @@ demo left behind and that the contract holds what it owes. The list it checks is
 
 ```
 npm run build
-BERTH_CONTRACT=CA4E3SYZLV42JDMHJNUFJDWC7KPUEAJA5HIUM6ZOJJSTVQQTMUACI7PS npm run berth -- info
-BERTH_CONTRACT=CA4E3SYZLV42JDMHJNUFJDWC7KPUEAJA5HIUM6ZOJJSTVQQTMUACI7PS npm run berth -- audit
+BERTH_CONTRACT=CBGPIUOT6RNBVLXU7PQJP7GMBGYQZNQUX44744AM6LMIV6YKQGWTRDSD npm run berth -- info
+BERTH_CONTRACT=CBGPIUOT6RNBVLXU7PQJP7GMBGYQZNQUX44744AM6LMIV6YKQGWTRDSD npm run berth -- audit
 ```
 
 The code on the ledger is the code in this repository. `berth deploy` uploads the built contract kept in
@@ -180,7 +240,7 @@ The code on the ledger is the code in this repository. `berth deploy` uploads th
 
 ```
 sha256sum packages/cli/wasm/berth.wasm packages/cli/wasm/berth_drop.wasm
-stellar contract fetch --id CA4E3SYZLV42JDMHJNUFJDWC7KPUEAJA5HIUM6ZOJJSTVQQTMUACI7PS --network testnet --out-file onchain.wasm
+stellar contract fetch --id CBGPIUOT6RNBVLXU7PQJP7GMBGYQZNQUX44744AM6LMIV6YKQGWTRDSD --network testnet --out-file onchain.wasm
 sha256sum onchain.wasm
 ```
 
@@ -326,7 +386,8 @@ merchant to accept or refund instead of settling by itself.
 
 The operator (admin) can pause, change settings and attesters, reject a pending claim, reinstate one rejected by
 mistake, hand over the role in two steps, and upgrade the code. The operator cannot move anyone's balance with
-those functions, though an upgrade could change any rule, as with every upgradeable contract.
+those functions, though an upgrade could change any rule, as with every upgradeable contract. That last power is
+what the guardian key below takes away from a single key.
 
 A direct `deposit` involves none of this trust, and neither does a payment to a drop address.
 
@@ -339,6 +400,45 @@ A direct `deposit` involves none of this trust, and neither does a payment to a 
 **Proof of reserves is always on.** What the contract owes in a token is one public number, `liabilities`; what it
 holds is the token's own record of its balance. No function can raise the first above the second, and
 `berth info`, `berth audit` and the audit page show both for any deployment, to anyone.
+
+## The guardian key
+
+One key that can replace the code of a contract that holds everybody's money is the weakest point of any
+upgradeable contract, and that key is an ordinary signing key: the kind a large quantum computer would break.
+Protocol 30 gave contracts a host function that verifies ML-DSA-65 signatures (FIPS 204), which are not known to
+be breakable that way. Berth uses it for a second key over the contract.
+
+```
+npm run berth -- guardian new vault                      # a key in .berth/keys; it needs no account and no XLM
+npm run berth -- guardian set vault --delay 17280 --as admin
+npm run berth -- upgrade --as admin                      # refused: GuardianSignatureNeeded
+npm run berth -- upgrade --as admin --guardian vault     # goes through, signed by both
+```
+
+While a guardian key is set:
+
+- **The code changes only with both signatures.** `upgrade` needs the admin's signature and the guardian's. A
+  thief with the admin key cannot put other code in. A thief with the guardian key cannot either: all that key
+  can do alone is start a recovery, which waits out its delay in public.
+- **A lost or stolen admin key is replaced.** The guardian signs for a new admin; anyone sends that
+  (`berth recover start`), and after the delay the guardian was given, anyone completes it (`berth recover
+finish`). The delay is the time the owner has to notice a recovery they did not start; an owner who holds both
+  keys ends one by replacing the guardian key.
+- **The guardian is replaced or removed only with its own signature** beside the admin's.
+
+Three choices in how it is built:
+
+- The guardian key signs a message, never a transaction, and has no account. `berth guardian sign ... --nonce n`
+  makes the signature on a machine that is never online; the text it prints is carried to any machine that sends
+  it with `--proof`. The message names the network, the contract, the action and a number that is used once, so
+  a signature fits one action on one contract, once.
+- The contract keeps 32 bytes, the SHA-256 of the key, not the 1,952 bytes of the key. The key comes with each
+  signature and is checked against the hash. Setting a guardian this way costs about a hundredth of what storing
+  the key did when that was measured (0.012 XLM against 1.6), and the key is not published until it is first used.
+- Everything else about the contract is untouched by it: with no guardian set, `upgrade` works as before.
+
+What it does not do is in [docs/LIMITS.md](docs/LIMITS.md): the admin's other powers stay with the admin key,
+and a guardian key that is lost cannot be replaced, which leaves the code as it is for good.
 
 ## What it can do
 
@@ -402,6 +502,7 @@ Deposits
 Operations
 
 - Pause and resume, two-step admin handover, upgrade
+- A post-quantum guardian key (ML-DSA-65): upgrades need both signatures, and it replaces a lost admin key
 - Typed events for everything that changes
 - Views for every piece of state
 
@@ -563,14 +664,14 @@ scripts             bindings generation, load test, billing test, browser tests,
 ## Tests
 
 ```
-cargo test          77 contract tests, including a randomised solvency invariant
-npm test            209 tests of the SDK, the attester, the audit, the notifier, the biller, the command line and plan links
+cargo test          90 contract tests, including a randomised solvency invariant
+npm test            215 tests of the SDK, the attester, the audit, the notifier, the biller, the command line and plan links
 npm run demo        the whole flow against testnet
 npm run verify      what this README says about the reference deployment, against the network
 npm run billing:test  billing against testnet: the race for a period, short accounts, notices; five minutes
 npm run load        a load test against testnet, about ten minutes (see below)
-npm run web:e2e     the sandbox, the shop, a subscribe link and billing, driven in a browser by Playwright;
-                    about half an hour (scripts/web-lib.mjs says what to install first)
+npm run web:e2e     the sandbox, the shop, a subscribe link, billing, the guardian key and a payment into the
+                    live contract, driven in a browser by Playwright; about 35 minutes (scripts/web-lib.mjs says what to install first)
 ```
 
 `cargo test -- --ignored` runs the randomised invariant from forty more starting points, 28,000 steps in all. It
