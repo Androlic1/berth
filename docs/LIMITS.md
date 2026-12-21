@@ -170,7 +170,9 @@ What Berth does not do, where it needs trust, and what was measured. The README 
   thief with the admin key can still pause the contract or name its own attesters until the guardian has put a
   new admin in; what it cannot do is change the code. The guardian key alone can take the admin role after its
   delay, and the admin key cannot stop that by itself: ending a recovery takes both keys (replacing the guardian
-  key ends it). An owner who has lost the admin key and whose guardian key is stolen has lost the contract. A
+  key ends it). An owner who has lost the admin key and whose guardian key is stolen has lost the contract. A delay
+  of zero makes the guardian key alone as strong as the admin key; the command line sets a day unless told
+  otherwise. A
   guardian key that is lost cannot be replaced, and the code then stays as it is for good, which is the point of
   the key and also its price; keep a copy. The contract keeps the hash of the key, so `set_guardian` cannot check
   that the hash names a key anybody holds: the command line and the SDK work the hash out from the key, a caller

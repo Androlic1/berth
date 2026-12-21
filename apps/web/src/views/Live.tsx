@@ -10,7 +10,7 @@ import {
   tokenBalance,
 } from '@berth/sdk';
 import { REFERENCE_CONTRACT } from '../reference';
-import { KEY, NETWORK, XLM } from '../sandbox';
+import { NETWORK, XLM } from '../sandbox';
 import { Chip, Tx, explain, money, short } from '../ui';
 
 /** What the page reads from the live contract when it opens. Nothing here needs a key. */
@@ -63,7 +63,8 @@ interface Visitor {
   id?: string;
 }
 
-const STORE = `${KEY}.visitor`;
+// Not among the sandbox's own entries: starting or resetting a sandbox leaves the visitor's account alone.
+const STORE = 'berth.visitor.v1';
 
 /** The visitor as last saved; what the page goes by when the browser keeps nothing. */
 let remembered: Visitor | undefined;

@@ -201,6 +201,9 @@ export function Attesters({ sandbox, snap }: ViewProps) {
                 run('rej-forged', 'The false claim was rejected', async () => {
                   try {
                     const hash = await admin(() => sandbox.as('admin').reject(waiting))();
+                    // Rejected for certain: take the button away together with saying so.
+                    sandbox.forgedDone(waiting);
+                    setWaiting(sandbox.forgedWaiting()[0] ?? null);
                     setForged('The false claim was rejected in its challenge window. Nothing was credited.');
                     return hash;
                   } catch (error) {
