@@ -13,9 +13,26 @@ export {
 export type { BerthOptions, Sent, NewInvoice, NewRule, NewSubscription, Billed } from './berth.js';
 export { billingOf, planOf, readBilling } from './billing.js';
 export { buildCall } from './calls.js';
+export {
+  allowOnlyCode,
+  askedBy,
+  codeRunBy,
+  contractCreatedBy,
+  readTransaction,
+  depositNamedBy,
+} from './envelope.js';
+export type { Asked } from './envelope.js';
 export type { OwnerCall } from './calls.js';
 export type { Plan, Billing, BillingState, EndReason, BillingReads, BillingRead } from './billing.js';
-export { deployBerth, enableDrops, codeExists, uploadWasm, latestLedger, DEFAULT_CONFIG } from './deploy.js';
+export {
+  deployBerth,
+  enableDrops,
+  codeExists,
+  contractCodeHash,
+  uploadWasm,
+  latestLedger,
+  DEFAULT_CONFIG,
+} from './deploy.js';
 export {
   scanDeposits,
   scanContractEvents,
@@ -64,6 +81,7 @@ export type { Network } from './networks.js';
 export {
   BerthError,
   WrongSignerError,
+  UnexpectedCodeError,
   TransactionFailedError,
   NotSentError,
   OutcomeUnknownError,
@@ -89,6 +107,7 @@ export {
   assetContractExists,
   assetContractOperation,
   assetInfo,
+  assetNamed,
   assetPaymentOperation,
   addTrustline,
   buildClassicTransaction,

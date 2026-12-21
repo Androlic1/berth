@@ -1,12 +1,17 @@
 import { Buffer } from 'buffer';
 import {
   ReceiptStatus,
+  HOUSE_ACCOUNT,
   claimHash,
+  depositAddress,
+  depositNamedBy,
+  readTransaction,
   scanContractEvents,
   scanDeposits,
   toClaim,
   toEventRef,
   tokenBalanceAt,
+  type Asked,
   type At,
   type Deposit,
   type Berth,
@@ -53,14 +58,66 @@ export interface AuditReport {
   direct: Deposit[];
   /**
    * Receipts the contract accepted in the audited ledgers that match no
-   * deposit seen there. Either the deposit is older than the audit can
-   * see, or attesters credited something that never arrived.
+   * deposit, although the deposit they name would be among the events the
+   * audit read: attesters credited something that never arrived.
    */
-  unexplained: { claimHash: string; id: bigint; token: string; amount: bigint; txHash: string }[];
+  unexplained: UnmatchedReceipt[];
+  /**
+   * Receipts that name a deposit from before the first ledger the RPC
+   * still keeps events of, so there is no event to set them against. Each
+   * was looked up in the ledger's archive instead: `matches` when the
+   * transaction it names is there and is a transfer of that amount of that
+   * token to the address of that id, `unread` when the archive could not
+   * say (it was not reachable, or the transfer was made from inside
+   * another contract's call). One whose transaction turns out to be
+   * something else is not here but among `unexplained`.
+   */
+  beyond: (UnmatchedReceipt & { archive: 'matches' | 'unread' })[];
   books: TokenBooks[];
   /** True when nothing contradicts the ledger. */
   ok: boolean;
   problems: string[];
+}
+
+export interface UnmatchedReceipt {
+  claimHash: string;
+  id: bigint;
+  token: string;
+  amount: bigint;
+  txHash: string;
+}
+
+/**
+ * Sets a transaction from the archive against the receipt that names it as
+ * its deposit. A deposit made by the payer is one call: `transfer` of the
+ * receipt's token, to the address of the receipt's id, of its amount.
+ */
+function compare(
+  transaction: { successful: boolean; asked: Asked[] },
+  receipt: UnmatchedReceipt,
+  contractId: string,
+): 'matches' | 'differs' | 'unread' {
+  // A transaction that failed moved nothing.
+  if (!transaction.successful) return 'differs';
+  const transfers = transaction.asked.filter((one) => one.does === 'call' && one.fn === 'transfer');
+  // Not a transfer made directly: the money may have moved inside another
+  // contract's call, which the transaction itself does not show.
+  if (transfers.length === 0) return 'unread';
+  // A transfer to the contract's plain address is credited to the house account.
+  const targets =
+    receipt.id === HOUSE_ACCOUNT
+      ? [contractId, depositAddress(contractId, receipt.id)]
+      : [depositAddress(contractId, receipt.id)];
+  const has = (args: unknown[], key: string, values: string[]) =>
+    args.some((arg) => values.includes(String((arg as Record<string, unknown> | null)?.[key])));
+  const same = transfers.some(
+    (one) =>
+      one.does === 'call' &&
+      one.contract === receipt.token &&
+      has(one.args, 'address', targets) &&
+      has(one.args, 'i128', [receipt.amount.toString()]),
+  );
+  return same ? 'matches' : 'differs';
 }
 
 /** How many more times the books of a token are read to get both sides from one ledger. */
@@ -87,6 +144,13 @@ export async function audit(options: {
    * liabilities read from that same ledger only.
    */
   balanceOf?: (token: string, holder: string) => Promise<bigint | At<bigint>>;
+  /**
+   * Replaces the lookup of the deposit that the transaction behind a
+   * receipt names, mainly for tests.
+   */
+  depositOf?: (txHash: string) => Promise<{ ledger: number; txHash: string } | undefined>;
+  /** Replaces the lookup of a transaction in the ledger's archive, mainly for tests. */
+  archived?: (txHash: string) => Promise<{ successful: boolean; asked: Asked[] } | undefined>;
 }): Promise<AuditReport> {
   const { berth } = options;
   const rpcUrl = berth.network.rpcUrl;
@@ -133,7 +197,7 @@ export async function audit(options: {
     deposits.push({ deposit, claimHash: hash, verdict });
   }
 
-  const unexplained: AuditReport['unexplained'] = [];
+  const unmatched: UnmatchedReceipt[] = [];
   const seen = new Set<string>();
   for (const event of receipts.decoded) {
     // The receipts were read a moment after the deposits. A receipt from a
@@ -144,7 +208,7 @@ export async function audit(options: {
     if (known.has(hash) || seen.has(hash)) continue;
     seen.add(hash);
     const data = event.data as { id: bigint; token: string; amount: bigint };
-    unexplained.push({
+    unmatched.push({
       claimHash: hash,
       id: data.id,
       token: data.token,
@@ -152,10 +216,45 @@ export async function audit(options: {
       txHash: event.txHash,
     });
   }
-  // A receipt for a deposit older than the events the RPC still has cannot
-  // be checked, so it is reported but only counts as a problem when the
-  // audit saw the contract's whole life.
+  // The RPC keeps about a week of events. A deposit from before that and
+  // its receipt from after it leave a receipt with nothing to set it
+  // against. The transaction that made the receipt names its deposit, so
+  // the audit can tell that case from a credit for a deposit that should
+  // be among the events and is not. What it names is the attesters' word,
+  // so the deposit is then looked up where every transaction is kept.
   const fromLedger = Math.max(startLedger, scan.oldestLedger);
+  const depositOf =
+    options.depositOf ??
+    (async (txHash: string) => {
+      const found = await readTransaction(berth.network, txHash);
+      return found ? depositNamedBy(found.asked, contractId) : undefined;
+    });
+  const archived = options.archived ?? ((txHash: string) => readTransaction(berth.network, txHash));
+  const unexplained: UnmatchedReceipt[] = [];
+  const beyond: AuditReport['beyond'] = [];
+  for (const receipt of unmatched) {
+    let named: { ledger: number; txHash: string } | undefined;
+    if (scan.oldestLedger > startLedger) {
+      try {
+        named = await depositOf(receipt.txHash);
+      } catch {
+        // Not known, so the receipt counts as unexplained.
+      }
+    }
+    if (!named || named.ledger < startLedger || named.ledger >= scan.oldestLedger) {
+      unexplained.push(receipt);
+      continue;
+    }
+    let archive: ReturnType<typeof compare> = 'unread';
+    try {
+      const transaction = await archived(named.txHash);
+      if (transaction) archive = compare(transaction, receipt, contractId);
+    } catch {
+      // The archive could not be asked; the receipt stays not compared.
+    }
+    if (archive === 'differs') unexplained.push(receipt);
+    else beyond.push({ ...receipt, archive });
+  }
   if (unexplained.length > 0) {
     problems.push(
       `${unexplained.length} accepted receipt(s) match no deposit between ledgers ${fromLedger} and ${scan.latestLedger}`,
@@ -196,6 +295,7 @@ export async function audit(options: {
     deposits,
     direct: scan.direct,
     unexplained,
+    beyond,
     books,
     ok: problems.length === 0,
     problems,

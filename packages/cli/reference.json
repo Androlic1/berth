@@ -1,48 +1,97 @@
 {
   "network": "testnet",
-  "contract": "CBPVIC4CQREJDCRXAAKDICQHV7MRYHLOTKJGIBFTCAGSSD2FWQUM5FDN",
+  "contract": "CBKCLCQRHPT3O6Z7QKZCXB3OM77GR5NZP3K6ANOVMR2IEHMDSXU3A3FZ",
   "codeHash": "4e475c8f11e40625b7de96fed6db5e2b7f2d31c89f59c9d9dd61952fe66b87d8",
   "dropCodeHash": "38b3ffc7d9364e9c2874f56ee33b83ee3c42794e9967d75c821a1c733e22f1bc",
   "transactions": [
     {
       "what": "Deployment",
-      "hash": "d853bb4018e829595ab28ec427369788ce5d87863c3eff4c820a45b75111b072"
+      "hash": "80b4b18cd8e140b296cb5330d8bd5d2a2df337f7702cdd56cff6ffb03dfb9cbd",
+      "does": {
+        "kind": "deploy"
+      }
     },
     {
       "what": "Payment to a W address",
-      "hash": "1f47ebaf97760a016e5f9cc082a6dc69db6ae5b1b882e97a5f6edf94af612972"
+      "hash": "fd4fea719a8e9632cca94c470fb8c7d9055b732aa948bb73a78a05f5581cdda3",
+      "does": {
+        "kind": "pay",
+        "id": "1",
+        "via": "w"
+      }
     },
     {
       "what": "Refund from an invoice",
-      "hash": "d8df9fcdb1db959c625848c9791c874e78c835f292f719d6222c8dd76434d6f4"
+      "hash": "bb7a2518dcf7f4e9ef745e3761334ce045789768364759311631a6c2811cf1f9",
+      "does": {
+        "kind": "call",
+        "fn": "refund_invoice"
+      }
     },
     {
       "what": "Income rule set",
-      "hash": "a4cac8939a1fef7169421b3b33ff43c388fb7d13503202aed148720c9cff2a07"
+      "hash": "640f9dec607ee32ac688f50fde798a20a5ef0bac8bb129c21271aa878eb5f7aa",
+      "does": {
+        "kind": "call",
+        "fn": "set_rule"
+      }
     },
     {
       "what": "Subscription charge",
-      "hash": "b6629623d0756ca6e72f4aaaa93f2bcd0a066e3dd1016f8cd46ef2dfcdc1b726"
+      "hash": "a61fbb47104674006893f7bba14bf07715c1704573582557f1bfb4f082317e83",
+      "does": {
+        "kind": "call",
+        "fn": "charge"
+      }
     },
     {
       "what": "Billing, first period",
-      "hash": "e08cbbd7d4d42df2a139f80cace2c6e5f0177c61650122cc3072d7b1b76175c7"
+      "hash": "2d167f8e809ea999e389e02e0d9631d163498f51dfe07532e8ee52a24b3c7611",
+      "does": {
+        "kind": "call",
+        "fn": "charge"
+      }
     },
     {
       "what": "Billing, next period",
-      "hash": "1f4fc96ed57a0c6f5dfe34af4b50c650bc1b270c622b794d19bc8b4718dd7383"
+      "hash": "e150635f20b97ba6e4a884bdbbd726ce81dde9966a04a93f4e04152df9182978",
+      "does": {
+        "kind": "call",
+        "fn": "charge"
+      }
     },
     {
       "what": "Payment to a drop address",
-      "hash": "602b150439342f0c32caab35680fc60c405013c85d201ac0aa12e7f492713b59"
+      "hash": "5512012fd06559744128b34b5da9fc86eea479a7ba25da6e992630fdea1d0980",
+      "does": {
+        "kind": "pay",
+        "id": "9223372041149743107",
+        "via": "drop"
+      }
     },
     {
       "what": "Its collection by a bystander",
-      "hash": "a868526582e9c6e60cc27fe261c1852ca17cb5838d4f6c72fe999409dc34536d"
+      "hash": "3a171042258157dd0f41444a5c442486ed1a8b59bb8f493e5d08c3c46dd652b3",
+      "does": {
+        "kind": "call",
+        "fn": "collect"
+      }
     },
     {
       "what": "Withdrawal",
-      "hash": "e3412036aeb56958ac2d1bb12d7ff6412ac15adfc18f5114e02f8dce0b03caee"
+      "hash": "0c72bd4c6946322519b5ec4e3146de5111c65a931ef9f51947ce4300e2d40f65",
+      "does": {
+        "kind": "call",
+        "fn": "withdraw"
+      }
+    },
+    {
+      "what": "Charge by the paid-API server",
+      "hash": "61d27341e10718a3c035aa762aaf38150253e176a2c9bc4939ffe2ae94866f0f",
+      "does": {
+        "kind": "call",
+        "fn": "charge"
+      }
     }
   ],
   "expect": [
@@ -70,7 +119,7 @@
     {
       "check": "drop",
       "id": "9223372041149743107",
-      "address": "CC6B7FJZOIONG3EDDI4MR2KSLDJSWNF5KHH6DI7FEQROATCYOLUTMC3N",
+      "address": "CBL7BIYJ3YKYXAI2AITA4AC3OQGAPW6KFU4A7E3AFHZCMFNE54VVOH4O",
       "says": "anyone can work it out from the contract id and the invoice id"
     },
     {

@@ -1,7 +1,28 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Account, Keypair, SorobanDataBuilder, TransactionBuilder, rpc, xdr } from '@stellar/stellar-sdk';
-import { Berth, BerthError, TESTNET, buildCall, type OwnerCall } from '../src/index.js';
+import {
+  Account,
+  Address,
+  Keypair,
+  SorobanDataBuilder,
+  TransactionBuilder,
+  rpc,
+  xdr,
+} from '@stellar/stellar-sdk';
+import {
+  Berth,
+  BerthError,
+  NotSentError,
+  TESTNET,
+  UnexpectedCodeError,
+  WrongSignerError,
+  assetContractId,
+  assetNamed,
+  buildCall,
+  invoiceId,
+  nativeToken,
+  type OwnerCall,
+} from '../src/index.js';
 import { BERTH, TOKEN } from './fixtures.js';
 
 const from = Keypair.random().publicKey();
@@ -10,11 +31,18 @@ const from = Keypair.random().publicKey();
 function serverThat(answer: {
   account?: () => Promise<Account>;
   simulate?: (tx: unknown) => Promise<unknown>;
+  /** What the ledger holds under a key that was asked for; nothing unless given. */
+  entries?: () => Promise<{ entries: unknown[] }>;
 }) {
   const proto = rpc.Server.prototype as unknown as Record<string, unknown>;
-  const real = { account: proto.getAccount, simulate: proto.simulateTransaction };
+  const real = {
+    account: proto.getAccount,
+    simulate: proto.simulateTransaction,
+    entries: proto.getLedgerEntries,
+  };
   const simulated: { toXDR(): string }[] = [];
   proto.getAccount = answer.account ?? (async (address: string) => new Account(address, '41'));
+  proto.getLedgerEntries = answer.entries ?? (async () => ({ entries: [] }));
   proto.simulateTransaction = async (tx: { toXDR(): string }) => {
     simulated.push(tx);
     return answer.simulate ? answer.simulate(tx) : ok();
@@ -24,6 +52,7 @@ function serverThat(answer: {
     back: () => {
       proto.getAccount = real.account;
       proto.simulateTransaction = real.simulate;
+      proto.getLedgerEntries = real.entries;
     },
   };
 }
@@ -155,18 +184,118 @@ test('a deposit the token refuses says why in words', async () => {
   }
 });
 
-test('a call signed by somebody who is not the owner is refused in words', async () => {
-  const server = serverThat({
-    simulate: async () => refusal('HostError: Error(Auth, InvalidAction)\n\nEvent log (newest first)'),
+test('a call that needs the signature of another address is not handed to the wallet', async () => {
+  // What a simulation answers when the owner is somebody else: no error,
+  // and an authorisation that the other address would have to sign.
+  const owner = Keypair.random().publicKey();
+  const needsOwner = () => ({
+    ...ok(),
+    result: {
+      retval: xdr.ScVal.scvVoid(),
+      auth: [
+        new xdr.SorobanAuthorizationEntry({
+          credentials: xdr.SorobanCredentials.sorobanCredentialsAddress(
+            new xdr.SorobanAddressCredentials({
+              address: new Address(owner).toScAddress(),
+              nonce: xdr.Int64.fromString('7'),
+              signatureExpirationLedger: 0,
+              signature: xdr.ScVal.scvVoid(),
+            }),
+          ),
+          rootInvocation: new xdr.SorobanAuthorizedInvocation({
+            function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
+              new xdr.InvokeContractArgs({
+                contractAddress: new Address(BERTH).toScAddress(),
+                functionName: 'withdraw',
+                args: [],
+              }),
+            ),
+            subInvocations: [],
+          }),
+        }),
+      ],
+    },
   });
+  const server = serverThat({ simulate: async () => needsOwner() });
   try {
     await assert.rejects(
       buildCall(options, { call: 'withdraw', id: 3n, token: TOKEN, to: from, amount: 1n }),
-      /only the owner of the account can make it/,
+      (error: unknown) => error instanceof WrongSignerError && error.needed.join() === owner,
     );
   } finally {
     server.back();
   }
+});
+
+test('what the token refuses when money is taken out is said in words', async () => {
+  const withdraw: OwnerCall = { call: 'withdraw', id: 3n, token: TOKEN, to: from, amount: 1n };
+  const cases: [string, RegExp][] = [
+    ['6', /receiving address does not exist/],
+    ['11', /receiving address is not authorised/],
+    ['13', /receiving address has no trustline/],
+  ];
+  for (const [code, words] of cases) {
+    const server = serverThat({ simulate: async () => refusal(`HostError: Error(Contract, #${code})`) });
+    try {
+      await assert.rejects(buildCall(options, withdraw), words);
+    } finally {
+      server.back();
+    }
+  }
+  // The contract's own refusal keeps its name.
+  const server = serverThat({ simulate: async () => refusal('HostError: Error(Contract, #5)') });
+  try {
+    await assert.rejects(
+      buildCall(options, withdraw),
+      (error: unknown) => error instanceof BerthError && error.errorName === 'InsufficientBalance',
+    );
+  } finally {
+    server.back();
+  }
+});
+
+test('a deposit into an invoice that is not there is the contract\u2019s refusal, not a missing trustline', async () => {
+  const server = serverThat({ simulate: async () => refusal('HostError: Error(Contract, #13)') });
+  try {
+    await assert.rejects(
+      buildCall(options, { call: 'deposit', to: invoiceId(3n, 9n), token: TOKEN, amount: 1n }),
+      (error: unknown) => error instanceof BerthError && error.errorName === 'InvoiceNotFound',
+    );
+    await assert.rejects(
+      buildCall(options, { call: 'deposit', to: 3n, token: TOKEN, amount: 1n }),
+      /no trustline/,
+    );
+  } finally {
+    server.back();
+  }
+});
+
+test('a token that is no token is said to be the problem', async () => {
+  const server = serverThat({
+    simulate: async () => refusal('HostError: Error(Context, InvalidAction)'),
+  });
+  try {
+    await assert.rejects(
+      buildCall(options, { call: 'deposit', to: 3n, token: BERTH, amount: 1n }),
+      /not what this call expects/,
+    );
+  } finally {
+    server.back();
+  }
+});
+
+test('a token\u2019s name is believed only when it leads back to that token', () => {
+  const xlm = nativeToken(TESTNET);
+  const issuer = Keypair.random().publicKey();
+  const usdc = assetContractId(TESTNET, { code: 'USDC', issuer });
+  assert.deepEqual(assetNamed(TESTNET, xlm, 'native'), { code: 'XLM' });
+  assert.deepEqual(assetNamed(TESTNET, usdc, `USDC:${issuer}`), { code: 'USDC', issuer });
+  // Any contract can answer with a name that is not its own.
+  assert.equal(assetNamed(TESTNET, BERTH, 'native'), undefined);
+  assert.equal(assetNamed(TESTNET, BERTH, `USDC:${issuer}`), undefined);
+  assert.equal(assetNamed(TESTNET, xlm, `USDC:${issuer}`), undefined);
+  assert.equal(assetNamed(TESTNET, usdc, `USDC:${Keypair.random().publicKey()}`), undefined);
+  assert.equal(assetNamed(TESTNET, usdc, 'My Token'), undefined);
 });
 
 test('an address that never held XLM is named as the problem', async () => {
@@ -178,6 +307,55 @@ test('an address that never held XLM is named as the problem', async () => {
   try {
     await assert.rejects(buildCall(options, { call: 'open_account' }), /has never held XLM/);
     assert.equal(server.simulated.length, 0);
+  } finally {
+    server.back();
+  }
+});
+
+test('"account not found" from a dropped connection is not believed: the ledger is asked', async () => {
+  // The Stellar SDK reports any failed lookup this way. The ledger has the account.
+  let lookups = 0;
+  let server = serverThat({
+    account: async (...args: unknown[]) => {
+      lookups += 1;
+      if (lookups === 1) throw new Error(`Account not found: ${from}`);
+      return new Account(String(args[0] ?? from), '41');
+    },
+    entries: async () => ({ entries: [{}] }),
+  });
+  try {
+    const built = callIn(await buildCall(options, { call: 'open_account' }));
+    assert.equal(built.name, 'open_account');
+    assert.equal(lookups, 2);
+  } finally {
+    server.back();
+  }
+  // A lookup that keeps failing ends as not sent, without telling a funded account to get funded.
+  server = serverThat({
+    account: async () => {
+      throw new Error(`Account not found: ${from}`);
+    },
+    entries: async () => ({ entries: [{}] }),
+  });
+  try {
+    await assert.rejects(
+      buildCall(options, { call: 'open_account' }),
+      (error: unknown) => error instanceof NotSentError && /could not be read/.test(error.message),
+    );
+  } finally {
+    server.back();
+  }
+  // And when the ledger cannot be asked either, nobody is told the account is missing.
+  server = serverThat({
+    account: async () => {
+      throw new Error(`Account not found: ${from}`);
+    },
+    entries: async () => {
+      throw new Error('fetch failed');
+    },
+  });
+  try {
+    await assert.rejects(buildCall(options, { call: 'open_account' }), /could not be read/);
   } finally {
     server.back();
   }
@@ -209,6 +387,48 @@ test('a connection that stays down ends with its error, not a hang', async () =>
   try {
     await assert.rejects(buildCall(options, { call: 'open_account' }), /fetch failed/);
     assert.equal(server.simulated.length, 3);
+  } finally {
+    server.back();
+  }
+});
+
+test('a call held to known code is refused when it could run any other', async () => {
+  const known = 'aa'.repeat(32);
+  const other = 'bb'.repeat(32);
+  const codeKey = (hash: string) =>
+    xdr.LedgerKey.contractCode(new xdr.LedgerKeyContractCode({ hash: Buffer.from(hash, 'hex') }));
+  /** A simulation whose footprint names these pieces of code. */
+  const running = (...hashes: string[]) => ({
+    ...ok(),
+    transactionData: new SorobanDataBuilder().setReadOnly(hashes.map(codeKey)),
+  });
+  const held = { ...options, onlyCode: [known] };
+  let server = serverThat({ simulate: async () => running(known) });
+  try {
+    assert.equal(callIn(await buildCall(held, { call: 'open_account' })).name, 'open_account');
+  } finally {
+    server.back();
+  }
+  // The contract was upgraded, or the token is a contract of its own: other code is in the footprint.
+  server = serverThat({ simulate: async () => running(known, other) });
+  try {
+    await assert.rejects(
+      buildCall(held, { call: 'open_account' }),
+      (error: unknown) =>
+        error instanceof UnexpectedCodeError &&
+        error.found.length === 1 &&
+        error.found[0] === other &&
+        /Nothing was signed and nothing was sent/.test(error.message),
+    );
+    // Without the list the same call is built as before.
+    assert.equal(callIn(await buildCall(options, { call: 'open_account' })).name, 'open_account');
+  } finally {
+    server.back();
+  }
+  // Only built-in asset contracts: no code entry at all, which any list allows.
+  server = serverThat({ simulate: async () => running() });
+  try {
+    assert.equal(callIn(await buildCall(held, { call: 'open_account' })).name, 'open_account');
   } finally {
     server.back();
   }

@@ -41,7 +41,8 @@ npm run verify
 ```
 
 `verify` reads only. It works out the hash of the contract code in this repository and compares it with the code
-on testnet, looks up every transaction listed below, reads the state the demo left (invoices paid, a
+on testnet, looks up every transaction listed below and reads from it that it does what the list says, reads the
+state the demo left (invoices paid, a
 subscription charged once per period, income shared) and compares what the contract holds with what it owes. It
 prints one line per claim and ends with `Everything listed holds.`
 
@@ -84,7 +85,9 @@ Open the address it prints (http://localhost:5173). Two things to do there:
 | ![A paid order in the demo shop, with its download](docs/img/shop.webp) | ![The page a subscribe link opens, with its three steps](docs/img/subscribe.webp) |
 
 Four pages of the app need no sandbox and work for any Berth contract on testnet. They hold no key and read the
-public ledger:
+public ledger. Before one of them offers a wallet, it checks that the contract in the address runs exactly the
+code in this repository and that the token is XLM or another Stellar asset, and it holds every transaction to
+that code again right before the wallet is asked; for anything else it says so and asks no wallet to sign:
 
 - `#/pay/<W address>` is what a payer gets: what is due, a QR code for the `W...` address or the drop address, a
   choice of wallets, live progress, and a receipt in which every payment is checked against the ledger.
@@ -102,8 +105,8 @@ The app is a static site: `npm run web:build` writes it to `apps/web/dist`, and 
 needs no server and no key of its own. For GitHub Pages the repository carries a workflow, `pages`, that builds
 and publishes it when started by hand, once Pages is switched on with "GitHub Actions" as its source.
 
-A 105-second walk through the sandbox, recorded from the app running on testnet, is in
-[docs/demo.mp4](docs/demo.mp4).
+A three-minute walk through the shop, a subscription from link to charge to its end, a lying attester
+and the audit, recorded from the app running on testnet, is in [docs/demo.mp4](docs/demo.mp4).
 
 **By hand**, after the demo or with any deployment:
 
@@ -127,7 +130,7 @@ Everything in this table runs on testnet today. The middle column is the command
 | A period is charged once, even by six billers at the same instant; short accounts, notices  | `npm run billing:test`                                          | 5 minutes  |
 | Nothing is lost or doubled when many pay, report and collect at once                        | `npm run load`                                                  | 10 minutes |
 | A shop that is paid by `W...` and by drop address and confirms orders by signed notice      | `node examples/shop/e2e.mjs`                                    | 3 minutes  |
-| The browser app: sandbox, shop, a subscribe link, the account page, billing                 | `npm run web:e2e` (needs Playwright, see `scripts/web-lib.mjs`) | 25 minutes |
+| The browser app: sandbox, shop, a subscribe link, the account page, billing                 | `npm run web:e2e` (needs Playwright, see `scripts/web-lib.mjs`) | 30 minutes |
 
 Not finished, and not claimed: the contract has not been audited and is not on mainnet; attesters are a program
 anyone can run, not a network that exists today; on the subscribe and account pages only one wallet (Albedo) has
@@ -142,19 +145,20 @@ to the explorer:
 
 | What                          | Value                                                                                                                                                                             |
 | ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Contract                      | [`CBPVIC4CQREJDCRXAAKDICQHV7MRYHLOTKJGIBFTCAGSSD2FWQUM5FDN`](https://stellar.expert/explorer/testnet/contract/CBPVIC4CQREJDCRXAAKDICQHV7MRYHLOTKJGIBFTCAGSSD2FWQUM5FDN)           |
+| Contract                      | [`CBKCLCQRHPT3O6Z7QKZCXB3OM77GR5NZP3K6ANOVMR2IEHMDSXU3A3FZ`](https://stellar.expert/explorer/testnet/contract/CBKCLCQRHPT3O6Z7QKZCXB3OM77GR5NZP3K6ANOVMR2IEHMDSXU3A3FZ)           |
 | Code hash                     | `4e475c8f11e40625b7de96fed6db5e2b7f2d31c89f59c9d9dd61952fe66b87d8`                                                                                                                |
 | Code hash of a drop           | `38b3ffc7d9364e9c2874f56ee33b83ee3c42794e9967d75c821a1c733e22f1bc`                                                                                                                |
-| Deployment                    | [`d853bb4018e829595ab28ec427369788ce5d87863c3eff4c820a45b75111b072`](https://stellar.expert/explorer/testnet/tx/d853bb4018e829595ab28ec427369788ce5d87863c3eff4c820a45b75111b072) |
-| Payment to a W address        | [`1f47ebaf97760a016e5f9cc082a6dc69db6ae5b1b882e97a5f6edf94af612972`](https://stellar.expert/explorer/testnet/tx/1f47ebaf97760a016e5f9cc082a6dc69db6ae5b1b882e97a5f6edf94af612972) |
-| Refund from an invoice        | [`d8df9fcdb1db959c625848c9791c874e78c835f292f719d6222c8dd76434d6f4`](https://stellar.expert/explorer/testnet/tx/d8df9fcdb1db959c625848c9791c874e78c835f292f719d6222c8dd76434d6f4) |
-| Income rule set               | [`a4cac8939a1fef7169421b3b33ff43c388fb7d13503202aed148720c9cff2a07`](https://stellar.expert/explorer/testnet/tx/a4cac8939a1fef7169421b3b33ff43c388fb7d13503202aed148720c9cff2a07) |
-| Subscription charge           | [`b6629623d0756ca6e72f4aaaa93f2bcd0a066e3dd1016f8cd46ef2dfcdc1b726`](https://stellar.expert/explorer/testnet/tx/b6629623d0756ca6e72f4aaaa93f2bcd0a066e3dd1016f8cd46ef2dfcdc1b726) |
-| Billing, first period         | [`e08cbbd7d4d42df2a139f80cace2c6e5f0177c61650122cc3072d7b1b76175c7`](https://stellar.expert/explorer/testnet/tx/e08cbbd7d4d42df2a139f80cace2c6e5f0177c61650122cc3072d7b1b76175c7) |
-| Billing, next period          | [`1f4fc96ed57a0c6f5dfe34af4b50c650bc1b270c622b794d19bc8b4718dd7383`](https://stellar.expert/explorer/testnet/tx/1f4fc96ed57a0c6f5dfe34af4b50c650bc1b270c622b794d19bc8b4718dd7383) |
-| Payment to a drop address     | [`602b150439342f0c32caab35680fc60c405013c85d201ac0aa12e7f492713b59`](https://stellar.expert/explorer/testnet/tx/602b150439342f0c32caab35680fc60c405013c85d201ac0aa12e7f492713b59) |
-| Its collection by a bystander | [`a868526582e9c6e60cc27fe261c1852ca17cb5838d4f6c72fe999409dc34536d`](https://stellar.expert/explorer/testnet/tx/a868526582e9c6e60cc27fe261c1852ca17cb5838d4f6c72fe999409dc34536d) |
-| Withdrawal                    | [`e3412036aeb56958ac2d1bb12d7ff6412ac15adfc18f5114e02f8dce0b03caee`](https://stellar.expert/explorer/testnet/tx/e3412036aeb56958ac2d1bb12d7ff6412ac15adfc18f5114e02f8dce0b03caee) |
+| Deployment                    | [`80b4b18cd8e140b296cb5330d8bd5d2a2df337f7702cdd56cff6ffb03dfb9cbd`](https://stellar.expert/explorer/testnet/tx/80b4b18cd8e140b296cb5330d8bd5d2a2df337f7702cdd56cff6ffb03dfb9cbd) |
+| Payment to a W address        | [`fd4fea719a8e9632cca94c470fb8c7d9055b732aa948bb73a78a05f5581cdda3`](https://stellar.expert/explorer/testnet/tx/fd4fea719a8e9632cca94c470fb8c7d9055b732aa948bb73a78a05f5581cdda3) |
+| Refund from an invoice        | [`bb7a2518dcf7f4e9ef745e3761334ce045789768364759311631a6c2811cf1f9`](https://stellar.expert/explorer/testnet/tx/bb7a2518dcf7f4e9ef745e3761334ce045789768364759311631a6c2811cf1f9) |
+| Income rule set               | [`640f9dec607ee32ac688f50fde798a20a5ef0bac8bb129c21271aa878eb5f7aa`](https://stellar.expert/explorer/testnet/tx/640f9dec607ee32ac688f50fde798a20a5ef0bac8bb129c21271aa878eb5f7aa) |
+| Subscription charge           | [`a61fbb47104674006893f7bba14bf07715c1704573582557f1bfb4f082317e83`](https://stellar.expert/explorer/testnet/tx/a61fbb47104674006893f7bba14bf07715c1704573582557f1bfb4f082317e83) |
+| Billing, first period         | [`2d167f8e809ea999e389e02e0d9631d163498f51dfe07532e8ee52a24b3c7611`](https://stellar.expert/explorer/testnet/tx/2d167f8e809ea999e389e02e0d9631d163498f51dfe07532e8ee52a24b3c7611) |
+| Billing, next period          | [`e150635f20b97ba6e4a884bdbbd726ce81dde9966a04a93f4e04152df9182978`](https://stellar.expert/explorer/testnet/tx/e150635f20b97ba6e4a884bdbbd726ce81dde9966a04a93f4e04152df9182978) |
+| Payment to a drop address     | [`5512012fd06559744128b34b5da9fc86eea479a7ba25da6e992630fdea1d0980`](https://stellar.expert/explorer/testnet/tx/5512012fd06559744128b34b5da9fc86eea479a7ba25da6e992630fdea1d0980) |
+| Its collection by a bystander | [`3a171042258157dd0f41444a5c442486ed1a8b59bb8f493e5d08c3c46dd652b3`](https://stellar.expert/explorer/testnet/tx/3a171042258157dd0f41444a5c442486ed1a8b59bb8f493e5d08c3c46dd652b3) |
+| Withdrawal                    | [`0c72bd4c6946322519b5ec4e3146de5111c65a931ef9f51947ce4300e2d40f65`](https://stellar.expert/explorer/testnet/tx/0c72bd4c6946322519b5ec4e3146de5111c65a931ef9f51947ce4300e2d40f65) |
+| Charge by the paid-API server | [`61d27341e10718a3c035aa762aaf38150253e176a2c9bc4939ffe2ae94866f0f`](https://stellar.expert/explorer/testnet/tx/61d27341e10718a3c035aa762aaf38150253e176a2c9bc4939ffe2ae94866f0f) |
 
 <!-- reference:end -->
 
@@ -164,8 +168,8 @@ demo left behind and that the contract holds what it owes. The list it checks is
 
 ```
 npm run build
-BERTH_CONTRACT=CBPVIC4CQREJDCRXAAKDICQHV7MRYHLOTKJGIBFTCAGSSD2FWQUM5FDN npm run berth -- info
-BERTH_CONTRACT=CBPVIC4CQREJDCRXAAKDICQHV7MRYHLOTKJGIBFTCAGSSD2FWQUM5FDN npm run berth -- audit
+BERTH_CONTRACT=CBKCLCQRHPT3O6Z7QKZCXB3OM77GR5NZP3K6ANOVMR2IEHMDSXU3A3FZ npm run berth -- info
+BERTH_CONTRACT=CBKCLCQRHPT3O6Z7QKZCXB3OM77GR5NZP3K6ANOVMR2IEHMDSXU3A3FZ npm run berth -- audit
 ```
 
 The code on the ledger is the code in this repository. `berth deploy` uploads the built contract kept in
@@ -173,7 +177,7 @@ The code on the ledger is the code in this repository. `berth deploy` uploads th
 
 ```
 sha256sum packages/cli/wasm/berth.wasm packages/cli/wasm/berth_drop.wasm
-stellar contract fetch --id CBPVIC4CQREJDCRXAAKDICQHV7MRYHLOTKJGIBFTCAGSSD2FWQUM5FDN --network testnet --out-file onchain.wasm
+stellar contract fetch --id CBKCLCQRHPT3O6Z7QKZCXB3OM77GR5NZP3K6ANOVMR2IEHMDSXU3A3FZ --network testnet --out-file onchain.wasm
 sha256sum onchain.wasm
 ```
 
@@ -555,13 +559,13 @@ scripts             bindings generation, load test, billing test, browser tests,
 
 ```
 cargo test          77 contract tests, including a randomised solvency invariant
-npm test            177 tests of the SDK, the attester, the audit, the notifier, the biller and the command line
+npm test            198 tests of the SDK, the attester, the audit, the notifier, the biller, the command line and plan links
 npm run demo        the whole flow against testnet
 npm run verify      what this README says about the reference deployment, against the network
 npm run billing:test  billing against testnet: the race for a period, short accounts, notices; five minutes
 npm run load        a load test against testnet, about ten minutes (see below)
 npm run web:e2e     the sandbox, the shop, a subscribe link and billing, driven in a browser by Playwright;
-                    about twenty-five minutes (scripts/web-lib.mjs says what to install first)
+                    about half an hour (scripts/web-lib.mjs says what to install first)
 ```
 
 `cargo test -- --ignored` runs the randomised invariant from forty more starting points, 28,000 steps in all. It

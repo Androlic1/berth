@@ -302,6 +302,29 @@ export function span(seconds: number): string {
   return seconds === 1 ? 'second' : `${seconds} seconds`;
 }
 
+/** Ten years: the longest period the subscribe page takes from a link. */
+const LONGEST_LINKED_PERIOD = 315_360_000;
+
+/**
+ * The address a plan link is put after: the site's address without what
+ * follows `#` or `?`. One that ends in a folder gets its slash; one that
+ * names a file, such as `.../index.html`, is left as it is.
+ */
+export function siteBase(site: string): string {
+  let url: URL;
+  try {
+    url = new URL(site);
+  } catch {
+    throw new UsageError('--site must be an http(s) address');
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    throw new UsageError('--site must be an http(s) address');
+  }
+  const file = /\.[^/.]+$/.test(url.pathname.split('/').pop() ?? '');
+  const path = file || url.pathname.endsWith('/') ? url.pathname : `${url.pathname}/`;
+  return `${url.origin}${path}`;
+}
+
 /** The plans given with --plan, each `<name>:<price>:<period>`. */
 function plansFrom(c: Context, token: string, usage: string): Plan[] {
   const given = c.flags.plan;
@@ -887,19 +910,35 @@ const COMMANDS: Record<string, Handler> = {
     if (plan.price <= 0n) throw new UsageError('the price of a plan must be more than zero');
     const merchant = c.id(str(c.flags.merchant));
     if (merchant === 0n || isInvoiceId(merchant)) throw new UsageError('--merchant is the id of an account');
-    if (!(await c.berth.account(merchant))) throw new UsageError(`${c.describeId(merchant)} does not exist`);
+    // The page reads the price as an amount of a Stellar asset, which has seven decimals.
+    if (c.decimals !== 7) {
+      throw new UsageError(
+        'a plan link works for Stellar assets, which have 7 decimals; leave --decimals out for it',
+      );
+    }
+    if (plan.periodSeconds > LONGEST_LINKED_PERIOD) {
+      throw new UsageError('the period of a plan in a link is at most ten years');
+    }
+    if (plan.name.length > 60) throw new UsageError('the name of a plan in a link is at most 60 characters');
     const site = str(c.flags.site);
-    if (site && !/^https?:\/\//.test(site)) throw new UsageError('--site must be an http(s) address');
+    const base = site === undefined ? undefined : siteBase(site);
+    if (!(await c.berth.account(merchant))) throw new UsageError(`${c.describeId(merchant)} does not exist`);
     const query = new URLSearchParams({ price: c.show(plan.price), every: String(plan.periodSeconds) });
-    if (token !== c.token('XLM')) query.set('token', token);
+    const xlm = token === c.token('XLM');
+    if (!xlm) query.set('token', token);
     query.set('name', plan.name);
     const path = `#/subscribe/${depositAddress(c.contractId, merchant)}?${query.toString()}`;
-    const link = site ? `${site.replace(/#.*$/, '').replace(/\/?$/, '/')}${path}` : path;
-    c.print({ link, merchant: merchant.toString(), plan: plan.name }, [
+    const link = base === undefined ? path : `${base}${path}`;
+    // The biller has to be told the token the same way this command was.
+    const given = str(c.flags.token) ?? c.env.BERTH_TOKEN;
+    const billing =
+      `berth bill run --merchant ${merchant} --plan ${plan.name}:${c.show(plan.price)}:${plan.periodSeconds}` +
+      (xlm ? '' : ` --token ${given ?? token}`);
+    c.print({ link, merchant: merchant.toString(), plan: plan.name, token, bill: billing }, [
       link,
       ...(site ? [] : ['put it after the address the web app is served at, or pass that with --site']),
       `a customer who opens it gets an account, puts money in and signs "at most ${c.show(plan.price, token)} every ${span(plan.periodSeconds)}" with a wallet;`,
-      `"berth bill run --merchant ${merchant} --plan ${plan.name}:${c.show(plan.price)}:${plan.periodSeconds}" charges them from then on`,
+      `"${billing}" charges them from then on`,
     ]);
   },
 
@@ -1070,6 +1109,13 @@ const COMMANDS: Record<string, Handler> = {
       `  refused by the admin           ${count('rejected')}`,
       `  credited differently (BAD)     ${count('MISMATCH')}`,
       `receipts without a deposit (BAD) ${report.unexplained.length}`,
+      ...(report.beyond.length > 0
+        ? [
+            `receipts for deposits before ledger ${report.fromLedger}, older than the events the RPC keeps: ` +
+              `${report.beyond.length}, of which ${report.beyond.filter((one) => one.archive === 'matches').length} ` +
+              `match the transaction in the ledger's archive and the rest could not be compared`,
+          ]
+        : []),
       ...report.books.map(
         (b) =>
           `${c.tokenName(b.token)}: holds ${c.show(b.held)}, owes ${c.show(b.owed)}, surplus ${c.show(b.surplus)}` +

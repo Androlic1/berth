@@ -1,10 +1,19 @@
 import QRCode from 'qrcode';
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react';
 import { BerthError, errorText, toUnits } from '@berth/sdk';
 import { NETWORK } from './sandbox';
-import { learnTokens, tokenName } from './tokens';
+import { learnTokens, tokenKnowledge, tokenName } from './tokens';
 
-export { money, tokenName, tokenNote } from './tokens';
+export { money, tokenName, tokenNote, tokenStanding } from './tokens';
 
 export function short(text: string, head = 6, tail = 6): string {
   return text.length <= head + tail + 1 ? text : `${text.slice(0, head)}…${text.slice(-tail)}`;
@@ -272,17 +281,27 @@ export function TokenSelect(props: {
 }
 
 /**
- * Looks up the names of tokens the page does not know yet and draws again
- * once they are known. Until then such a token shows as its address.
+ * Looks up tokens the page has not asked about yet and draws again once
+ * something is known. Until then such a token shows as its address. A
+ * token that could not be read is asked about again every few seconds.
  */
 export function useTokenNames(tokens: string[]): void {
-  const [, bump] = useState(0);
+  // Drawn again whenever anything is learned about a token, by this
+  // component or by another that asked about the same token first.
+  useSyncExternalStore(tokenKnowledge.subscribe, tokenKnowledge.version);
   const wanted = [...new Set(tokens)].sort().join(' ');
   useEffect(() => {
     let live = true;
-    if (wanted) void learnTokens(wanted.split(' ')).then((learned) => live && learned && bump((n) => n + 1));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const ask = () =>
+      void learnTokens(wanted.split(' ')).then(({ unread }) => {
+        if (!live) return;
+        if (unread) timer = setTimeout(ask, 4000);
+      });
+    if (wanted) ask();
     return () => {
       live = false;
+      clearTimeout(timer);
     };
   }, [wanted]);
 }

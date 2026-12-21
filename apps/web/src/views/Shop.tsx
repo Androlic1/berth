@@ -239,6 +239,12 @@ function Store({ sandbox }: { sandbox: Sandbox }) {
       open.forEach((order, i) => {
         const invoice = found[i];
         if (!invoice) return;
+        // A server may answer from a ledger older than the one this page saw
+        // last. An invoice never goes back, so such an answer is left out.
+        const had = before[order.id];
+        const over = (one: Invoice) =>
+          one.status === InvoiceStatus.Paid || one.status === InvoiceStatus.Cancelled;
+        if (had && !over(invoice) && (over(had) || had.received > invoice.received)) return;
         next[order.id] = invoice;
         // A paid or cancelled invoice never changes again.
         if (invoice.status === InvoiceStatus.Paid || invoice.status === InvoiceStatus.Cancelled) {
@@ -452,10 +458,15 @@ function OrderCard(props: {
           }
           throw new Error(whyNot(now, 1n, show) ?? 'Nothing is left to pay on this order.');
         }
-        paying.sending();
         // A plain transfer to the order's drop address, then one call that
         // brings it in. No attester is involved.
-        const hash = await sandbox.pay('customer', sandbox.berth.dropAddress(id), now.left, token);
+        const hash = await sandbox.pay(
+          'customer',
+          sandbox.berth.dropAddress(id),
+          now.left,
+          token,
+          paying.sending,
+        );
         props.paidBy(hash);
         await sandbox.collect('customer', id, token);
       });
@@ -516,8 +527,8 @@ function OrderCard(props: {
           </div>
           <p className="hint">
             The order has an address of its own, <span className="mono">{short(order.address, 8, 8)}</span>.
-            The demo wallet sends a plain transfer to the order’s drop address and the contract credits it by
-            itself, with nobody vouching for it. Anything above the price would come straight back.
+            The demo wallet sends exactly what is due as a plain transfer to the order’s drop address, and the
+            contract credits it by itself, with nobody vouching for it.
           </p>
           {elsewhere && <p className="hint">This order is being paid in another tab.</p>}
         </>

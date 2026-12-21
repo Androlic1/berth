@@ -1,3 +1,4 @@
+import { StrKey } from '@stellar/stellar-sdk';
 import {
   TESTNET,
   isDepositAddress,
@@ -56,12 +57,29 @@ export function planLink(plan: {
 }
 
 /**
- * Reads a plan from the part of a subscribe link after `/subscribe/`.
+ * Characters that are not shown, or that turn the text around them: nothing
+ * a plan's name needs. Control and format characters (the ones that change
+ * the direction of text among them), line and paragraph separators,
+ * private-use and unassigned characters, variation selectors, and the
+ * letters that are drawn as nothing.
+ */
+const UNSEEN =
+  /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}\p{Cn}\p{Cs}\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u3164\uffa0\ufe00-\ufe0f\u{e0100}-\u{e01ef}]/gu;
+
+/**
+ * Reads a plan from the part of a subscribe link after `/subscribe/`, as
+ * it stands in the page's address: its parts are still percent-encoded,
+ * so a name with `&` or `+` in it comes through whole.
  * Returns a sentence instead when the link does not describe a plan.
  */
 export function parsePlanLink(target: string): LinkedPlan | string {
   const at = target.indexOf('?');
-  const address = at < 0 ? target : target.slice(0, at);
+  let address = at < 0 ? target : target.slice(0, at);
+  try {
+    address = decodeURIComponent(address);
+  } catch {
+    // Left as it is; it will not be an address.
+  }
   const query = new URLSearchParams(at < 0 ? '' : target.slice(at + 1));
   let parsed: { contractId: string; id: bigint };
   try {
@@ -72,6 +90,10 @@ export function parsePlanLink(target: string): LinkedPlan | string {
   }
   if (parsed.id === 0n || isInvoiceId(parsed.id)) {
     return 'The address in it is not the address of an account, so nobody could be paid.';
+  }
+  // A link that says something twice could show one thing and mean another.
+  for (const key of ['price', 'every', 'token', 'name']) {
+    if (query.getAll(key).length > 1) return `It says "${key}" more than once.`;
   }
   let price: bigint;
   try {
@@ -84,7 +106,11 @@ export function parsePlanLink(target: string): LinkedPlan | string {
   const period = /^\d{1,9}$/.test(every) ? Number(every) : 0;
   if (period < 1 || period > LONGEST) return 'It does not say how often the price is taken.';
   const token = query.get('token') ?? nativeToken(TESTNET);
-  if (!/^C[A-Z2-7]{55}$/.test(token)) return 'The token in it is not a token contract.';
-  const name = (query.get('name') ?? '').replace(/\s+/g, ' ').trim().slice(0, 60);
+  if (!StrKey.isValidContract(token)) return 'The token in it is not a token contract.';
+  // Cut by characters, not by halves of one.
+  const name = [...(query.get('name') ?? '').replace(UNSEEN, '').replace(/\s+/g, ' ').trim()]
+    .slice(0, 60)
+    .join('')
+    .trim();
   return { contractId: parsed.contractId, merchant: parsed.id, address, token, price, period, name };
 }

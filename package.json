@@ -13,7 +13,7 @@
   },
   "scripts": {
     "build": "npm run build -w @berth/sdk && npm run build -w @berth/attester && npm run build -w @berth/cli",
-    "test": "npm run build && npm test -w @berth/sdk -w @berth/attester -w @berth/cli",
+    "test": "npm run build && npm test -w @berth/sdk -w @berth/attester -w @berth/cli -w @berth/web",
     "test:contract": "cargo test",
     "demo": "npm run build && node packages/cli/dist/main.js demo",
     "verify": "npm run build && node packages/cli/dist/main.js verify",
@@ -22,7 +22,7 @@
     "berth": "node packages/cli/dist/main.js",
     "web": "npm run build && npm run dev -w @berth/web",
     "web:build": "npm run build && npm run build -w @berth/web",
-    "web:e2e": "node scripts/web-walkthrough.mjs && node scripts/web-shop.mjs && node scripts/web-subscribe.mjs && node scripts/web-billing.mjs",
+    "web:e2e": "npm run web:build && node scripts/web-walkthrough.mjs && node scripts/web-shop.mjs && node scripts/web-subscribe.mjs && node scripts/web-billing.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "bindings": "stellar contract build && stellar contract bindings typescript --wasm target/wasm32v1-none/release/berth.wasm --output-dir target/bindings --overwrite && node scripts/vendor-bindings.mjs"

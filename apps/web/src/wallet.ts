@@ -9,6 +9,7 @@ import {
   type Network,
   type OwnerCall,
 } from '@berth/sdk';
+import { heldToKnownCode } from './trust';
 
 /**
  * A wallet the payment page can ask to sign. The page builds the transaction
@@ -319,15 +320,21 @@ async function signInTime(from: Connected, network: Network, xdr: string): Promi
  */
 export async function payWithWallet(
   from: Connected,
-  options: { network: Network; token: string; to: string; amount: bigint },
+  /** `contractId` is the Berth contract the address belongs to. */
+  options: { network: Network; contractId: string; token: string; to: string; amount: bigint },
   /** Called after the wallet signed and before the payment is sent; throws to call it off. */
   beforeSending?: () => Promise<void>,
   /** Called right before the signed payment is handed to the network. */
   sending?: () => void,
+  /** Called once the wallet has answered with its signature. */
+  answered?: () => void,
 ): Promise<string> {
   const validFor = ANSWER_TIME + SEND_RESERVE;
   const xdr = await buildPayment({ ...options, from: from.address, validFor });
+  // A token that is a contract of its own would run its code under the signature.
+  await heldToKnownCode(xdr, options.contractId);
   const signed = await signInTime(from, options.network, xdr);
+  answered?.();
   // A wallet can take minutes to answer, and the invoice may have been paid
   // some other way by then. A signed transfer that is not sent moves nothing.
   await beforeSending?.();
@@ -342,10 +349,15 @@ export async function payWithWallet(
 export async function collectWithWallet(
   from: Connected,
   options: { network: Network; contractId: string; id: bigint; token: string },
+  /** Called once the wallet has answered with its signature. */
+  answered?: () => void,
 ): Promise<string> {
   const validFor = ANSWER_TIME + SEND_RESERVE;
   const xdr = await buildCollect({ ...options, from: from.address, validFor });
-  return submitSigned(options.network, await signInTime(from, options.network, xdr));
+  await heldToKnownCode(xdr, options.contractId);
+  const signed = await signInTime(from, options.network, xdr);
+  answered?.();
+  return submitSigned(options.network, signed);
 }
 
 /**
@@ -360,10 +372,16 @@ export async function callWithWallet(
   call: OwnerCall,
   /** Called after the wallet signed and before the call is sent; throws to call it off. */
   beforeSending?: () => Promise<void>,
+  /** Called once the wallet has answered with its signature. */
+  answered?: () => void,
 ): Promise<string> {
   const validFor = ANSWER_TIME + SEND_RESERVE;
   const xdr = await buildCall({ ...options, from: from.address, validFor }, call);
+  // The contract is named by a link and can be upgraded by its operator at
+  // any moment; what is signed is held to the code this site knows.
+  await heldToKnownCode(xdr, options.contractId);
   const signed = await signInTime(from, options.network, xdr);
+  answered?.();
   // A wallet can take minutes to answer; what the call was for may have
   // been done some other way by then. A signed call that is not sent does nothing.
   await beforeSending?.();

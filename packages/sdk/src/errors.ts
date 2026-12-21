@@ -29,6 +29,23 @@ export class WrongSignerError extends Error {
 }
 
 /**
+ * A built transaction could run contract code other than the code the
+ * caller allows. Nothing was signed or sent. `found` holds the SHA-256 of
+ * each piece of code that is not allowed; it is empty when the transaction
+ * has no footprint to read, so nothing could be established.
+ */
+export class UnexpectedCodeError extends Error {
+  constructor(readonly found: string[]) {
+    super(
+      found.length > 0
+        ? `this transaction would run contract code that is not expected (${found.map((one) => `${one.slice(0, 8)}…`).join(', ')}). Nothing was signed and nothing was sent`
+        : 'what code this transaction would run could not be read from it. Nothing was signed and nothing was sent',
+    );
+    this.name = 'UnexpectedCodeError';
+  }
+}
+
+/**
  * The transaction was accepted but failed when the ledger applied it, and
  * so changed nothing. Usually another transaction got there first.
  */

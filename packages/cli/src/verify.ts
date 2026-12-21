@@ -6,12 +6,14 @@ import { audit } from '@berth/attester';
 import {
   InvoiceStatus,
   Berth,
+  contractCreatedBy,
   depositAddress,
   nativeToken,
   parseDepositAddress,
+  readTransaction,
   rpcServer,
   tokenBalance,
-  type Network,
+  type Asked,
 } from '@berth/sdk';
 import { UsageError, type Context } from './context.js';
 
@@ -26,9 +28,22 @@ export interface DemoRecord {
   /** SHA-256 of the contract code that was deployed, and of the drop contract. */
   codeHash: string;
   dropCodeHash: string;
-  transactions: { what: string; hash: string }[];
+  transactions: { what: string; hash: string; does?: Does }[];
   expect: Expectation[];
 }
+
+/**
+ * What a listed transaction is said to do, so that the checker can read
+ * the transaction and see that it does. Without it only the transaction's
+ * existence and success can be confirmed.
+ */
+export type Does =
+  /** Creates the contract from the recorded code. */
+  | { kind: 'deploy' }
+  /** Calls this function of the contract. */
+  | { kind: 'call'; fn: string }
+  /** Transfers XLM to the W address or the drop address of this id. */
+  | { kind: 'pay'; id: string; via: 'w' | 'drop' };
 
 /** Ids and amounts are decimal strings: JSON has no 64-bit integers. */
 export type Expectation =
@@ -52,33 +67,6 @@ const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest(
 const brief = (hash: string) => `${hash.slice(0, 8)}…`;
 
 /**
- * Looks a transaction up. An RPC keeps about a week of them; Horizon keeps
- * them for as long as the network exists, so it is asked when the RPC does
- * not know the hash. Returns whether it succeeded, or undefined when
- * neither could say.
- */
-async function succeeded(network: Network, hash: string): Promise<boolean | undefined> {
-  try {
-    const seen = await rpcServer(network).getTransaction(hash);
-    if (seen.status === 'SUCCESS') return true;
-    if (seen.status === 'FAILED') return false;
-  } catch {
-    // Asked of Horizon below.
-  }
-  if (!network.horizonUrl) return undefined;
-  try {
-    const response = await fetch(`${network.horizonUrl}/transactions/${hash}`, {
-      signal: AbortSignal.timeout(20_000),
-    });
-    if (!response.ok) return undefined;
-    const body = (await response.json()) as { successful?: boolean };
-    return typeof body.successful === 'boolean' ? body.successful : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/**
  * Checks what the README says about a deployment against the network.
  * It reads only and needs no key. Each line is something a reader would
  * otherwise have to take on trust: that the code on the ledger is the code
@@ -87,7 +75,8 @@ async function succeeded(network: Network, hash: string): Promise<boolean | unde
  * holds what it owes.
  *
  * A line is `ok`, `FAIL`, or `?` when the network could not be asked or no
- * longer keeps what is needed; `?` is never counted as confirmed.
+ * longer keeps what is needed; `?` is never counted as confirmed. A line
+ * with no mark only shows something and is not counted at all.
  */
 export async function verify(c: Context, file?: string): Promise<void> {
   const path = file ?? REFERENCE_RECORD;
@@ -100,7 +89,7 @@ export async function verify(c: Context, file?: string): Promise<void> {
   const berth = new Berth({ contractId: record.contract, network });
   const xlm = nativeToken(network);
   const counts = { ok: 0, failed: 0, unknown: 0 };
-  const results: { result: 'ok' | 'FAIL' | '?'; what: string }[] = [];
+  const results: { result: 'ok' | 'FAIL' | '?' | 'note'; what: string }[] = [];
   const line = (result: 'ok' | 'FAIL' | '?', what: string) => {
     counts[result === 'ok' ? 'ok' : result === 'FAIL' ? 'failed' : 'unknown'] += 1;
     results.push({ result, what });
@@ -127,9 +116,11 @@ export async function verify(c: Context, file?: string): Promise<void> {
     const mine = local('berth.wasm');
     line(
       onLedger === mine && mine === record.codeHash ? 'ok' : 'FAIL',
-      onLedger === mine
-        ? `the contract on the ledger runs the code in this repository (sha256 ${brief(mine)})`
-        : `the contract on the ledger runs ${brief(onLedger)}, the file in this repository is ${brief(mine)}`,
+      onLedger !== mine
+        ? `the contract on the ledger runs ${brief(onLedger)}, the file in this repository is ${brief(mine)}`
+        : mine !== record.codeHash
+          ? `the contract on the ledger runs the code in this repository (sha256 ${brief(mine)}), but the record names ${brief(record.codeHash)}`
+          : `the contract on the ledger runs the code in this repository (sha256 ${brief(mine)})`,
     );
   });
   await attempt('the drop contract code', async () => {
@@ -137,23 +128,70 @@ export async function verify(c: Context, file?: string): Promise<void> {
     const mine = local('berth_drop.wasm');
     line(
       onLedger === mine && mine === record.dropCodeHash ? 'ok' : 'FAIL',
-      onLedger === mine
-        ? `drop addresses run the drop contract in this repository (sha256 ${brief(mine)})`
-        : `drop addresses run ${onLedger ? brief(onLedger) : 'nothing'}, the file in this repository is ${brief(mine)}`,
+      onLedger !== mine
+        ? `drop addresses run ${onLedger ? brief(onLedger) : 'nothing'}, the file in this repository is ${brief(mine)}`
+        : mine !== record.dropCodeHash
+          ? `drop addresses run the drop contract in this repository (sha256 ${brief(mine)}), but the record names ${brief(record.dropCodeHash)}`
+          : `drop addresses run the drop contract in this repository (sha256 ${brief(mine)})`,
     );
   });
 
-  // The transactions the README lists.
-  for (const { what, hash } of record.transactions) {
-    const found = await succeeded(network, hash);
-    line(
-      found === true ? 'ok' : found === false ? 'FAIL' : '?',
-      found === true
-        ? `${what}: transaction ${brief(hash)} is on the ledger and succeeded`
-        : found === false
-          ? `${what}: transaction ${hash} failed`
-          : `${what}: transaction ${hash} could not be looked up just now; ${network.explorerTx(hash)}`,
+  // The transactions the README lists: that each exists, succeeded, and
+  // asks for what the list says it does.
+  const hasAddress = (args: unknown[], address: string) =>
+    args.some((arg) => (arg as { address?: unknown } | null)?.address === address);
+  /** Says what is wrong with what the transaction asked for, or in words what it did. */
+  const read = (does: Does, asked: Asked[]): { ok: boolean; text: string } => {
+    if (does.kind === 'deploy') {
+      // The id of a contract follows from who deployed it and with what salt.
+      const made = asked.some(
+        (one) =>
+          one.does === 'create' &&
+          one.wasm === record.codeHash &&
+          one.deployer !== undefined &&
+          one.salt !== undefined &&
+          contractCreatedBy(network, one.deployer, one.salt) === record.contract,
+      );
+      return made
+        ? { ok: true, text: `creates this contract from the code ${brief(record.codeHash)}` }
+        : { ok: false, text: 'does not create this contract from the recorded code' };
+    }
+    if (does.kind === 'call') {
+      const made = asked.some(
+        (one) => one.does === 'call' && one.contract === record.contract && one.fn === does.fn,
+      );
+      return made
+        ? { ok: true, text: `calls ${does.fn} of this contract` }
+        : { ok: false, text: `does not call ${does.fn} of this contract` };
+    }
+    const id = BigInt(does.id);
+    const to = does.via === 'w' ? depositAddress(record.contract, id) : berth.dropAddress(id);
+    const paid = asked.some(
+      (one) =>
+        one.does === 'call' && one.contract === xlm && one.fn === 'transfer' && hasAddress(one.args, to),
     );
+    const where = does.via === 'w' ? 'the W address' : 'the drop address';
+    return paid
+      ? { ok: true, text: `transfers XLM to ${where} this contract gives that id (${to.slice(0, 6)}…)` }
+      : { ok: false, text: `does not transfer XLM to ${where} this contract gives that id` };
+  };
+  for (const { what, hash, does } of record.transactions) {
+    const found = await readTransaction(network, hash);
+    if (!found) {
+      line('?', `${what}: transaction ${hash} could not be looked up just now; ${network.explorerTx(hash)}`);
+    } else if (!found.successful) {
+      line('FAIL', `${what}: transaction ${hash} failed`);
+    } else if (!does) {
+      line('ok', `${what}: transaction ${brief(hash)} is on the ledger and succeeded`);
+    } else {
+      const said = read(does, found.asked);
+      line(
+        said.ok ? 'ok' : 'FAIL',
+        said.ok
+          ? `${what}: transaction ${brief(hash)} succeeded and ${said.text}`
+          : `${what}: transaction ${hash} succeeded but ${said.text}`,
+      );
+    }
   }
 
   // The state the demo left, which only its keys could change.
@@ -184,7 +222,7 @@ export async function verify(c: Context, file?: string): Promise<void> {
           same ? 'ok' : 'FAIL',
           `subscription ${expected.payer}/${expected.number} ${
             s
-              ? `was charged ${c.show(s.charged_total, xlm)} in all and is ${s.active ? 'active' : 'ended'}`
+              ? `was charged ${c.show(s.charged_total, s.token)} in all and is ${s.active ? 'active' : 'ended'}`
               : 'is missing'
           }: ${expected.says}`,
         );
@@ -199,15 +237,23 @@ export async function verify(c: Context, file?: string): Promise<void> {
     });
   }
 
-  // Addresses are plain arithmetic; shown so a reader can see one.
-  await attempt('the deposit address of account 1', async () => {
-    const address = depositAddress(record.contract, 1n);
-    const back = parseDepositAddress(address);
-    line(
-      back.contractId === record.contract && back.id === 1n ? 'ok' : 'FAIL',
-      `the address of account 1 is ${address.slice(0, 10)}…${address.slice(-10)}: the contract and the id, nothing stored anywhere`,
-    );
-  });
+  // Addresses are plain arithmetic, so there is nothing on the network to
+  // confirm; one is shown so a reader can see it. It is not counted.
+  const sample = depositAddress(record.contract, 1n);
+  const back = parseDepositAddress(sample);
+  if (back.contractId !== record.contract || back.id !== 1n) {
+    line('FAIL', `the address of account 1, ${sample}, does not read back as this contract and that id`);
+  } else {
+    results.push({
+      result: 'note',
+      what: `the address of account 1 is ${sample}: the contract and the id, nothing stored anywhere`,
+    });
+    if (!c.json) {
+      c.out(
+        `      the address of account 1 is ${sample.slice(0, 10)}…${sample.slice(-10)}: the contract and the id, nothing stored anywhere`,
+      );
+    }
+  }
 
   // What it holds against what it owes.
   await attempt('the books', async () => {
@@ -227,7 +273,11 @@ export async function verify(c: Context, file?: string): Promise<void> {
       report.ok ? 'ok' : 'FAIL',
       report.ok
         ? report.deposits.length > 0
-          ? `the audit passes: ${report.deposits.length} deposits in the events the RPC still keeps, ${credited} credited exactly as paid`
+          ? `the audit passes: ${report.deposits.length} deposits in the events the RPC still keeps, ${credited} credited exactly as paid` +
+            (report.beyond.length > 0
+              ? `; ${report.beyond.length} receipt(s) are for deposits older than those events, ` +
+                `${report.beyond.filter((one) => one.archive === 'matches').length} of them found in the ledger's archive and matching`
+              : '')
           : 'the audit passes. The RPC keeps about a week of events and this deployment is older, so no single deposit could be compared; the totals still balance'
         : `the audit found: ${report.problems.join('; ')}`,
     );

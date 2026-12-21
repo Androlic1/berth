@@ -3,7 +3,7 @@
 // sees it, the three steps, a double click, the merchant's biller, taking
 // money out, ending the subscription, links that do not work and a phone
 // screen. Setup is in web-lib.mjs. About six minutes.
-import { depositAddress, invoiceId } from '@berth/sdk';
+import { TESTNET, depositAddress, invoiceId, nativeToken } from '@berth/sdk';
 import { STORE, openSite } from './web-lib.mjs';
 
 const { url, context, page, errors, watch, shot, check, text, finish } = await openSite();
@@ -191,6 +191,8 @@ try {
     [`#/subscribe/${merchantW}?price=abc&every=60`, /does not work/, /does not say a price/],
     [`#/subscribe/${merchantW}?price=3`, /does not work/, /how often/],
     [`#/subscribe/${merchantW}?price=3&every=60&token=XYZ`, /does not work/, /not a token contract/],
+    [`#/subscribe/${merchantW}?price=3&every=60&price=0.01`, /does not work/, /"price" more than once/],
+    [`#/subscribe/${merchantW}?price=3&every=60&every=1`, /does not work/, /"every" more than once/],
     [
       `#/subscribe/${depositAddress(contractId, invoiceId(1n, 1n))}?price=3&every=60`,
       /does not work/,
@@ -224,6 +226,45 @@ try {
   await sub.goto(`${url}#/account/${depositAddress(contractId, 99n)}`);
   await sub.getByText('No such account').waitFor({ timeout: 30_000 });
   check(true, 'an account that does not exist is said to be missing');
+  // A wallet is offered only for this site's contract code and for a Stellar asset.
+  const offered = () => sub.locator('.wallet-pick, [data-action="use-sandbox"], .wallet-choice').count();
+  await sub.goto('about:blank');
+  await sub.goto(`${url}#/subscribe/${merchantW}?price=3&every=60&token=${contractId}`);
+  await sub.locator('[data-refused="token"]').waitFor({ timeout: 40_000 });
+  check(
+    (await offered()) === 0,
+    `a plan in a token that is not a Stellar asset offers no wallet: ${(await text(sub.locator('[data-refused="token"]'))).slice(0, 70)}`,
+  );
+  const foreign = depositAddress(nativeToken(TESTNET), 1n);
+  await sub.goto('about:blank');
+  await sub.goto(`${url}#/subscribe/${foreign}?price=3&every=60`);
+  await sub.locator('[data-refused="contract"]').waitFor({ timeout: 40_000 });
+  check(
+    (await offered()) === 0,
+    `a plan at a contract that is not Berth offers no wallet: ${(await text(sub.locator('[data-refused="contract"]'))).slice(0, 70)}`,
+  );
+  await sub.goto('about:blank');
+  await sub.goto(`${url}#/account/${foreign}`);
+  await sub.locator('[data-refused="contract"]').waitFor({ timeout: 40_000 });
+  check((await offered()) === 0, 'an account address of a contract that is not Berth offers no wallet');
+  await sub.goto('about:blank');
+  await sub.goto(`${url}#/pay/${foreign}`);
+  await sub.waitForTimeout(12_000);
+  check(
+    (await offered()) === 0,
+    `a payment address of a contract that is not Berth offers no wallet: ${(await text(sub.locator('.pub-card').first())).slice(0, 70)}`,
+  );
+  // A name may hold the characters a link gives a meaning to; they stay part of the name.
+  await sub.goto('about:blank');
+  await sub.goto(
+    `${url}#/subscribe/${merchantW}?price=3&every=86400&name=${encodeURIComponent('Tea & Coffee + more&price=0.01')}`,
+  );
+  await sub.getByText('What you agree to').waitFor({ timeout: 30_000 });
+  const named = await text(sub.locator('.pub-card'));
+  check(
+    /Tea & Coffee \+ more&price=0\.01/i.test(named) && /at most 3 XLM every day/.test(named),
+    `a name with & and + in it stays a name and changes no price: ${named.slice(0, 80)}`,
+  );
   // A name with markup in it is shown as text.
   await sub.goto('about:blank');
   await sub.goto(

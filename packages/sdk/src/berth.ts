@@ -1432,11 +1432,17 @@ export async function payToAddress(options: {
   /** A `W...` deposit address, or any other address the token accepts. */
   to: string;
   amount: bigint;
+  /**
+   * Called once the transaction is built and signed, right before it is
+   * handed to the network. Until then nothing can be on its way.
+   */
+  sending?: () => void;
 }): Promise<string> {
-  const { network, signer } = options;
-  const built = await buildPayment({ ...options, from: signer.publicKey() });
+  const { network, signer, sending, ...payment } = options;
+  const built = await buildPayment({ ...payment, network, from: signer.publicKey() });
   const tx = TransactionBuilder.fromXDR(built, network.networkPassphrase);
   tx.sign(signer);
+  sending?.();
   return submitSigned(network, tx.toXDR());
 }
 

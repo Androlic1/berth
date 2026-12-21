@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Berth,
+  WrongSignerError,
   billingOf,
   isDepositAddress,
   isInvoiceId,
@@ -12,8 +13,19 @@ import {
 } from '@berth/sdk';
 import { periodText } from '../plan';
 import { NETWORK, XLM } from '../sandbox';
-import { SignerClock, SignerPick, ownSandbox, type Signer } from '../signer';
-import { Chip, TokenSelect, explain, money, parseAmount, short, tokenName, useTokenNames } from '../ui';
+import { SignerClock, SignerPick, SignerSending, ownSandbox, type Signer } from '../signer';
+import { useRunsBerth } from '../trust';
+import {
+  Chip,
+  TokenSelect,
+  explain,
+  money,
+  parseAmount,
+  short,
+  tokenName,
+  tokenStanding,
+  useTokenNames,
+} from '../ui';
 import { PublicShell } from './PublicPay';
 import { when } from './PublicSubscribe';
 
@@ -49,7 +61,8 @@ function endOf(s: Subscription, account: Account, now: bigint): string | undefin
  * subscription with its limit and what was charged, a way to end each one
  * and a way to take the money out. Anyone with the address can read it,
  * as anyone can read the ledger; only the owner's wallet can change
- * anything. It works for any Berth deployment on testnet.
+ * anything. It works for any Berth deployment on testnet, and asks a wallet
+ * to sign only for a contract that runs this site's Berth code.
  */
 export function PublicAccount({ address }: { address: string }) {
   const parsed = useMemo(() => {
@@ -78,10 +91,12 @@ export function PublicAccount({ address }: { address: string }) {
 
 function Owned({ address, contractId, id }: { address: string; contractId: string; id: bigint }) {
   const berth = useMemo(() => new Berth({ contractId, network: NETWORK }), [contractId]);
+  const genuine = useRunsBerth(contractId);
   const [state, setState] = useState<State | null | undefined>(undefined);
   const [problem, setProblem] = useState<string | null>(null);
   const [signer, setSigner] = useState<Signer | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [signed, setSigned] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string; hash?: string } | null>(null);
   const [ending, setEnding] = useState<number | null>(null);
   const [amount, setAmount] = useState('');
@@ -141,24 +156,53 @@ function Owned({ address, contractId, id }: { address: string; contractId: strin
   const isOwner = signer !== null && state?.account.owner === signer.address;
   const with_ = signer?.asks ? ` with ${signer.name}` : '';
 
-  /** Makes one call as the owner, then reads until the ledger shows what it did. */
-  const act = async (key: string, call: OwnerCall, done: string, shows: (now: State) => boolean) => {
-    if (busy !== null || !signer || !isOwner) return;
+  /**
+   * Makes one call as the owner, then reads until the ledger shows what it
+   * did. Resolves to true when the call was made.
+   */
+  const act = async (
+    key: string,
+    call: OwnerCall,
+    done: string,
+    shows: (now: State) => boolean,
+  ): Promise<boolean> => {
+    if (busy !== null || !signer || !isOwner || genuine !== true) return false;
     setBusy(key);
+    setSigned(false);
     setNote(null);
     try {
-      const hash = await signer.send(call);
-      let now = await read();
-      for (let tries = 0; tries < 8 && now && !shows(now); tries += 1) {
-        await pause(1500);
-        now = await read();
+      let hash: string;
+      try {
+        hash = await signer.send(call, undefined, () => setSigned(true));
+      } catch (error) {
+        setNote({
+          ok: false,
+          text:
+            error instanceof WrongSignerError
+              ? `This needs the signature of ${error.needed.map((who) => short(who)).join(' and ')}, not of the connected address. Nothing was sent.`
+              : explain(error),
+        });
+        return false;
       }
-      setState(now);
-      setNote({ ok: true, text: done, hash });
-    } catch (error) {
-      setNote({ ok: false, text: explain(error) });
+      // The call is on the ledger. From here on nothing that goes wrong is a
+      // failure of the call, only of reading what it did.
+      let said = done;
+      try {
+        // The server may answer from a ledger before the one that took the call.
+        let now = await read();
+        for (let tries = 0; tries < 8 && now && !shows(now); tries += 1) {
+          await pause(1500);
+          now = await read();
+        }
+        setState(now);
+      } catch {
+        said = `${done} The page could not read the contract just now and shows the change as soon as it can.`;
+      }
+      setNote({ ok: true, text: said, hash });
+      return true;
     } finally {
       setBusy(null);
+      setSigned(false);
       setEnding(null);
     }
   };
@@ -171,7 +215,10 @@ function Owned({ address, contractId, id }: { address: string; contractId: strin
       (now) => now.rows.find((r) => r.number === row.number)?.subscription.active === false,
     );
   const typed = parseAmount(amount);
+  /** A token this page cannot identify is not one it asks a wallet to sign for. */
+  const known = tokenStanding(token) === 'asset';
   const takeOut = () =>
+    known &&
     typed !== undefined &&
     typed > 0n &&
     typed <= balance &&
@@ -180,8 +227,23 @@ function Owned({ address, contractId, id }: { address: string; contractId: strin
       { call: 'withdraw', id, token, to: signer!.address, amount: typed },
       `${money(typed, token)} was sent to your wallet.`,
       (now) => (now.balances[token] ?? 0n) <= balance - typed,
-    ).then(() => setAmount(''));
+    ).then((made) => made && setAmount(''));
 
+  if (genuine === false) {
+    return (
+      <PublicShell>
+        <div className="pub-card">
+          <h1>This address is not an account this site can show</h1>
+          <p className="lead" data-refused="contract">
+            The contract in this address, <span className="mono">{short(contractId, 5, 5)}</span>, does not
+            run the Berth code this site was built with, or nothing is deployed there. The page cannot tell
+            what a call to it would do, so it shows nothing from it and asks no wallet to sign anything.
+          </p>
+          {note && !note.ok && <p className="error">{note.text}</p>}
+        </div>
+      </PublicShell>
+    );
+  }
   if (state === undefined) {
     return (
       <PublicShell contractId={contractId}>
@@ -319,7 +381,10 @@ function Owned({ address, contractId, id }: { address: string; contractId: strin
         </ul>
 
         <h2 className="pub-h2">Change something</h2>
-        <SignerPick contractId={contractId} signer={signer} onChange={setSigner} locked={busy !== null} />
+        {genuine === undefined && <p className="pub-foot">Checking the contract in this address…</p>}
+        {genuine && (
+          <SignerPick contractId={contractId} signer={signer} onChange={setSigner} locked={busy !== null} />
+        )}
         {signer && !isOwner && (
           <p className="error">
             This account belongs to <span className="mono">{short(state.account.owner, 5, 5)}</span>, not to
@@ -344,7 +409,7 @@ function Owned({ address, contractId, id }: { address: string; contractId: strin
                 type="button"
                 className="btn btn-plain"
                 data-action="account-withdraw"
-                disabled={busy !== null || typed === undefined || typed <= 0n || typed > balance}
+                disabled={busy !== null || !known || typed === undefined || typed <= 0n || typed > balance}
                 aria-busy={busy === 'withdraw'}
                 onClick={() => void takeOut()}
               >
@@ -363,13 +428,21 @@ function Owned({ address, contractId, id }: { address: string; contractId: strin
             {typed !== undefined && typed > balance && (
               <p className="hint">The account holds {money(balance, token)}.</p>
             )}
+            {!known && (
+              <p className="hint" data-refused="token">
+                {tokenStanding(token) === 'unread'
+                  ? 'Checking this token…'
+                  : 'This token is not XLM or another Stellar asset this page can identify. Taking it out would run its own code under your signature, so the page does not ask a wallet to sign for it.'}
+              </p>
+            )}
             <p className="hint">
               A plan whose price is not in the account when its period comes goes past due, and the merchant
               may end it after a while. Nothing is owed later for a period that was not charged.
             </p>
           </div>
         )}
-        {signer?.asks && busy !== null && <SignerClock name={signer.name} />}
+        {signer?.asks && busy !== null && !signed && <SignerClock name={signer.name} />}
+        {signer && busy !== null && signed && <SignerSending name={signer.name} />}
         {note && (
           <p className={note.ok ? 'notice notice-ok' : 'error'}>
             {note.text}{' '}

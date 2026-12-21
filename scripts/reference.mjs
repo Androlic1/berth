@@ -5,7 +5,8 @@
 //   node scripts/reference.mjs .berth/record.json ["Charge by the paid-API server=<hash>" ...]
 //
 // It copies the record to packages/cli/reference.json (with any further
-// transactions named on the command line), rewrites the table between the
+// transactions named on the command line, each a charge under a
+// subscription made by one of the examples), rewrites the table between the
 // two markers in README.md and sets the contract in apps/web/src/reference.ts.
 // With no argument it only rewrites the table from the record already there.
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -20,7 +21,8 @@ for (const entry of more) {
   if (cut < 1 || !/^[0-9a-f]{64}$/.test(hash))
     throw new Error(`"${entry}" is not of the form "what=<transaction hash>"`);
   record.transactions = record.transactions.filter((known) => known.what !== what);
-  record.transactions.push({ what, hash });
+  // A transaction named here is a charge under a subscription, made by one of the examples.
+  record.transactions.push({ what, hash, does: { kind: 'call', fn: 'charge' } });
 }
 if (record.network !== 'testnet') throw new Error('the reference deployment is one on testnet');
 writeFileSync(at('packages/cli/reference.json'), `${JSON.stringify(record, null, 2)}\n`);

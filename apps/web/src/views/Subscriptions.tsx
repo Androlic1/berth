@@ -288,7 +288,8 @@ function Billing({ sandbox, snap }: { sandbox: Sandbox; snap: Snapshot }) {
         </Button>
         <Button
           action="bill-auto"
-          disabled={!price}
+          // Stopping it never depends on what is typed in the price field.
+          disabled={!price && !setup.on}
           title="Runs every few seconds for as long as this page is open."
           onClick={() => change({ on: !setup.on })}
         >

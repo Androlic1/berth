@@ -349,10 +349,13 @@ export class Sandbox {
     });
   }
 
-  /** A plain token transfer from one of the wallets, as any wallet does it. */
-  pay(from: Role, to: string, amount: bigint, token: string): Promise<string> {
+  /**
+   * A plain token transfer from one of the wallets, as any wallet does it.
+   * `sending` is called right before the transfer is handed to the network.
+   */
+  pay(from: Role, to: string, amount: bigint, token: string, sending?: () => void): Promise<string> {
     return this.queue(from, () =>
-      payToAddress({ network: NETWORK, signer: this.keys[from], token, to, amount }),
+      payToAddress({ network: NETWORK, signer: this.keys[from], token, to, amount, sending }),
     );
   }
 
@@ -376,8 +379,14 @@ export class Sandbox {
    * Pays the drop address of `id` with a plain transfer and collects it
    * right away, which credits it with no attester involved.
    */
-  async payDrop(from: Role, id: bigint, amount: bigint, token: string): Promise<string> {
-    const hash = await this.pay(from, this.berth.dropAddress(id), amount, token);
+  async payDrop(
+    from: Role,
+    id: bigint,
+    amount: bigint,
+    token: string,
+    sending?: () => void,
+  ): Promise<string> {
+    const hash = await this.pay(from, this.berth.dropAddress(id), amount, token, sending);
     await this.collect(from, id, token);
     return hash;
   }

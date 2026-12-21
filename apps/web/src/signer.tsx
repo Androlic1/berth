@@ -19,9 +19,11 @@ export interface Signer {
   /**
    * Makes one call and returns its transaction hash once the ledger has
    * applied it. `beforeSending` runs after the signature and before
-   * anything is sent, and throws to call it off.
+   * anything is sent, and throws to call it off. `answered` is called
+   * once the signature is there, which for a wallet can be minutes after
+   * it was asked.
    */
-  send(call: OwnerCall, beforeSending?: () => Promise<void>): Promise<string>;
+  send(call: OwnerCall, beforeSending?: () => Promise<void>, answered?: () => void): Promise<string>;
 }
 
 /** The sandbox made in this browser, when the page is about its contract. */
@@ -35,8 +37,8 @@ function walletSigner(wallet: Wallet, address: string, contractId: string): Sign
     name: wallet.name,
     address,
     asks: true,
-    send: (call, beforeSending) =>
-      callWithWallet({ wallet, address }, { network: NETWORK, contractId }, call, beforeSending),
+    send: (call, beforeSending, answered) =>
+      callWithWallet({ wallet, address }, { network: NETWORK, contractId }, call, beforeSending, answered),
   };
 }
 
@@ -47,7 +49,7 @@ function sandboxSigner(sandbox: Sandbox): Signer {
     address: key.publicKey(),
     asks: false,
     // One transaction of a key at a time, like everything else the sandbox sends.
-    send: (call, beforeSending) =>
+    send: (call, beforeSending, answered) =>
       sandbox.queue('customer', async () => {
         const built = await buildCall(
           { network: NETWORK, contractId: sandbox.contractId, from: key.publicKey() },
@@ -55,6 +57,7 @@ function sandboxSigner(sandbox: Sandbox): Signer {
         );
         const tx = TransactionBuilder.fromXDR(built, NETWORK.networkPassphrase);
         tx.sign(key);
+        answered?.();
         await beforeSending?.();
         return submitSigned(NETWORK, tx.toXDR());
       }),
@@ -173,7 +176,11 @@ export function SignerPick(props: {
   );
 }
 
-/** Counts down the time a wallet has to answer a request to sign. */
+/**
+ * Counts down the time a wallet has to answer a request to sign. It is for
+ * the time the wallet is being asked and no longer: once the wallet has
+ * answered, `SignerSending` says what happens next.
+ */
 export function SignerClock({ name }: { name: string }) {
   const [left, setLeft] = useState(ANSWER_TIME);
   useEffect(() => {
@@ -191,6 +198,16 @@ export function SignerClock({ name }: { name: string }) {
       {left > 0
         ? `Waiting for ${name} to answer. The request is good for ${minutes}:${seconds} more; after that nothing is sent and you can start again.`
         : `The request to ${name} has expired. Nothing was sent.`}
+    </span>
+  );
+}
+
+/** Shown from the moment the signature is there until the ledger has answered. */
+export function SignerSending({ name }: { name: string }) {
+  return (
+    <span className="hint answer-clock">
+      Signed by {name}. It is being sent and the page is waiting for the ledger; this takes a few seconds. Do
+      not sign it a second time.
     </span>
   );
 }

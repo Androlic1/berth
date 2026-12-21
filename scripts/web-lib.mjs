@@ -3,8 +3,10 @@
 // repository:
 //
 //   npm install --no-save playwright && npx playwright install chromium
-//   npm run web:build
 //   npm run web:e2e
+//
+// `npm run web:e2e` builds the site first. To run one script alone, build
+// it with `npm run web:build` before.
 //
 // Set BERTH_WEB_URL to test a site that is already being served, and
 // BERTH_SHOTS to a directory to keep screenshots.

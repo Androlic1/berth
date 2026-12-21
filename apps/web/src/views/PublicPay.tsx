@@ -26,9 +26,12 @@ import {
   short,
   tokenName,
   tokenNote,
+  tokenStanding,
   useCountdown,
   useTokenNames,
 } from '../ui';
+import { SignerSending } from '../signer';
+import { useRunsBerth } from '../trust';
 import { UNREADABLE, leftToPay, whyNot, type Due } from '../due';
 import { payingAlone, payingElsewhere, usePayingElsewhere, type Paying } from '../paying';
 import {
@@ -489,6 +492,15 @@ function HowToPay(props: {
   const [usable, setUsable] = useState<Wallet[]>(() => WALLETS.filter((w) => w.kind === 'web'));
   const [wallet, setWallet] = useState<Connected | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  // Whether the wallet has answered the request that is running.
+  const [answered, setAnswered] = useState(false);
+  // A wallet is asked to sign only what this page can vouch for: a transfer
+  // of a Stellar asset, and a call of a contract that runs this site's code.
+  // The address and, through the contract, the token come from a link.
+  useTokenNames([props.token]);
+  const genuine = useRunsBerth(props.contractId);
+  const standing = tokenStanding(props.token);
+  const signs = genuine === true && standing === 'asset';
   // Which of the two addresses the payer uses.
   const [chosen, setChosen] = useState<'w' | 'drop'>('w');
   const via = props.drop ? chosen : 'w';
@@ -525,12 +537,11 @@ function HowToPay(props: {
 
   const collectWith = (how: 'wallet' | 'sandbox') =>
     how === 'wallet'
-      ? collectWithWallet(wallet!, {
-          network: NETWORK,
-          contractId: props.contractId,
-          id: props.id,
-          token: props.token,
-        })
+      ? collectWithWallet(
+          wallet!,
+          { network: NETWORK, contractId: props.contractId, id: props.id, token: props.token },
+          () => setAnswered(true),
+        )
       : sandbox!.collect('customer', props.id, props.token);
 
   const connect = async (choice: Wallet) => {
@@ -550,10 +561,11 @@ function HowToPay(props: {
 
   const pay = async (how: 'wallet' | 'sandbox') => {
     if (locked || !props.amount) return;
-    if (how === 'wallet' && !wallet) return;
+    if (how === 'wallet' && (!wallet || !signs)) return;
     // Asked again at the click: the other tab may have started a moment ago.
     if (isInvoiceId(props.id) && payingElsewhere(props.contractId, props.id)) return;
     setBusy(how);
+    setAnswered(false);
     setResult(null);
     try {
       const amount = props.amount;
@@ -578,13 +590,13 @@ function HowToPay(props: {
         if (how === 'wallet') {
           return payWithWallet(
             wallet!,
-            { network: NETWORK, token: props.token, to: target, amount },
+            { network: NETWORK, contractId: props.contractId, token: props.token, to: target, amount },
             stillDue,
             paying?.sending,
+            () => setAnswered(true),
           );
         }
-        paying?.sending();
-        return sandbox!.pay('customer', target, amount, props.token);
+        return sandbox!.pay('customer', target, amount, props.token, paying?.sending);
       };
       // An invoice should be paid once, so the tabs of this browser take
       // turns; an account takes any number of deposits.
@@ -608,6 +620,8 @@ function HowToPay(props: {
         // The same wallet brings it in. If that fails, the money still
         // waits at the drop address and the button below collects it.
         try {
+          // The wallet is asked a second time, for the call that collects.
+          setAnswered(false);
           await collectWith(how);
           setResult({
             ok: true,
@@ -638,7 +652,9 @@ function HowToPay(props: {
 
   const collect = async (how: 'wallet' | 'sandbox') => {
     if (busy !== null) return;
+    if (how === 'wallet' && !signs) return;
     setBusy(`collect-${how}`);
+    setAnswered(false);
     setResult(null);
     try {
       const hash = await collectWith(how);
@@ -716,7 +732,7 @@ function HowToPay(props: {
                 Collect
               </button>
             )}
-            {wallet && (
+            {wallet && signs && (
               <button
                 type="button"
                 className="btn btn-plain btn-small"
@@ -752,12 +768,25 @@ function HowToPay(props: {
             </div>
           </div>
           <div className="pay-actions">
-            {wallet ? (
+            {genuine === false ? (
+              <span className="error" data-refused="contract">
+                The contract in this address does not run the Berth code this site was built with, so the page
+                asks no wallet to pay it or to call it. Do not pay unless you know where the address comes
+                from.
+              </span>
+            ) : standing === 'stranger' ? (
+              <span className="error" data-refused="token">
+                This token is not XLM or another Stellar asset this page can identify. Paying with it would
+                run its own code under your signature, so the page asks no wallet to sign for it.
+              </span>
+            ) : !signs ? (
+              <span className="hint">Checking the contract and the token before a wallet is asked…</span>
+            ) : wallet ? (
               <>
                 <button
                   type="button"
                   className="btn btn-primary"
-                  disabled={!props.amount || locked || (via === 'w' && !wallet.wallet.muxed)}
+                  disabled={!props.amount || locked || !signs || (via === 'w' && !wallet.wallet.muxed)}
                   aria-busy={busy === 'wallet'}
                   onClick={() => void pay('wallet')}
                 >
@@ -812,9 +841,13 @@ function HowToPay(props: {
                 Pay from the sandbox customer wallet
               </button>
             )}
-            {wallet && (busy === 'wallet' || busy === 'collect-wallet') && (
-              <AnswerClock name={wallet.wallet.name} />
-            )}
+            {wallet &&
+              (busy === 'wallet' || busy === 'collect-wallet') &&
+              (answered ? (
+                <SignerSending name={wallet.wallet.name} />
+              ) : (
+                <AnswerClock name={wallet.wallet.name} />
+              ))}
             {wallet && via === 'w' && !wallet.wallet.muxed && (
               <span className="hint">
                 {wallet.wallet.name} cannot read a W address yet: its transaction decoder is older than the
@@ -832,7 +865,7 @@ function HowToPay(props: {
                 , so the invoice is not paid twice by accident.
               </span>
             )}
-            {!wallet && (
+            {!wallet && signs && (
               <span className="hint">
                 Choosing a wallet only asks it for an address; nothing is paid until the next button.{' '}
                 {via === 'drop'

@@ -17,7 +17,11 @@ export function Books({ snap }: ViewProps) {
     {
       ok: report.unexplained.length === 0,
       title: 'Nothing was credited that the ledger does not show',
-      detail: `${report.unexplained.length} accepted receipts without a matching deposit.`,
+      detail:
+        `${report.unexplained.length} accepted receipts without a matching deposit.` +
+        (report.beyond.length > 0
+          ? ` ${report.beyond.length} more are for deposits older than the events the RPC keeps; ${report.beyond.filter((one) => one.archive === 'matches').length} of them were found in the ledger’s archive and match.`
+          : ''),
     },
     {
       ok: report.books.every((b) => b.held >= b.owed),

@@ -209,6 +209,11 @@ export async function ensureAssetContract(options: {
 /**
  * Asks a token contract which asset it is. Undefined when the contract is
  * not a Stellar asset contract or cannot be read.
+ *
+ * Any contract can answer `name()` with `native` or with the code and
+ * issuer of an asset that is not its own. The address of an asset's
+ * contract follows from the asset, so the answer is believed only when it
+ * leads back to the contract that gave it.
  */
 export async function assetInfo(network: Network, token: string): Promise<AssetInfo | undefined> {
   // A simulation is never submitted, so its source account does not have to exist.
@@ -222,7 +227,22 @@ export async function assetInfo(network: Network, token: string): Promise<AssetI
   const sim = await rpcServer(network).simulateTransaction(tx);
   if (!rpc.Api.isSimulationSuccess(sim) || !sim.result) return undefined;
   const name: unknown = scValToNative(sim.result.retval);
-  return typeof name === 'string' ? parseAssetName(name) : undefined;
+  return typeof name === 'string' ? assetNamed(network, token, name) : undefined;
+}
+
+/** The asset `name` describes, if `token` is that asset's own contract. */
+export function assetNamed(network: Network, token: string, name: string): AssetInfo | undefined {
+  const claimed = parseAssetName(name);
+  if (!claimed) return undefined;
+  try {
+    const own = claimed.issuer
+      ? assetContractId(network, { code: claimed.code, issuer: claimed.issuer })
+      : Asset.native().contractId(network.networkPassphrase);
+    return own === token ? claimed : undefined;
+  } catch {
+    // A code or issuer that is no asset at all.
+    return undefined;
+  }
 }
 
 async function submit(server: rpc.Server, tx: Transaction, what: string): Promise<string> {

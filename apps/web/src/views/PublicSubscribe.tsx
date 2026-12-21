@@ -1,9 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Berth, billingOf, tokenBalance, type Billing, type OwnerCall } from '@berth/sdk';
+import { Berth, WrongSignerError, billingOf, tokenBalance, type Billing, type OwnerCall } from '@berth/sdk';
 import { parsePlanLink, periodText, type LinkedPlan } from '../plan';
 import { NETWORK } from '../sandbox';
-import { SignerClock, SignerPick, type Signer } from '../signer';
-import { Copy, explain, money, parseAmount, short, tokenName, tokenNote, useTokenNames } from '../ui';
+import { SignerClock, SignerPick, SignerSending, type Signer } from '../signer';
+import { useRunsBerth } from '../trust';
+import {
+  Copy,
+  explain,
+  money,
+  parseAmount,
+  short,
+  tokenName,
+  tokenNote,
+  tokenStanding,
+  useTokenNames,
+} from '../ui';
 import { PublicShell } from './PublicPay';
 
 /** What the connected address has in this contract, as far as the plan is concerned. */
@@ -69,6 +80,12 @@ function Subscribe({ plan }: { plan: LinkedPlan }) {
   const { contractId, token, price } = plan;
   const berth = useMemo(() => new Berth({ contractId, network: NETWORK }), [contractId]);
   useTokenNames([token]);
+  // Both come from a link anyone can write. A wallet is asked to sign only
+  // when the contract runs this site's Berth code and the token is an asset
+  // the page can identify; otherwise the page cannot say what signing does.
+  const genuine = useRunsBerth(contractId);
+  const standing = tokenStanding(token);
+  const safe = genuine === true && standing === 'asset';
   const show = (units: bigint) => money(units, token);
   const every = periodText(plan.period);
 
@@ -76,6 +93,7 @@ function Subscribe({ plan }: { plan: LinkedPlan }) {
   const [merchant, setMerchant] = useState<boolean>();
   const [unread, setUnread] = useState<string | null>(null);
   useEffect(() => {
+    if (genuine !== true) return;
     let live = true;
     const look = () =>
       berth.account(plan.merchant).then(
@@ -94,18 +112,36 @@ function Subscribe({ plan }: { plan: LinkedPlan }) {
     return () => {
       live = false;
     };
-  }, [berth, plan.merchant]);
+  }, [berth, plan.merchant, genuine]);
 
   const [signer, setSigner] = useState<Signer | null>(null);
   const [mine, setMine] = useState<Mine | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  // Whether the signer has answered: before that a wallet is being asked, after it the call is on its way.
+  const [signed, setSigned] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string; hash?: string } | null>(null);
   const [amount, setAmount] = useState('');
 
+  // Which accounts an address owns is found by going through the contract's
+  // accounts, which is many reads. It changes only when an account is opened
+  // or handed over, so the answer is kept for a minute and thrown away
+  // after every call made from here.
+  const owned = useRef<{ address: string; accounts: bigint[]; at: number } | null>(null);
+  const accountsOf = useCallback(
+    async (address: string, fresh: boolean): Promise<bigint[]> => {
+      const kept = owned.current;
+      if (!fresh && kept && kept.address === address && Date.now() - kept.at < 60_000) return kept.accounts;
+      const accounts = await berth.accountsOf(address);
+      owned.current = { address, accounts, at: Date.now() };
+      return accounts;
+    },
+    [berth],
+  );
+
   const readMine = useCallback(
-    async (address: string): Promise<Mine> => {
+    async (address: string, fresh = false): Promise<Mine> => {
       const [accounts, now, held] = await Promise.all([
-        berth.accountsOf(address),
+        accountsOf(address, fresh),
         berth.ledgerTime(),
         // An address without a trustline to the token has no balance to read.
         tokenBalance(NETWORK, token, address).catch(() => undefined),
@@ -113,7 +149,7 @@ function Subscribe({ plan }: { plan: LinkedPlan }) {
       // An address can own several accounts. One that already pays for this
       // plan is the one to show; otherwise the newest.
       let chosen: Mine = { balance: 0n, held };
-      for (const account of accounts.slice(0, 5)) {
+      for (const account of accounts) {
         const [balance, subscriptions] = await Promise.all([
           berth.balance(account, token),
           berth.subscriptions(account),
@@ -136,7 +172,7 @@ function Subscribe({ plan }: { plan: LinkedPlan }) {
       }
       return chosen;
     },
-    [berth, plan.merchant, plan.period, price, token],
+    [accountsOf, berth, plan.merchant, plan.period, price, token],
   );
 
   // Kept current while a wallet is connected and nothing is being sent.
@@ -147,13 +183,18 @@ function Subscribe({ plan }: { plan: LinkedPlan }) {
     setNote(null);
     if (!signer) return;
     let live = true;
+    // One look at a time: a slow one is not overtaken by the next.
+    let looking = false;
     const look = async () => {
-      if (busyNow.current) return;
+      if (busyNow.current || looking) return;
+      looking = true;
       try {
         const now = await readMine(signer.address);
         if (live && !busyNow.current) setMine(now);
       } catch {
         // The next look tries again.
+      } finally {
+        looking = false;
       }
     };
     void look();
@@ -164,7 +205,10 @@ function Subscribe({ plan }: { plan: LinkedPlan }) {
     };
   }, [signer, readMine]);
 
-  /** Makes one call, then reads until the ledger shows what it did. */
+  /**
+   * Makes one call, then reads until the ledger shows what it did. Resolves
+   * to true when the call was made.
+   */
   const act = async (
     key: string,
     call: (now: Mine) => OwnerCall,
@@ -172,41 +216,69 @@ function Subscribe({ plan }: { plan: LinkedPlan }) {
     shows: (now: Mine) => boolean,
     /** Says why the call should not be made after all; asked right before building and again before sending. */
     whyNot: (now: Mine) => string | undefined,
-  ) => {
-    if (busy !== null || !signer) return;
+  ): Promise<boolean> => {
+    if (busy !== null || !signer) return false;
     setBusy(key);
+    setSigned(false);
     setNote(null);
+    // Only opening an account changes which accounts the address owns.
+    const fresh = key === 'open';
     try {
-      const hash = await alone(`berth-subscribe:${contractId}:${signer.address}`, async () => {
-        const check = async () => {
-          const now = await readMine(signer.address);
-          const reason = whyNot(now);
-          if (reason) {
-            setMine(now);
-            throw new Error(reason);
-          }
-          return now;
-        };
-        const now = await check();
-        return signer.send(call(now), async () => void (await check()));
-      });
-      // The server may answer from a ledger before the one that took the call.
-      let now = await readMine(signer.address);
-      for (let tries = 0; tries < 8 && !shows(now); tries += 1) {
-        await pause(1500);
-        now = await readMine(signer.address);
-      }
-      setMine(now);
-      setNote({ ok: true, text: done, hash });
-    } catch (error) {
-      setNote({ ok: false, text: explain(error) });
+      let hash: string;
       try {
-        setMine(await readMine(signer.address));
-      } catch {
-        // What the page showed before stays.
+        hash = await alone(`berth-subscribe:${contractId}:${signer.address}`, async () => {
+          const check = async (again: boolean) => {
+            const now = await readMine(signer.address, again);
+            const reason = whyNot(now);
+            if (reason) {
+              setMine(now);
+              throw new Error(reason);
+            }
+            return now;
+          };
+          const now = await check(true);
+          return signer.send(
+            call(now),
+            async () => void (await check(fresh)),
+            () => setSigned(true),
+          );
+        });
+      } catch (error) {
+        setNote({
+          ok: false,
+          text:
+            error instanceof WrongSignerError
+              ? key === 'open'
+                ? 'This contract lets only its operator open accounts, so one cannot be opened from here. Nothing was sent. Ask the merchant to open an account for your address.'
+                : `This needs the signature of ${error.needed.map((who) => short(who)).join(' and ')}, not of the connected address. Nothing was sent.`
+              : explain(error),
+        });
+        try {
+          setMine(await readMine(signer.address, fresh));
+        } catch {
+          // What the page showed before stays.
+        }
+        return false;
       }
+      // The call is on the ledger. From here on nothing that goes wrong is a
+      // failure of the call, only of reading what it did.
+      let said = done;
+      try {
+        // The server may answer from a ledger before the one that took the call.
+        let now = await readMine(signer.address, fresh);
+        for (let tries = 0; tries < 8 && !shows(now); tries += 1) {
+          await pause(1500);
+          now = await readMine(signer.address, fresh);
+        }
+        setMine(now);
+      } catch {
+        said = `${done} The page could not read the contract just now and shows the change as soon as it can.`;
+      }
+      setNote({ ok: true, text: said, hash });
+      return true;
     } finally {
       setBusy(null);
+      setSigned(false);
     }
   };
 
@@ -225,17 +297,26 @@ function Subscribe({ plan }: { plan: LinkedPlan }) {
           ? 'This address has an account here already, so nothing was sent.'
           : undefined,
     );
-  const deposit = () =>
-    typed !== undefined &&
-    typed > 0n &&
-    act(
+  const deposit = async () => {
+    if (typed === undefined || typed <= 0n || !mine) return;
+    // What the page showed when the button was pressed. A deposit can be
+    // made any number of times, so the one thing that tells a second press
+    // from a first is that the balance has moved since.
+    const shown = mine.balance;
+    const made = await act(
       'deposit',
       (now) => ({ call: 'deposit', to: now.account!, token, amount: typed }),
       `${show(typed)} is in your account.`,
-      (now) => now.balance >= (mine?.balance ?? 0n) + typed,
+      (now) => now.balance >= shown + typed,
       (now) =>
-        now.account === undefined ? 'The account could not be found, so nothing was sent.' : undefined,
-    ).then(() => setAmount(''));
+        now.account === undefined
+          ? 'The account could not be found, so nothing was sent.'
+          : now.balance !== shown
+            ? `The account holds ${show(now.balance)} now, not the ${show(shown)} this page showed when you pressed the button, so nothing was sent. Look at it again and press once more if you still want to add money.`
+            : undefined,
+    );
+    if (made) setAmount('');
+  };
   const agree = () =>
     act(
       'agree',
@@ -284,13 +365,30 @@ function Subscribe({ plan }: { plan: LinkedPlan }) {
           Paid to account {plan.merchant.toString()} of contract{' '}
           <span className="mono">{short(contractId, 5, 5)}</span>. {tokenNote(token)}
         </p>
-        {merchant === false && (
+        {genuine === false && (
+          <p className="error" data-refused="contract">
+            The contract in this link does not run the Berth code this site was built with, or nothing is
+            deployed there. The page cannot tell what signing a call to it would do, so it asks no wallet to
+            sign anything. Do not subscribe; ask whoever sent the link where it comes from.
+          </p>
+        )}
+        {genuine === true && standing === 'stranger' && (
+          <p className="error" data-refused="token">
+            The token in this link is not XLM or another Stellar asset this page can identify. Paying with it
+            would run its own code under your signature, so the page asks no wallet to sign anything. Do not
+            subscribe; ask whoever sent the link for one in a Stellar asset.
+          </p>
+        )}
+        {(genuine === undefined || (genuine && standing === 'unread')) && (
+          <p className="pub-foot">Checking the contract and the token in this link…</p>
+        )}
+        {safe && merchant === false && (
           <p className="error">
             Account {plan.merchant.toString()} does not exist in this contract, so there is nobody to pay. Do
             not subscribe; ask whoever sent the link for a new one.
           </p>
         )}
-        {unread && merchant === undefined && (
+        {safe && unread && merchant === undefined && (
           <p className="pub-foot">Could not read the contract, trying again: {unread}</p>
         )}
 
@@ -312,7 +410,7 @@ function Subscribe({ plan }: { plan: LinkedPlan }) {
           </li>
         </ul>
 
-        {merchant && (
+        {safe && merchant && (
           <>
             <h2 className="pub-h2">Subscribe with your wallet</h2>
             <SignerPick contractId={contractId} signer={signer} onChange={setSigner} locked={busy !== null} />
@@ -422,7 +520,8 @@ function Subscribe({ plan }: { plan: LinkedPlan }) {
                 </li>
               </ol>
             )}
-            {signer?.asks && busy !== null && <SignerClock name={signer.name} />}
+            {signer?.asks && busy !== null && !signed && <SignerClock name={signer.name} />}
+            {signer && busy !== null && signed && <SignerSending name={signer.name} />}
             {note && (
               <p className={note.ok ? 'notice notice-ok' : 'error'}>
                 {note.text}{' '}
@@ -459,6 +558,8 @@ function Subscribe({ plan }: { plan: LinkedPlan }) {
             )}
           </>
         )}
+        {/* What a refused step said stays readable after the page has taken the wallet away. */}
+        {!(safe && merchant) && note && !note.ok && <p className="error">{note.text}</p>}
       </div>
     </PublicShell>
   );

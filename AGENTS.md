@@ -21,8 +21,9 @@ npm run demo
 ```
 
 `npm run verify` takes half a minute and only reads. It compares the contract code in this repository with the
-code of the reference deployment on testnet, looks up every transaction the README lists and reads the state
-they left. It prints one line per claim, `ok`, `FAIL` or `?` (could not be checked), and ends with
+code of the reference deployment on testnet, looks up every transaction the README lists, reads what each one
+asks for (that it creates this very contract from that code, calls the named function of this contract, or pays
+an address this contract gives) and reads the state they left. It prints one line per claim, `ok`, `FAIL` or `?` (could not be checked), and ends with
 `Everything listed holds.` Exit code 0 means every claim was confirmed, 2 that one failed, 3 that one could not
 be checked, for example because testnet was reset since.
 
@@ -50,7 +51,7 @@ npm run berth -- invoice create --merchant 1 --amount 5 --memo test --as demo-me
 npm run berth -- pay <the W address it prints> 5 --as demo-customer
 npm run berth -- attest once --as demo-attester-a
 npm run berth -- attest once --as demo-attester-b
-npm run berth -- invoice show 1-3
+npm run berth -- invoice show 1-4
 ```
 
 The demo leaves account 1 (merchant) with a rule that gives 20% of its income to account 2 (partner), account 3
@@ -113,8 +114,9 @@ Serves the app on http://localhost:5173. "Try the demo shop" opens a shop that i
 makes its own keys and deploys its own contract.
 
 To check it without a person, `npm run web:e2e` drives the pages in a browser with Playwright, which is not a
-dependency of this repository (`scripts/web-lib.mjs` has the two commands to install it). It runs four scripts,
-each of which can be run alone and prints `PASSED`:
+dependency of this repository (the first lines of `scripts/web-lib.mjs` have the command that installs it). It
+builds the site, then runs four scripts, each of which can be run alone once the site is built and prints
+`PASSED`:
 
 - `scripts/web-walkthrough.mjs`: the sandbox through the whole flow, in XLM and in its test USDC
 - `scripts/web-shop.mjs`: the demo shop, from order to download, receipt and audit
@@ -132,7 +134,7 @@ example http://localhost:5173/#/audit/ followed by the contract id from the READ
 ## Tests
 
 ```
-npm test             # SDK, attester, audit, biller, command line: 177 tests, no network
+npm test             # SDK, attester, audit, biller, command line, plan links: 198 tests, no network
 cargo test           # contract: 77 tests, about a minute
 ```
 

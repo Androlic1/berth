@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { TESTNET, depositAddress, dropAddress, invoiceId, nativeToken } from '@berth/sdk';
-import { KNOWN_FLAGS, duration, parse, run, span } from '../src/commands.js';
+import { KNOWN_FLAGS, duration, parse, run, siteBase, span } from '../src/commands.js';
 import { Context, UsageError } from '../src/context.js';
 
 const CONTRACT = 'CAYC22GGAUHLMKWWJCOI2UQYW66GQWGLQBLK2UN47KJRTXMXM22PRYSV';
@@ -216,6 +216,25 @@ test('a plan link is checked before anything is read', async () => {
   // Only an account can be subscribed to.
   await link({ merchant: '0' }, ['pro:5:30d'], /--merchant is the id of an account/);
   await link({ merchant: 'inv:1-2' }, ['pro:5:30d'], /--merchant is the id of an account/);
+  // The page reads a price with seven decimals and a period of at most ten years.
+  await link({ merchant: '1', decimals: '6' }, ['pro:5:30d'], /Stellar assets, which have 7 decimals/);
+  await link({ merchant: '1' }, ['pro:5:4000d'], /at most ten years/);
+  await link({ merchant: '1' }, [`${'n'.repeat(61)}:5:30d`], /at most 60 characters/);
+  await link({ merchant: '1', site: 'shop.example' }, ['pro:5:30d'], /--site must be an http\(s\) address/);
+  await link({ merchant: '1', site: 'ftp://shop.example' }, ['pro:5:30d'], /--site must be an http/);
+});
+
+test('a plan link is put after the address of the site, whatever that ends in', () => {
+  assert.equal(siteBase('https://shop.example'), 'https://shop.example/');
+  assert.equal(siteBase('https://shop.example/'), 'https://shop.example/');
+  assert.equal(siteBase('https://shop.example/berth'), 'https://shop.example/berth/');
+  assert.equal(siteBase('https://shop.example/berth/'), 'https://shop.example/berth/');
+  // A file is not a folder: no slash is put after it.
+  assert.equal(siteBase('https://shop.example/berth/index.html'), 'https://shop.example/berth/index.html');
+  // What follows # or ? is not part of where the site is.
+  assert.equal(siteBase('https://shop.example/berth/#/shop'), 'https://shop.example/berth/');
+  assert.equal(siteBase('https://shop.example/index.html?x=1#/pay'), 'https://shop.example/index.html');
+  assert.equal(siteBase('http://localhost:5173'), 'http://localhost:5173/');
 });
 
 test('verify needs a record of the network it is asked about', async () => {

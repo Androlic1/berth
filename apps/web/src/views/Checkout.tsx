@@ -256,7 +256,7 @@ function PayPage({ sandbox, snap, invoice }: ViewProps & { invoice: Row }) {
   const dropUnread = unread === invoice.id;
   const pageBehind = behind === invoice.id;
   const onItsWay = sent !== undefined || waiting.length > 0 || elsewhere || dropUnread || pageBehind;
-  const send = (key: string, done: string, work: () => Promise<string | void>) => {
+  const send = (key: string, done: string, work: (sending: () => void) => Promise<string | void>) => {
     // Asked again at the click: the other tab may have started a moment ago.
     if (payingElsewhere(sandbox.contractId, invoice.id)) return Promise.resolve();
     return run(
@@ -291,8 +291,8 @@ function PayPage({ sandbox, snap, invoice }: ViewProps & { invoice: Row }) {
               );
             }
           }
-          paying.sending();
-          const hash = await work();
+          // The work says when it hands the payment to the network.
+          const hash = await work(paying.sending);
           setSent(mark);
           return hash;
         }),
@@ -300,7 +300,7 @@ function PayPage({ sandbox, snap, invoice }: ViewProps & { invoice: Row }) {
     );
   };
   const pay = (key: string, amount: bigint, done: string) =>
-    send(key, done, () => sandbox.pay('customer', invoice.address, amount, token));
+    send(key, done, (sending) => sandbox.pay('customer', invoice.address, amount, token, sending));
   const percent =
     invoice.amount === 0n ? 0 : Math.min(100, Number((invoice.received * 100n) / invoice.amount));
   // Offered only while something is left to pay and nothing is on its way, for exactly that amount.
@@ -446,8 +446,8 @@ function PayPage({ sandbox, snap, invoice }: ViewProps & { invoice: Row }) {
               disabled={onItsWay}
               title="A plain transfer to the invoice's drop address, collected right away. No attester sees it."
               onClick={() =>
-                send('drop', 'Paid and credited with no attester', () =>
-                  sandbox.payDrop('customer', invoice.id, owed, token),
+                send('drop', 'Paid and credited with no attester', (sending) =>
+                  sandbox.payDrop('customer', invoice.id, owed, token, sending),
                 )
               }
             >

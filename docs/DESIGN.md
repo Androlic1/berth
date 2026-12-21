@@ -264,8 +264,34 @@ address as source and returns the transaction; the wallet signs it; `submitSigne
 sent" only when that is known. The page works out which step is next from the ledger alone: whether the address
 owns an account (the contract has no index by owner, so the page reads the newest 400 accounts), what it holds,
 and whether a subscription that fits the plan already exists. A reload or a second tab therefore sees the same
-state. Against a double click and a second tab the page takes a lock named after the contract and the address,
-and checks once more before building and before sending that the step is still the next one.
+state. Against a double click and a second tab the subscribe page takes a lock named after the contract and the
+address, and checks once more before building and before sending that the step is still the next one. The
+account page makes two calls, ending a subscription and taking money out, which the contract itself refuses
+when they no longer fit, so it takes no lock. Once the wallet has answered, both pages say that the call is
+being sent and stop counting down; a read that fails after the call went through is reported as a read that
+failed, never as a call that failed.
+
+**What a page asks a wallet to sign.** The address in a link names a contract, and through the contract or the
+link a token. Both could be anything: a contract with functions of Berth's names that do something else, a
+token whose `transfer` asks the signer for more. A simulation records whatever the code asks the signer for,
+and a wallet shows a contract call, not its consequences. So the pay, subscribe and account pages do two things.
+
+Before a wallet is offered, the contract's code on the ledger must have the same SHA-256 as the contract file
+the site was built with (`contractCodeHash` in the SDK reads it from the contract's instance entry), and the
+token must be XLM or a Stellar asset, which the page establishes by asking the token for its name and checking
+that the asset of that name has this very contract id (`assetNamed`). Otherwise the page says why and offers no
+wallet. This check is for the person; a contract can be upgraded by its operator a moment after it.
+
+The check that holds is made on every transaction right before the wallet is asked. A Soroban transaction
+names in its footprint every ledger entry it touches, the code of each contract it runs among them, and the
+ledger runs nothing else. `codeRunBy` in the SDK reads those code hashes from a built transaction, and
+`allowOnlyCode` (or `onlyCode` of `buildCall`) refuses one that could run anything but the hashes given. The
+pages give the hashes of the Berth contract and the drop contract they carry. Stellar asset contracts are built
+in and have no code entry, so they pass and a token that is a contract of its own does not. If the contract is
+upgraded between that check and the ledger, the transaction no longer names the code it would run and fails.
+
+`buildCall` also refuses, with `WrongSignerError`, a call that would need a signature other than the signer's,
+since a simulation does not fail for that by itself.
 
 A subscribe link carries the merchant's `W...` address (which holds the contract and the account), a price, a
 period in seconds and optionally a token and a name. It is not signed and need not be: it grants nothing. The
@@ -275,10 +301,12 @@ often before any wallet is asked.
 ## The reference record
 
 `berth demo` writes what it did to `record.json`: the contract, the two code hashes, the transactions worth
-showing and the state it expects to have left (three invoices paid, a rule, two subscriptions with their
+showing, each with what it does (creates this contract, calls a named function, pays the address of an id), and
+the state it expects to have left (three invoices paid, a rule, two subscriptions with their
 totals, a drop address). `berth verify` reads a record and checks each line against the network with no key:
 the hash of the wasm files in this repository against the code the contract runs, each transaction against the
-RPC and, when the RPC no longer has it, Horizon, each piece of state against the contract's views, what the
+RPC and, when the RPC no longer has it, Horizon (that it succeeded, and from its envelope that it asks for what
+the record says), each piece of state against the contract's views, what the
 contract holds against what it owes, and the audit. A claim it cannot check is reported as such and not as
 confirmed. `packages/cli/reference.json` is the record of the deployment the README names, so `npm run verify`
 is the README checked by a program.

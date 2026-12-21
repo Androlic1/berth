@@ -1,5 +1,13 @@
 import { Buffer } from 'buffer';
-import { Keypair, Operation, TransactionBuilder, hash as sdkHash, rpc, xdr } from '@stellar/stellar-sdk';
+import {
+  Address,
+  Keypair,
+  Operation,
+  TransactionBuilder,
+  hash as sdkHash,
+  rpc,
+  xdr,
+} from '@stellar/stellar-sdk';
 import { basicNodeSigner } from '@stellar/stellar-sdk/contract';
 import { Client, type Config } from './bindings.js';
 import { rethrow } from './errors.js';
@@ -137,6 +145,30 @@ export async function codeExists(network: Network, wasmHash: string): Promise<bo
   const entry = found.entries[0];
   if (!entry) return false;
   return entry.liveUntilLedgerSeq === undefined || entry.liveUntilLedgerSeq > latest.sequence;
+}
+
+/**
+ * The hash of the code a contract runs, as hex. Undefined when nothing is
+ * deployed at the address or it is not a contract with code of its own (a
+ * Stellar asset contract has none). It is read from the contract's own
+ * entry on the ledger, so it is the code that would run now.
+ */
+export async function contractCodeHash(network: Network, contractId: string): Promise<string | undefined> {
+  const key = xdr.LedgerKey.contractData(
+    new xdr.LedgerKeyContractData({
+      contract: new Address(contractId).toScAddress(),
+      key: xdr.ScVal.scvLedgerKeyContractInstance(),
+      durability: xdr.ContractDataDurability.persistent,
+    }),
+  );
+  const entry = (await rpcServer(network).getLedgerEntries(key)).entries[0];
+  if (!entry) return undefined;
+  // The entry in the plain form the Stellar SDK prints it in.
+  const plain = JSON.parse(
+    JSON.stringify(entry.val, (_, value: unknown) => (typeof value === 'bigint' ? value.toString() : value)),
+  ) as { contract_data?: { val?: { contract_instance?: { executable?: { wasm?: unknown } } } } };
+  const wasm = plain.contract_data?.val?.contract_instance?.executable?.wasm;
+  return typeof wasm === 'string' && /^[0-9a-f]{64}$/.test(wasm) ? wasm : undefined;
 }
 
 /** The number of the most recent closed ledger. */

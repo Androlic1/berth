@@ -171,7 +171,12 @@ export function PublicAudit({ contract }: { contract: string }) {
               <div className="stat">
                 <small>credits without a deposit</small>
                 <strong className="mono">{report.unexplained.length}</strong>
-                <span>receipts the ledger does not explain</span>
+                <span>
+                  receipts the ledger does not explain
+                  {report.beyond.length > 0
+                    ? `; ${report.beyond.length} more are for deposits older than the events the RPC keeps, ${report.beyond.filter((one) => one.archive === 'matches').length} of them found in the ledger’s archive and matching`
+                    : ''}
+                </span>
               </div>
               <div className="stat">
                 <small>who confirms deposits</small>

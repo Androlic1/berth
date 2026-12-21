@@ -16,10 +16,16 @@ What Berth does not do, where it needs trust, and what was measured. The README 
   merchant to refund or accept. Money at the drop of an id that names nothing goes to the house account, as it
   does for a `W...` address.
 - The attester and the audit read events from an RPC that keeps about seven days. An attester must not be offline
-  longer than that, or it needs an archive source of events. The audit of older history has the same limit, and
-  so does the check of what is left to pay on an invoice: a payment to its `W...` address that has stayed
-  uncredited for longer than the RPC keeps events is no longer seen as on its way. Attesters credit a payment
-  within a few ledgers, so that takes attesters that were down for a week.
+  longer than that, or it needs an archive source of events. The audit of older history has the same limit. A
+  receipt for a deposit that should be among the events and is not is a problem. A receipt whose transaction
+  names a deposit from before the first ledger the RPC has events of has no event to be set against; the
+  audit then reads the transaction it names from Horizon, which keeps every transaction, and compares that: a
+  transfer of that token, to the address of that id, of that amount. One that matches is listed as found in
+  the archive, one that is something else is a problem, and one Horizon cannot show that way (it was not
+  reachable, or the transfer was made from inside another contract's call) is listed as not compared. The same
+  seven days bound the check of what is left to pay on an invoice: a payment to its `W...` address that has
+  stayed uncredited for longer than the RPC keeps events is no longer seen as on its way. Attesters credit a
+  payment within a few ledgers, so that takes attesters that were down for a week.
 - The audit reads what the contract holds and what it owes in two requests, and sets them side by side only
   when both were answered from the same ledger; otherwise it reads both again. A withdrawal that lands between
   the two would otherwise make a solvent contract look short for one run. If the two cannot be read from one
@@ -125,10 +131,22 @@ What Berth does not do, where it needs trust, and what was measured. The README 
 - New subscriptions are found from the contract's events and, when the events no longer reach back far
   enough, by reading every account once. On a deployment with very many accounts that pass takes one read per
   account.
-- The subscribe page and the account page find the accounts of a wallet by reading the contract's accounts
-  from the newest back, four hundred at most, because the contract keeps no list by owner. A wallet whose
-  account is older than that on a busy deployment opens its account page by its address instead, which needs
-  no search. A service with many customers would keep that list itself, from the `account_opened` events.
+- The subscribe page finds the accounts of a wallet by reading the contract's accounts from the newest back,
+  four hundred at most, because the contract keeps no list by owner. The account page is opened by the
+  account's own address and searches for nothing, so a wallet whose account is older than that on a busy
+  deployment still reaches it there. A service with many customers would keep that list itself, from the
+  `account_opened` events.
+- The pay, subscribe and account pages ask a wallet to sign only what the site can vouch for. Before a wallet
+  is offered, the contract's code on the ledger must have the same hash as the contract file the site was built
+  with, and the token must be XLM or another Stellar asset. Then every transaction is held, right before the
+  wallet is asked, to the code it can run: this site's Berth contract and drop contract, and nothing else. The
+  address in a link can name any contract and any token, a wallet's signature covers whatever that code goes
+  on to ask for, and an operator can upgrade a contract between two steps; the ledger runs no code a
+  transaction does not name, so an upgrade after the check makes the transaction fail instead. The price is
+  that a deployment built from changed code, or one that takes a custom token, is not served by this site's
+  wallet buttons. Its pay page still shows what is due and the address to pay; its subscribe and account pages
+  say why they ask no wallet. Such a deployment is used from the command line or from a site built from its
+  own code.
 - The subscribe page checks, before it builds the call and again after the wallet has signed, that the wallet
   is not already subscribed to the plan, and tabs of one browser take turns. Two different devices signing
   with the same wallet at the same moment build transactions with the same sequence number, of which the

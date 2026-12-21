@@ -54,10 +54,13 @@ function decoded(part: string): string {
 export function App() {
   const hash = useHash();
   // Pages anyone can open with a link. They need no sandbox and no key.
-  if (hash.startsWith('/pay/')) return <PublicPay address={decoded(hash.slice(5))} />;
+  // Keyed by the link, as below: what was read for one address is never shown under another.
+  if (hash.startsWith('/pay/')) return <PublicPay key={hash} address={decoded(hash.slice(5))} />;
   if (hash.startsWith('/audit')) return <PublicAudit contract={decoded(hash.slice(7))} />;
-  if (hash.startsWith('/subscribe/')) return <PublicSubscribe target={decoded(hash.slice(11))} />;
-  if (hash.startsWith('/account/')) return <PublicAccount address={decoded(hash.slice(9))} />;
+  // The plan in a subscribe link has parts of its own, which it decodes itself.
+  // Keyed by the link: another plan or another account starts from nothing.
+  if (hash.startsWith('/subscribe/')) return <PublicSubscribe key={hash} target={hash.slice(11)} />;
+  if (hash.startsWith('/account/')) return <PublicAccount key={hash} address={decoded(hash.slice(9))} />;
   // A small shop on the sandbox's contract; it opens a sandbox itself if this browser has none.
   if (hash === '/shop') return <Shop />;
   return <Home />;

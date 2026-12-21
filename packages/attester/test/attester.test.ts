@@ -11,7 +11,9 @@ import {
   claimHash,
   errorName,
   parseDeposit,
+  depositAddress,
   toClaim,
+  type Asked,
   type Claim,
   type EventRef,
   type RawEvent,
@@ -372,6 +374,93 @@ test('the audit catches a credit for a deposit that never happened', async () =>
   assert.equal(report.unexplained.length, 1);
   assert.equal(report.unexplained[0]!.amount, 50n);
   assert.equal(report.unexplained[0]!.id, 7n);
+  // The audit saw the contract's whole life, so nothing is older than it.
+  assert.deepEqual(report.beyond, []);
+});
+
+test('a receipt for a deposit older than the events the RPC keeps is looked up in the archive', async () => {
+  const fake = new FakeBerth();
+  fake.held = 100n;
+  // The deposit was in ledger 900; the RPC keeps events from 1000 on.
+  const depositTx = 'bb'.repeat(32);
+  const old: Claim = {
+    event: { ledger: 900, tx_hash: Buffer.from(depositTx, 'hex'), op_index: 0, event_index: 0 },
+    token: TOKEN,
+    id: 7n,
+    amount: 50n,
+  };
+  await fake.attest(old);
+  const receipt = [...fake.receipts.values()][0]!;
+  const events = [receiptEvent('receipt_credited', receipt, 'cc'.repeat(32))];
+  type Archived = { successful: boolean; asked: Asked[] } | undefined | Error;
+  /** A transfer as the payer makes it: of this token, to this address, of this amount. */
+  const transfer = (to: string, amount: bigint, token = TOKEN): Archived => ({
+    successful: true,
+    asked: [
+      {
+        does: 'call',
+        contract: token,
+        fn: 'transfer',
+        args: [{ address: 'GPAYER' }, { address: to }, { i128: amount.toString() }],
+      },
+    ],
+  });
+  const asked: string[] = [];
+  const run = (named: { ledger: number; txHash: string } | undefined | Error, archive: Archived) =>
+    audit({
+      berth: asBerth(fake),
+      fetch: fakeRpc(events, 1500, 1000).fetch,
+      balanceOf: async () => fake.held,
+      tokens: [TOKEN],
+      depositOf: async (txHash) => {
+        asked.push(txHash);
+        if (named instanceof Error) throw named;
+        return named;
+      },
+      archived: async (txHash) => {
+        asked.push(txHash);
+        if (archive instanceof Error) throw archive;
+        return archive;
+      },
+    });
+  const right = transfer(depositAddress(BERTH, 7n), 50n);
+  const report = await run({ ledger: 900, txHash: depositTx }, right);
+  assert.ok(report.ok, report.problems.join('; '));
+  assert.deepEqual(report.unexplained, []);
+  assert.equal(report.beyond.length, 1);
+  assert.equal(report.beyond[0]!.amount, 50n);
+  assert.equal(report.beyond[0]!.archive, 'matches');
+  // The receipt's transaction was read for the deposit it names, then that deposit in the archive.
+  assert.deepEqual(asked, ['cc'.repeat(32), depositTx]);
+
+  // The archive cannot say: not reachable, or the transfer was made from inside another call.
+  for (const silent of [
+    undefined,
+    new Error('no answer'),
+    { successful: true, asked: [{ does: 'call', contract: 'CROUTER', fn: 'swap', args: [] }] } as Archived,
+  ]) {
+    const unread = await run({ ledger: 900, txHash: depositTx }, silent);
+    assert.ok(unread.ok);
+    assert.equal(unread.beyond[0]!.archive, 'unread');
+  }
+  // The archive says something else happened: another amount, another id, another token, or it failed.
+  for (const other of [
+    transfer(depositAddress(BERTH, 7n), 5n),
+    transfer(depositAddress(BERTH, 8n), 50n),
+    transfer(depositAddress(BERTH, 7n), 50n, BERTH),
+    { ...(right as object), successful: false } as Archived,
+  ]) {
+    const differs = await run({ ledger: 900, txHash: depositTx }, other);
+    assert.equal(differs.ok, false);
+    assert.equal(differs.unexplained.length, 1);
+    assert.deepEqual(differs.beyond, []);
+  }
+  // A receipt that names a ledger the audit did read has no such excuse,
+  // nor one from before the contract existed, nor one that cannot be looked up.
+  assert.equal((await run({ ledger: 1100, txHash: depositTx }, right)).ok, false);
+  assert.equal((await run({ ledger: 0, txHash: depositTx }, right)).ok, false);
+  assert.equal((await run(undefined, right)).ok, false);
+  assert.equal((await run(new Error('no answer'), right)).ok, false);
 });
 
 test('the audit catches a contract that owes more than it holds', async () => {
