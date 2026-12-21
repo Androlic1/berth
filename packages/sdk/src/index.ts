@@ -19,6 +19,7 @@ export {
   codeRunBy,
   contractCreatedBy,
   readTransaction,
+  findTransaction,
   depositNamedBy,
 } from './envelope.js';
 export type { Asked } from './envelope.js';

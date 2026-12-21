@@ -42,9 +42,10 @@ npm run verify
 
 `verify` reads only. It works out the hash of the contract code in this repository and compares it with the code
 on testnet, looks up every transaction listed below and reads from it that it does what the list says, reads the
-state the demo left (invoices paid, a
-subscription charged once per period, income shared) and compares what the contract holds with what it owes. It
-prints one line per claim and ends with `Everything listed holds.`
+state the demo left (invoices paid, what each subscription was charged in all, income shared) and compares what
+the contract holds with what it owes. It prints one line per claim and ends with `Everything listed holds.` Where
+a record says how a state came about, which the state itself cannot show, the line carries that as the record's
+note and says it was not checked.
 
 **2. The whole product in a terminal, about four minutes.**
 
@@ -559,7 +560,7 @@ scripts             bindings generation, load test, billing test, browser tests,
 
 ```
 cargo test          77 contract tests, including a randomised solvency invariant
-npm test            198 tests of the SDK, the attester, the audit, the notifier, the biller, the command line and plan links
+npm test            199 tests of the SDK, the attester, the audit, the notifier, the biller, the command line and plan links
 npm run demo        the whole flow against testnet
 npm run verify      what this README says about the reference deployment, against the network
 npm run billing:test  billing against testnet: the race for a period, short accounts, notices; five minutes

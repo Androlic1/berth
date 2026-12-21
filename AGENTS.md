@@ -25,7 +25,9 @@ code of the reference deployment on testnet, looks up every transaction the READ
 asks for (that it creates this very contract from that code, calls the named function of this contract, or pays
 an address this contract gives) and reads the state they left. It prints one line per claim, `ok`, `FAIL` or `?` (could not be checked), and ends with
 `Everything listed holds.` Exit code 0 means every claim was confirmed, 2 that one failed, 3 that one could not
-be checked, for example because testnet was reset since.
+be checked, for example because the network did not answer. A listed transaction that the RPC server and Horizon
+both say does not exist is a failure. A sentence in square brackets after a state is the record's own note about
+how the state came about; it is shown and not checked.
 
 `npm run demo` builds the TypeScript packages and runs the whole flow against testnet with fresh keys. It takes
 about four minutes and ends with the line `OK: nothing contradicts the ledger`. Exit code 0 means every step did
@@ -134,7 +136,7 @@ example http://localhost:5173/#/audit/ followed by the contract id from the READ
 ## Tests
 
 ```
-npm test             # SDK, attester, audit, biller, command line, plan links: 198 tests, no network
+npm test             # SDK, attester, audit, biller, command line, plan links: 199 tests, no network
 cargo test           # contract: 77 tests, about a minute
 ```
 

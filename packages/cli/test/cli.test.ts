@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { TESTNET, depositAddress, dropAddress, invoiceId, nativeToken } from '@berth/sdk';
-import { KNOWN_FLAGS, duration, parse, run, siteBase, span } from '../src/commands.js';
+import { KNOWN_FLAGS, duration, parse, run, shellWord, siteBase, span } from '../src/commands.js';
 import { Context, UsageError } from '../src/context.js';
 
 const CONTRACT = 'CAYC22GGAUHLMKWWJCOI2UQYW66GQWGLQBLK2UN47KJRTXMXM22PRYSV';
@@ -254,4 +254,11 @@ test('verify needs a record of the network it is asked about', async () => {
     }),
   );
   await assert.rejects(run(['verify', file], c), /the record is of mainnet/);
+});
+
+test('a printed command keeps an argument with a space or a sign of the shell in one piece', () => {
+  assert.equal(shellWord('pro:5:2592000'), 'pro:5:2592000');
+  assert.equal(shellWord('Team Premium:5:2592000'), '"Team Premium:5:2592000"');
+  assert.equal(shellWord('Plan&Plus+:5:60'), '"Plan&Plus+:5:60"');
+  assert.equal(shellWord('a "b" $c:1:60'), '"a \\"b\\" \\$c:1:60"');
 });

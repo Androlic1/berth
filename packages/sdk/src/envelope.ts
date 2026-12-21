@@ -117,6 +117,41 @@ export function askedBy(envelope: xdr.TransactionEnvelope | string): Asked[] {
 }
 
 /**
+ * Looks a transaction up, on the RPC server and then in Horizon, which
+ * keeps history longer. Returns whether it succeeded and what it asked
+ * for; `'absent'` when both answered that they have no such transaction;
+ * undefined when that could not be found out.
+ */
+export async function findTransaction(
+  network: Network,
+  hash: string,
+): Promise<{ successful: boolean; asked: Asked[] } | 'absent' | undefined> {
+  let missing = false;
+  try {
+    const seen = await rpcServer(network).getTransaction(hash);
+    if (seen.status === 'SUCCESS' || seen.status === 'FAILED') {
+      return { successful: seen.status === 'SUCCESS', asked: askedBy(seen.envelopeXdr) };
+    }
+    missing = seen.status === 'NOT_FOUND';
+  } catch {
+    // Asked of Horizon below.
+  }
+  if (!network.horizonUrl) return undefined;
+  try {
+    const response = await fetch(`${network.horizonUrl}/transactions/${hash}`, {
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (response.status === 404) return missing ? 'absent' : undefined;
+    if (!response.ok) return undefined;
+    const body = (await response.json()) as { successful?: unknown; envelope_xdr?: unknown };
+    if (typeof body.successful !== 'boolean' || typeof body.envelope_xdr !== 'string') return undefined;
+    return { successful: body.successful, asked: askedBy(body.envelope_xdr) };
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * Looks a transaction up and reads what it asked for. An RPC keeps about a
  * week of transactions; Horizon keeps them for as long as the network
  * exists, so it is asked when the RPC does not know the hash. Resolves to
@@ -126,26 +161,8 @@ export async function readTransaction(
   network: Network,
   hash: string,
 ): Promise<{ successful: boolean; asked: Asked[] } | undefined> {
-  try {
-    const seen = await rpcServer(network).getTransaction(hash);
-    if (seen.status === 'SUCCESS' || seen.status === 'FAILED') {
-      return { successful: seen.status === 'SUCCESS', asked: askedBy(seen.envelopeXdr) };
-    }
-  } catch {
-    // Asked of Horizon below.
-  }
-  if (!network.horizonUrl) return undefined;
-  try {
-    const response = await fetch(`${network.horizonUrl}/transactions/${hash}`, {
-      signal: AbortSignal.timeout(20_000),
-    });
-    if (!response.ok) return undefined;
-    const body = (await response.json()) as { successful?: unknown; envelope_xdr?: unknown };
-    if (typeof body.successful !== 'boolean' || typeof body.envelope_xdr !== 'string') return undefined;
-    return { successful: body.successful, asked: askedBy(body.envelope_xdr) };
-  } catch {
-    return undefined;
-  }
+  const found = await findTransaction(network, hash);
+  return found === 'absent' ? undefined : found;
 }
 
 /**

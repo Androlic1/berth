@@ -306,6 +306,15 @@ export function span(seconds: number): string {
 const LONGEST_LINKED_PERIOD = 315_360_000;
 
 /**
+ * One argument as a shell takes it: left as it is when it is plain, and in
+ * double quotes otherwise, so that a printed command can be pasted.
+ */
+export function shellWord(text: string): string {
+  if (/^[A-Za-z0-9_.:,@%+=/-]+$/.test(text)) return text;
+  return `"${text.replace(/(["\\$`])/g, '\\$1')}"`;
+}
+
+/**
  * The address a plan link is put after: the site's address without what
  * follows `#` or `?`. One that ends in a folder gets its slash; one that
  * names a file, such as `.../index.html`, is left as it is.
@@ -919,7 +928,8 @@ const COMMANDS: Record<string, Handler> = {
     if (plan.periodSeconds > LONGEST_LINKED_PERIOD) {
       throw new UsageError('the period of a plan in a link is at most ten years');
     }
-    if (plan.name.length > 60) throw new UsageError('the name of a plan in a link is at most 60 characters');
+    if ([...plan.name].length > 60)
+      throw new UsageError('the name of a plan in a link is at most 60 characters');
     const site = str(c.flags.site);
     const base = site === undefined ? undefined : siteBase(site);
     if (!(await c.berth.account(merchant))) throw new UsageError(`${c.describeId(merchant)} does not exist`);
@@ -932,13 +942,13 @@ const COMMANDS: Record<string, Handler> = {
     // The biller has to be told the token the same way this command was.
     const given = str(c.flags.token) ?? c.env.BERTH_TOKEN;
     const billing =
-      `berth bill run --merchant ${merchant} --plan ${plan.name}:${c.show(plan.price)}:${plan.periodSeconds}` +
+      `berth bill run --merchant ${merchant} --plan ${shellWord(`${plan.name}:${c.show(plan.price)}:${plan.periodSeconds}`)}` +
       (xlm ? '' : ` --token ${given ?? token}`);
     c.print({ link, merchant: merchant.toString(), plan: plan.name, token, bill: billing }, [
       link,
       ...(site ? [] : ['put it after the address the web app is served at, or pass that with --site']),
       `a customer who opens it gets an account, puts money in and signs "at most ${c.show(plan.price, token)} every ${span(plan.periodSeconds)}" with a wallet;`,
-      `"${billing}" charges them from then on`,
+      `this charges them from then on: ${billing}`,
     ]);
   },
 

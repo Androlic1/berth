@@ -10,7 +10,7 @@ import {
   depositAddress,
   nativeToken,
   parseDepositAddress,
-  readTransaction,
+  findTransaction,
   rpcServer,
   tokenBalance,
   type Asked,
@@ -176,8 +176,13 @@ export async function verify(c: Context, file?: string): Promise<void> {
       : { ok: false, text: `does not transfer XLM to ${where} this contract gives that id` };
   };
   for (const { what, hash, does } of record.transactions) {
-    const found = await readTransaction(network, hash);
-    if (!found) {
+    const found = await findTransaction(network, hash);
+    if (found === 'absent') {
+      line(
+        'FAIL',
+        `${what}: there is no transaction ${hash}: the RPC server and Horizon both answer that they have none`,
+      );
+    } else if (!found) {
       line('?', `${what}: transaction ${hash} could not be looked up just now; ${network.explorerTx(hash)}`);
     } else if (!found.successful) {
       line('FAIL', `${what}: transaction ${hash} failed`);
@@ -194,6 +199,9 @@ export async function verify(c: Context, file?: string): Promise<void> {
     }
   }
 
+  // A record may say more about a state than can be read back from it, such
+  // as how it came about. That is shown apart from what was checked.
+  const noted = (says: string) => ` [the record's note, not checked: ${says}]`;
   // The state the demo left, which only its keys could change.
   for (const expected of record.expect) {
     await attempt(expected.says, async () => {
@@ -202,7 +210,7 @@ export async function verify(c: Context, file?: string): Promise<void> {
         const status = invoice ? InvoiceStatus[invoice.status] : 'missing';
         line(
           status === expected.status ? 'ok' : 'FAIL',
-          `invoice ${expected.label} is ${status}: ${expected.says}`,
+          `invoice ${expected.label} is ${status}${noted(expected.says)}`,
         );
       } else if (expected.check === 'rule') {
         const rule = await berth.rule(BigInt(expected.account));
@@ -210,7 +218,7 @@ export async function verify(c: Context, file?: string): Promise<void> {
         const percent = share ? share.bps / 100 : 0;
         line(
           percent === expected.percent ? 'ok' : 'FAIL',
-          `account ${expected.account} gives ${percent}% of its income to account ${expected.to}: ${expected.says}`,
+          `account ${expected.account} gives ${percent}% of its income to account ${expected.to}${noted(expected.says)}`,
         );
       } else if (expected.check === 'subscription') {
         const s = await berth.subscription(BigInt(expected.payer), expected.number);
@@ -224,14 +232,14 @@ export async function verify(c: Context, file?: string): Promise<void> {
             s
               ? `was charged ${c.show(s.charged_total, s.token)} in all and is ${s.active ? 'active' : 'ended'}`
               : 'is missing'
-          }: ${expected.says}`,
+          }${noted(expected.says)}`,
         );
       } else {
         const id = BigInt(expected.id);
         const [derived, asked] = [berth.dropAddress(id), await berth.dropAddressOnLedger(id)];
         line(
           derived === asked && derived === expected.address ? 'ok' : 'FAIL',
-          `the drop address worked out here is the one the contract gives (${derived.slice(0, 6)}…): ${expected.says}`,
+          `the drop address worked out here is the one the contract gives (${derived.slice(0, 6)}…)${noted(expected.says)}`,
         );
       }
     });

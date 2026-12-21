@@ -214,13 +214,29 @@ function Store({ sandbox }: { sandbox: Sandbox }) {
   const [problem, setProblem] = useState<string | null>(null);
   const tokenOf = (product: Product) => (product.usdc ? sandbox.usdc : XLM);
 
+  // Another tab of this browser may have the shop open and add orders of its
+  // own. The saved list is the one both share: a change is made to what is
+  // saved now, never to the list this tab last drew, so neither tab writes
+  // over the other's orders.
   const keep = useCallback(
-    (next: Order[]) => {
+    (change: (saved: Order[]) => Order[]) => {
+      const next = change(savedOrders(contractId));
       localStorage.setItem(STORE, JSON.stringify({ contractId, orders: next }));
       setOrders(next);
     },
     [contractId],
   );
+  useEffect(() => {
+    const changed = (event: StorageEvent) => {
+      if (event.key !== STORE) return;
+      const next = savedOrders(contractId);
+      setOrders(next);
+      // A tab with no order of its own shows the one the other tab made.
+      setCurrent((shown) => shown ?? next[0]?.id);
+    };
+    window.addEventListener('storage', changed);
+    return () => window.removeEventListener('storage', changed);
+  }, [contractId]);
 
   // What became of each order, and what the demo wallet holds, from the ledger.
   const ordersNow = useRef(orders);
@@ -303,7 +319,7 @@ function Store({ sandbox }: { sandbox: Sandbox }) {
         address: sent.value.address,
         at: Date.now(),
       };
-      keep([order, ...ordersNow.current]);
+      keep((saved) => [order, ...saved.filter((o) => o.id !== order.id)]);
       setCurrent(order.id);
       void read().catch(() => undefined);
     } catch (failure) {
@@ -358,7 +374,7 @@ function Store({ sandbox }: { sandbox: Sandbox }) {
           invoice={invoices[order.id]}
           refresh={() => read().catch(() => undefined)}
           paidBy={(hash) =>
-            keep(ordersNow.current.map((o) => (o.id === order.id ? { ...o, paidBy: hash } : o)))
+            keep((saved) => saved.map((o) => (o.id === order.id ? { ...o, paidBy: hash } : o)))
           }
         />
       )}
