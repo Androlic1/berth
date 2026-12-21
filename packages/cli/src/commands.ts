@@ -307,11 +307,11 @@ const LONGEST_LINKED_PERIOD = 315_360_000;
 
 /**
  * One argument as a shell takes it: left as it is when it is plain, and in
- * double quotes otherwise, so that a printed command can be pasted.
+ * single quotes otherwise, so that a printed command can be pasted.
  */
 export function shellWord(text: string): string {
   if (/^[A-Za-z0-9_.:,@%+=/-]+$/.test(text)) return text;
-  return `"${text.replace(/(["\\$`])/g, '\\$1')}"`;
+  return `'${text.replace(/'/g, `'\\''`)}'`;
 }
 
 /**

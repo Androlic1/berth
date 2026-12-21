@@ -25,13 +25,15 @@ code of the reference deployment on testnet, looks up every transaction the READ
 asks for (that it creates this very contract from that code, calls the named function of this contract, or pays
 an address this contract gives) and reads the state they left. It prints one line per claim, `ok`, `FAIL` or `?` (could not be checked), and ends with
 `Everything listed holds.` Exit code 0 means every claim was confirmed, 2 that one failed, 3 that one could not
-be checked, for example because the network did not answer. A listed transaction that the RPC server and Horizon
-both say does not exist is a failure. Every line says what was read from the network: what a transaction does and
-how much it moves, the label of an invoice worked out from its id, the state as the contract gives it. What the
-record itself calls a transaction, and what it says about how a state came about, follows in square brackets as
-the record's words; that part is shown and not checked. A record with a field that is missing, misspelt or unknown
-is not checked at all: `verify` names the field and exits with 2. `--decimals` is refused, since every amount it
-shows is of a Stellar asset.
+be checked, for example because the network did not answer. A listed transaction that neither the RPC server nor
+Horizon has is a failure on testnet, which keeps every transaction until it is reset. Every line says what was read
+from the network: what a transaction does and how much it moves, the label of an invoice worked out from its id,
+the state as the contract gives it. What the record itself calls a transaction, and what it says about how a state
+came about, follows in square brackets as the record's words; that part is shown and not checked, and it has to be
+one line of plain text without square brackets, so it cannot pass for a line of the check. With `--json` those
+words are a field of their own, `record`. A record with a field that is missing, misspelt or unknown, one that
+lists nothing, or one that lists a thing twice is not checked at all: `verify` says what is wrong and exits with 2.
+`--decimals` is refused, since every amount it shows is of a Stellar asset.
 
 `npm run demo` builds the TypeScript packages and runs the whole flow against testnet with fresh keys. It takes
 about four minutes and ends with the line `OK: nothing contradicts the ledger`. Exit code 0 means every step did
@@ -140,7 +142,7 @@ example http://localhost:5173/#/audit/ followed by the contract id from the READ
 ## Tests
 
 ```
-npm test             # SDK, attester, audit, biller, command line, plan links: 200 tests, no network
+npm test             # SDK, attester, audit, biller, command line, plan links: 201 tests, no network
 cargo test           # contract: 77 tests, about a minute
 ```
 
@@ -151,7 +153,8 @@ cargo test           # contract: 77 tests, about a minute
   not use the proxy settings of the system by itself. Set `NODE_USE_ENV_PROXY=1` (Node 22.21 or newer) and run it
   again; in PowerShell, `$env:NODE_USE_ENV_PROXY='1'`.
 - `getEvents failed`: the public RPC limits request rates. Wait a few seconds and run it again.
-- The reference deployment in the README is gone, and `npm run verify` prints `?` lines: testnet was reset.
+- The reference deployment in the README is gone, and `npm run verify` prints `?` and `FAIL` lines for the
+  contract and every transaction: testnet was reset.
   `npm run demo` creates a new deployment and `npm run berth -- verify .berth/record.json` checks it.
 
 ## Working on the code

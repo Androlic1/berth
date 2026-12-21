@@ -103,11 +103,12 @@ interface Order {
   paidBy?: string;
 }
 
-const STORE = `${KEY}.shop`;
+/** Orders are kept per contract, so a tab left open on an earlier sandbox cannot write over this one's. */
+const store = (contractId: string) => `${KEY}.shop.${contractId}`;
 
 function savedOrders(contractId: string): Order[] {
   try {
-    const saved = JSON.parse(localStorage.getItem(STORE) ?? 'null') as {
+    const saved = JSON.parse(localStorage.getItem(store(contractId)) ?? 'null') as {
       contractId?: string;
       orders?: Order[];
     } | null;
@@ -221,14 +222,14 @@ function Store({ sandbox }: { sandbox: Sandbox }) {
   const keep = useCallback(
     (change: (saved: Order[]) => Order[]) => {
       const next = change(savedOrders(contractId));
-      localStorage.setItem(STORE, JSON.stringify({ contractId, orders: next }));
+      localStorage.setItem(store(contractId), JSON.stringify({ contractId, orders: next }));
       setOrders(next);
     },
     [contractId],
   );
   useEffect(() => {
     const changed = (event: StorageEvent) => {
-      if (event.key !== STORE) return;
+      if (event.key !== store(contractId)) return;
       const next = savedOrders(contractId);
       setOrders(next);
       // A tab with no order of its own shows the one the other tab made.

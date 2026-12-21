@@ -7,6 +7,7 @@ import {
   InvoiceStatus,
   Berth,
   invoiceLabel,
+  isInvoiceId,
   contractCreatedBy,
   depositAddress,
   nativeToken,
@@ -97,14 +98,30 @@ export function recordProblems(record: unknown): string[] {
       }
     }
     for (const name of Object.keys(value)) {
-      if (!(name in known)) problems.push(`${where}.${name} is not a field of a record`);
+      if (!Object.hasOwn(known, name))
+        problems.push(`${where} has ${JSON.stringify(name)}, which is not a field of a record`);
     }
     return true;
   };
-  const text = (v: unknown) => (typeof v === 'string' && v.length > 0) || 'some text';
+  // Words of the record are printed beside what was checked, so they are one
+  // short line of plain text: nothing that could start a line of its own,
+  // move the cursor or close the brackets they are shown in.
+  const text = (v: unknown) =>
+    (typeof v === 'string' && v.length > 0 && v.length <= 200 && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}[\]]/u.test(v)) ||
+    'one line of plain text, at most 200 characters, without square brackets';
+  const fnName = (v: unknown) =>
+    (typeof v === 'string' && /^[a-z_][a-z0-9_]{0,31}$/.test(v)) || 'the name of a contract function';
   const hex64 = (v: unknown) => (typeof v === 'string' && /^[0-9a-f]{64}$/.test(v)) || '64 hex digits';
   const whole = (v: unknown) =>
     (typeof v === 'string' && /^(0|[1-9]\d{0,38})$/.test(v)) || 'a whole number as text';
+  /** An id: a whole number that fits in 64 bits. */
+  const id = (v: unknown) =>
+    (whole(v) === true && BigInt(v as string) < 2n ** 64n) || 'an id as text, a whole number below 2^64';
+  const accountId = (v: unknown) =>
+    (id(v) === true && BigInt(v as string) > 0n && !isInvoiceId(BigInt(v as string))) ||
+    'the id of an account as text';
+  const invoice = (v: unknown) =>
+    (id(v) === true && isInvoiceId(BigInt(v as string))) || 'the id of an invoice as text';
   const contract = (v: unknown) => (typeof v === 'string' && StrKey.isValidContract(v)) || 'a contract id';
   const oneOf =
     (...choices: unknown[]) =>
@@ -114,7 +131,7 @@ export function recordProblems(record: unknown): string[] {
 
   if (
     !fields('the record', record, {
-      network: text,
+      network: oneOf('testnet', 'mainnet'),
       contract,
       codeHash: hex64,
       dropCodeHash: hex64,
@@ -136,9 +153,9 @@ export function recordProblems(record: unknown): string[] {
     } else if (kind === 'deploy') {
       fields(`${where}.does`, does, { kind: any });
     } else if (kind === 'call') {
-      fields(`${where}.does`, does, { kind: any, fn: text });
+      fields(`${where}.does`, does, { kind: any, fn: fnName });
     } else {
-      fields(`${where}.does`, does, { kind: any, id: whole, via: oneOf('w', 'drop') });
+      fields(`${where}.does`, does, { kind: any, id, via: oneOf('w', 'drop') });
     }
   }
   const checks = ['invoice', 'rule', 'subscription', 'drop'];
@@ -150,28 +167,55 @@ export function recordProblems(record: unknown): string[] {
         `${where}.check is ${shown(check)}, expected "invoice", "rule", "subscription" or "drop"`,
       );
     } else if (check === 'invoice') {
-      fields(where, one, { check: any, id: whole, label: text, status: oneOf('Paid'), says: text });
+      fields(where, one, { check: any, id: invoice, label: text, status: oneOf('Paid'), says: text });
     } else if (check === 'rule') {
       fields(where, one, {
         check: any,
-        account: whole,
-        to: whole,
+        account: accountId,
+        to: accountId,
         percent: (v) => (typeof v === 'number' && v >= 0 && v <= 100) || 'a number from 0 to 100',
         says: text,
       });
     } else if (check === 'subscription') {
       fields(where, one, {
         check: any,
-        payer: whole,
-        number: (v) => (Number.isInteger(v) && (v as number) > 0) || 'a whole number above zero',
+        payer: accountId,
+        number: (v) =>
+          (Number.isInteger(v) && (v as number) > 0 && (v as number) < 2 ** 32) ||
+          'a whole number above zero',
         active: (v) => typeof v === 'boolean' || 'true or false',
         chargedTotal: whole,
         says: text,
       });
     } else {
-      fields(where, one, { check: any, id: whole, address: contract, says: text });
+      fields(where, one, { check: any, id, address: contract, says: text });
     }
   }
+  // A record that lists nothing claims nothing, and one that lists a thing
+  // twice would have it counted twice.
+  const list = (value: unknown) => (Array.isArray(value) ? (value as unknown[]) : []);
+  if (list(record.transactions).length === 0) problems.push('the record lists no transactions');
+  if (list(record.expect).length === 0)
+    problems.push('the record says nothing about the state that was left');
+  const twice = (where: string, keys: string[]) => {
+    const seen = new Map<string, number>();
+    for (const [index, key] of keys.entries()) {
+      const first = seen.get(key);
+      if (first !== undefined) problems.push(`${where}[${index}] is the same as ${where}[${first}]`);
+      else seen.set(key, index);
+    }
+  };
+  twice(
+    'transactions',
+    list(record.transactions).map((one) => String((one as { hash?: unknown } | null)?.hash)),
+  );
+  twice(
+    'expect',
+    list(record.expect).map((one) => {
+      const { says: _says, label: _label, ...rest } = (isObject(one) ? one : {}) as Record<string, unknown>;
+      return JSON.stringify(Object.entries(rest).sort(([a], [b]) => a.localeCompare(b)));
+    }),
+  );
   return problems;
 }
 
@@ -207,7 +251,7 @@ export async function verify(c: Context, file?: string): Promise<void> {
   }
   // A record of another network is said first: nothing in it could be looked up here.
   const named = (parsed as { network?: unknown } | null)?.network;
-  if (typeof named === 'string' && named !== c.network.name) {
+  if ((named === 'testnet' || named === 'mainnet') && named !== c.network.name) {
     throw new UsageError(`the record is of ${named}; run this with --network ${named}`);
   }
   const wrong = recordProblems(parsed);
@@ -230,7 +274,7 @@ export async function verify(c: Context, file?: string): Promise<void> {
       for (const what of wrong) c.out(`FAIL  ${what}`);
       c.out('');
       c.out(
-        `The record cannot be checked as it is: ${wrong.length} of its fields ${wrong.length === 1 ? 'is' : 'are'} wrong. Nothing was looked up.`,
+        `The record cannot be checked as it is: ${wrong.length === 1 ? 'one thing is' : `${wrong.length} things are`} wrong with it. Nothing was looked up.`,
       );
     }
     process.exitCode = 2;
@@ -241,18 +285,39 @@ export async function verify(c: Context, file?: string): Promise<void> {
   const berth = new Berth({ contractId: record.contract, network });
   const xlm = nativeToken(network);
   const counts = { ok: 0, failed: 0, unknown: 0 };
-  const results: { result: 'ok' | 'FAIL' | '?' | 'note'; what: string }[] = [];
-  const line = (result: 'ok' | 'FAIL' | '?', what: string) => {
+  /** Words of the record shown beside a line: its name for a transaction, or its note about a state. */
+  type Words = { listedAs: string } | { note: string };
+  const results: { result: 'ok' | 'FAIL' | '?' | 'note'; what: string; record?: Words }[] = [];
+  /**
+   * One line. `what` is what was read from the network; `words` are the
+   * record's own, which were not checked: in the text they follow in square
+   * brackets, in JSON they are a field of their own.
+   */
+  const line = (result: 'ok' | 'FAIL' | '?', what: string, words?: Words) => {
     counts[result === 'ok' ? 'ok' : result === 'FAIL' ? 'failed' : 'unknown'] += 1;
-    results.push({ result, what });
-    if (!c.json) c.out(`${result.padEnd(5)} ${what}`);
+    results.push(words ? { result, what, record: words } : { result, what });
+    const said = !words
+      ? ''
+      : 'listedAs' in words
+        ? ` [listed in the record as: ${words.listedAs}]`
+        : ` [the record's note, not checked: ${words.note}]`;
+    if (!c.json) c.out(`${result.padEnd(5)} ${what}${said}`);
   };
+  /** What a thrown thing says, also when it is not an Error. */
+  const reason = (error: unknown) =>
+    error instanceof Error
+      ? error.message
+      : typeof (error as { message?: unknown } | null)?.message === 'string'
+        ? (error as { message: string }).message
+        : typeof error === 'string'
+          ? error
+          : JSON.stringify(error);
   /** Runs one check; a check that cannot reach the network is unknown, not failed. */
   const attempt = async (what: string, work: () => Promise<void>) => {
     try {
       await work();
     } catch (error) {
-      line('?', `${what}: could not be checked (${error instanceof Error ? error.message : String(error)})`);
+      line('?', `${what}: could not be checked (${reason(error)})`);
     }
   };
 
@@ -336,41 +401,44 @@ export async function verify(c: Context, file?: string): Promise<void> {
   };
   // What the record calls a transaction is the record's wording. It is shown
   // as that, after what was read from the transaction itself.
-  const listed = (what: string) => ` [listed in the record as: ${what}]`;
   for (const { what, hash, does } of record.transactions) {
-    const found = await findTransaction(network, hash);
-    if (found === 'absent') {
-      line(
-        'FAIL',
-        `there is no transaction ${hash}: the RPC server and Horizon both answer that they have none${listed(what)}`,
-      );
-    } else if (!found) {
-      line(
-        '?',
-        `transaction ${hash} could not be looked up just now; ${network.explorerTx(hash)}${listed(what)}`,
-      );
-    } else if (!found.successful) {
-      line('FAIL', `transaction ${hash} failed${listed(what)}`);
-    } else if (!does) {
-      line(
-        'ok',
-        `transaction ${brief(hash)} is on the ledger and succeeded; what it does was not read${listed(what)}`,
-      );
-    } else {
-      const said = read(does, found.asked);
-      line(
-        said.ok ? 'ok' : 'FAIL',
-        said.ok
-          ? `transaction ${brief(hash)} succeeded and ${said.text}${listed(what)}`
-          : `transaction ${hash} succeeded but ${said.text}${listed(what)}`,
-      );
-    }
+    const words = { listedAs: what };
+    await attempt(`transaction ${hash}`, async () => {
+      const found = await findTransaction(network, hash);
+      if (found === 'absent') {
+        // Testnet keeps every transaction until it is reset, so one that both
+        // servers lack was never made. Elsewhere a server may have dropped it.
+        line(
+          network.name === 'testnet' ? 'FAIL' : '?',
+          `transaction ${hash}: neither the RPC server nor Horizon has it`,
+          words,
+        );
+      } else if (!found) {
+        line('?', `transaction ${hash} could not be looked up just now; ${network.explorerTx(hash)}`, words);
+      } else if (!found.successful) {
+        line('FAIL', `transaction ${hash} failed`, words);
+      } else if (!does) {
+        line(
+          'ok',
+          `transaction ${brief(hash)} is on the ledger and succeeded; what it does was not read`,
+          words,
+        );
+      } else {
+        const said = read(does, found.asked);
+        line(
+          said.ok ? 'ok' : 'FAIL',
+          said.ok
+            ? `transaction ${brief(hash)} succeeded and ${said.text}`
+            : `transaction ${hash} succeeded but ${said.text}`,
+          words,
+        );
+      }
+    });
   }
 
-  // A record may say more about a state than can be read back from it, such
-  // as how it came about. That is shown apart from what was checked.
-  const noted = (says: string) => ` [the record's note, not checked: ${says}]`;
-  // The state the demo left, which only its keys could change.
+  // The state the demo left, which only its keys could change. What the
+  // record says about how a state came about cannot be read back from it and
+  // is shown apart from what was checked.
   for (const expected of record.expect) {
     // Named by what is looked up, never by the record's own words.
     const subject =
@@ -391,18 +459,25 @@ export async function verify(c: Context, file?: string): Promise<void> {
           status === expected.status && label === expected.label ? 'ok' : 'FAIL',
           `invoice ${label} is ${status}` +
             (label === expected.label ? '' : `, and the record calls it ${expected.label}, which it is not`) +
-            (status === expected.status ? '' : `, where the record says ${expected.status}`) +
-            noted(expected.says),
+            (status === expected.status ? '' : `, where the record says ${expected.status}`),
+          { note: expected.says },
         );
       } else if (expected.check === 'rule') {
         const rule = await berth.rule(BigInt(expected.account));
         const share = rule?.shares.find((s) => s.to === BigInt(expected.to));
         const percent = share ? share.bps / 100 : 0;
+        // "0%" would read as a rule that was looked at; with none, that is said.
         line(
-          percent === expected.percent ? 'ok' : 'FAIL',
-          `account ${expected.account} gives ${percent}% of its income to account ${expected.to}` +
-            (percent === expected.percent ? '' : `, where the record says ${expected.percent}%`) +
-            noted(expected.says),
+          share !== undefined && percent === expected.percent ? 'ok' : 'FAIL',
+          (share
+            ? `account ${expected.account} gives ${percent}% of its income to account ${expected.to}`
+            : rule
+              ? `the rule of account ${expected.account} gives nothing to account ${expected.to}`
+              : `account ${expected.account} has no rule`) +
+            (share !== undefined && percent === expected.percent
+              ? ''
+              : `, where the record says ${expected.percent}%`),
+          { note: expected.says },
         );
       } else if (expected.check === 'subscription') {
         const s = await berth.subscription(BigInt(expected.payer), expected.number);
@@ -420,19 +495,20 @@ export async function verify(c: Context, file?: string): Promise<void> {
             same
               ? ''
               : `, where the record says ${c.show(BigInt(expected.chargedTotal), s?.token ?? xlm)} and ${expected.active ? 'active' : 'ended'}`
-          }${noted(expected.says)}`,
+          }`,
+          { note: expected.says },
         );
       } else {
         const id = BigInt(expected.id);
         const [derived, asked] = [berth.dropAddress(id), await berth.dropAddressOnLedger(id)];
         line(
           derived === asked && derived === expected.address ? 'ok' : 'FAIL',
-          (derived !== asked
+          derived !== asked
             ? `the drop address of ${c.describeId(id)} worked out here (${derived.slice(0, 6)}…) is not the one the contract gives`
             : derived !== expected.address
               ? `the drop address of ${c.describeId(id)} is ${derived.slice(0, 6)}…, where the record gives another`
-              : `the drop address of ${c.describeId(id)} worked out here is the one the contract gives (${derived.slice(0, 6)}…)`) +
-            noted(expected.says),
+              : `the drop address of ${c.describeId(id)} worked out here is the one the contract gives (${derived.slice(0, 6)}…)`,
+          { note: expected.says },
         );
       }
     });

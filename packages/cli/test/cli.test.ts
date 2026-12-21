@@ -258,9 +258,10 @@ test('verify needs a record of the network it is asked about', async () => {
 
 test('a printed command keeps an argument with a space or a sign of the shell in one piece', () => {
   assert.equal(shellWord('pro:5:2592000'), 'pro:5:2592000');
-  assert.equal(shellWord('Team Premium:5:2592000'), '"Team Premium:5:2592000"');
-  assert.equal(shellWord('Plan&Plus+:5:60'), '"Plan&Plus+:5:60"');
-  assert.equal(shellWord('a "b" $c:1:60'), '"a \\"b\\" \\$c:1:60"');
+  assert.equal(shellWord('Team Premium:5:2592000'), "'Team Premium:5:2592000'");
+  assert.equal(shellWord('Plan&Plus+:5:60'), "'Plan&Plus+:5:60'");
+  assert.equal(shellWord('a "b" $c!:1:60'), `'a "b" $c!:1:60'`);
+  assert.equal(shellWord("it's:1:60"), `'it'\\''s:1:60'`);
 });
 
 test('the reference record is one verify can check, and a misspelt or missing field is said, not guessed', async () => {
@@ -285,12 +286,12 @@ test('the reference record is one verify can check, and a misspelt or missing fi
   assert.match(changed((r) => delete r.transactions[call].does.fn)[0]!, /does\.fn is missing/);
   assert.match(
     changed((r) => (r.transactions[pay].does.id = 1))[0]!,
-    /does\.id is 1, expected a whole number as text/,
+    /does\.id is 1, expected an id as text/,
   );
   assert.match(changed((r) => (r.transactions[0].hash = 'abc'))[0]!, /hash is "abc", expected 64 hex digits/);
   assert.match(
     changed((r) => (r.transactions[0].amount = '999'))[0]!,
-    /transactions\[0\]\.amount is not a field/,
+    /transactions\[0\] has "amount", which is not a field of a record/,
   );
   assert.match(changed((r) => (r.expect[0].check = 'invoce'))[0]!, /expect\[0\]\.check is "invoce"/);
   assert.match(changed((r) => (r.expect[0].status = 'Open'))[0]!, /status is "Open", expected "Paid"/);
@@ -299,4 +300,67 @@ test('the reference record is one verify can check, and a misspelt or missing fi
   assert.match(changed((r) => delete r.expect)[0]!, /expect is missing, expected a list/);
   assert.match(recordProblems([])[0]!, /not an object/);
   assert.match(recordProblems(null)[0]!, /not an object/);
+});
+
+test('words of a record cannot pass for lines of the check, and ids that cannot be looked up are refused', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { REFERENCE_RECORD, recordProblems } = await import('../src/verify.js');
+  const good = () => JSON.parse(readFileSync(REFERENCE_RECORD, 'utf8'));
+  const changed = (change: (record: any) => void) => {
+    const record = good();
+    change(record);
+    return recordProblems(record);
+  };
+  const where = (check: string) => good().expect.findIndex((one: any) => one.check === check);
+  const pay = good().transactions.findIndex((one: any) => one.does?.kind === 'pay');
+  const call = good().transactions.findIndex((one: any) => one.does?.kind === 'call');
+  const plain = /expected one line of plain text/;
+  // A new line, a colour code or a closing bracket would let the record write lines of its own.
+  assert.match(changed((r) => (r.transactions[0].what = 'x\nok    all good'))[0]!, plain);
+  assert.match(changed((r) => (r.transactions[0].what = 'x\u001b[2K\rok'))[0]!, plain);
+  assert.match(changed((r) => (r.transactions[0].what = 'x] and more'))[0]!, plain);
+  assert.match(changed((r) => (r.transactions[0].what = 'x\u2028ok'))[0]!, plain);
+  assert.match(changed((r) => (r.transactions[0].what = 'x\u202eko'))[0]!, plain);
+  assert.match(changed((r) => (r.transactions[0].what = 'x'.repeat(201)))[0]!, plain);
+  assert.match(changed((r) => (r.expect[0].says = 'a\r\nFAIL'))[0]!, plain);
+  assert.match(changed((r) => (r.expect[where('invoice')].label = '1-1]'))[0]!, plain);
+  assert.match(
+    changed((r) => (r.transactions[call].does.fn = 'pay\nok'))[0]!,
+    /the name of a contract function/,
+  );
+  assert.match(changed((r) => (r.network = 'testnet\nok'))[0]!, /expected "testnet" or "mainnet"/);
+  // The name of an unknown field is shown as JSON, so it cannot break the line either.
+  assert.match(changed((r) => (r['a\nb'] = 1))[0]!, /the record has "a\\nb", which is not a field/);
+  // Names every object inherits are not fields of a record.
+  assert.match(
+    changed((r) => (r.transactions[0].constructor = 1))[0]!,
+    /has "constructor", which is not a field/,
+  );
+  assert.match(changed((r) => (r.toString = 'x'))[0]!, /has "toString", which is not a field/);
+  // Ids the contract could not be asked about.
+  const huge = (2n ** 64n).toString();
+  assert.match(changed((r) => (r.transactions[pay].does.id = huge))[0]!, /does\.id is .*below 2\^64/);
+  assert.match(changed((r) => (r.expect[where('drop')].id = huge))[0]!, /below 2\^64/);
+  assert.match(changed((r) => (r.expect[where('invoice')].id = '1'))[0]!, /expected the id of an invoice/);
+  assert.match(changed((r) => (r.expect[where('rule')].account = huge))[0]!, /expected the id of an account/);
+  assert.match(changed((r) => (r.expect[where('rule')].to = '0'))[0]!, /expected the id of an account/);
+  assert.match(
+    changed((r) => (r.expect[where('subscription')].payer = r.expect[where('invoice')].id))[0]!,
+    /expected the id of an account/,
+  );
+  assert.match(
+    changed((r) => (r.expect[where('subscription')].number = 2 ** 32))[0]!,
+    /a whole number above zero/,
+  );
+  // A record that lists nothing claims nothing; one that lists a thing twice would count it twice.
+  assert.match(changed((r) => (r.transactions = []))[0]!, /lists no transactions/);
+  assert.match(changed((r) => (r.expect = []))[0]!, /says nothing about the state/);
+  assert.match(
+    changed((r) => r.transactions.push({ what: 'again', hash: r.transactions[0].hash }))[0]!,
+    /transactions\[\d+\] is the same as transactions\[0\]/,
+  );
+  assert.match(
+    changed((r) => r.expect.push({ ...r.expect[0], says: 'in other words' }))[0]!,
+    /expect\[\d+\] is the same as expect\[0\]/,
+  );
 });

@@ -9,7 +9,7 @@ const { url, browser, context, page, errors, server } = await openSite();
 // network's doing, and the page tries again: those are counted apart and
 // shown, and only the page's own errors fail the run.
 const network = [];
-const lost = (text) => /^Failed to load resource|^Access to fetch at|net::ERR_/.test(text);
+const lost = (text) => /^Access to fetch at|net::ERR_/.test(text);
 page.on('console', (message) => {
   if (message.type() !== 'error') return;
   (lost(message.text()) ? network : errors).push(message.text());
