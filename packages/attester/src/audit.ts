@@ -207,6 +207,9 @@ export async function audit(options: {
     const hash = Buffer.from(event.topics[0] as Uint8Array).toString('hex');
     if (known.has(hash) || seen.has(hash)) continue;
     seen.add(hash);
+    // A claim the admin rejected in its window was never credited and holds
+    // nothing now: it is not an accepted receipt.
+    if (await berth.isRejected(hash)) continue;
     const data = event.data as { id: bigint; token: string; amount: bigint };
     unmatched.push({
       claimHash: hash,

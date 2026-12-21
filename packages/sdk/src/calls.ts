@@ -2,8 +2,15 @@ import { Keypair, rpc, xdr } from '@stellar/stellar-sdk';
 import { isInvoiceId } from './ids.js';
 import { Client } from './bindings.js';
 import { allowOnlyCode } from './envelope.js';
-import { NotSentError, WrongSignerError, errorText, rethrow } from './errors.js';
-import { isNetworkError, rpcServer, type Network } from './networks.js';
+import {
+  NotSentError,
+  WrongSignerError,
+  contractErrorCode,
+  errorText,
+  rethrow,
+  tokenRefusal,
+} from './errors.js';
+import { allowsHttp, isNetworkError, rpcServer, type Network } from './networks.js';
 
 /**
  * A call that the owner of an account makes, for a wallet to sign. These
@@ -80,6 +87,7 @@ export async function buildCall(
   const client = new Client({
     contractId: options.contractId,
     rpcUrl: network.rpcUrl,
+    allowHttp: allowsHttp(network),
     server: rpcServer(network),
     networkPassphrase: network.networkPassphrase,
     publicKey: from,
@@ -179,34 +187,17 @@ async function accountExists(server: rpc.Server, address: string): Promise<boole
  * ones the contract itself never gives for them.
  */
 function refused(text: string, call: OwnerCall): never {
-  const code = /Error\(Contract, #(\d+)\)/.exec(text)?.[1];
-  if (call.call === 'deposit') {
-    if (code === '10') throw new Error('the signing account does not hold enough of this token');
-    if (code === '11') {
-      throw new Error('the signing account is not authorised by the issuer to use this asset');
-    }
-    // For an invoice the contract has an error with this number of its own.
-    if (code === '13' && !isInvoiceId(call.to)) {
-      throw new Error(
-        'the signing account has no trustline to this asset. Add the trustline, get some of the asset and try again',
-      );
-    }
-  }
-  if (call.call === 'withdraw') {
-    if (code === '6') {
-      throw new Error(
-        'the receiving address does not exist on the network yet: it has never held XLM, so nothing can be sent to it',
-      );
-    }
-    if (code === '11') {
-      throw new Error('the receiving address is not authorised by the issuer to hold this asset');
-    }
-    if (code === '13') {
-      throw new Error(
-        'the receiving address has no trustline to this asset. Add the trustline there and try again',
-      );
-    }
-  }
+  const code = contractErrorCode(text);
+  // For an invoice the contract has an error 13 of its own.
+  const words =
+    call.call === 'deposit'
+      ? code === '13' && isInvoiceId(call.to)
+        ? undefined
+        : tokenRefusal(code, 'in')
+      : call.call === 'withdraw'
+        ? tokenRefusal(code, 'out')
+        : undefined;
+  if (words) throw new Error(words);
   if (/Error\(Context, InvalidAction\)|Error\(WasmVm, |Error\(Storage, MissingValue\)/.test(text)) {
     throw new Error(
       'the call cannot run: the contract or the token it names is not what this call expects. Nothing was sent',

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -568,4 +568,44 @@ test('a receipt from a ledger the deposits were not read up to is not called une
   assert.equal(report.toLedger, 1501);
   assert.deepEqual(report.unexplained, []);
   assert.ok(report.ok, report.problems.join('; '));
+});
+
+test('a false claim the admin rejected in its window no longer fails the audit', async () => {
+  const fake = new FakeBerth();
+  fake.held = 100n;
+  const invented: Claim = {
+    event: { ledger: 1100, tx_hash: Buffer.from('bb'.repeat(32), 'hex'), op_index: 0, event_index: 0 },
+    token: TOKEN,
+    id: 7n,
+    amount: 50n,
+  };
+  await fake.attest(invented);
+  const receipt = [...fake.receipts.values()][0]!;
+  const read = () =>
+    audit({
+      berth: asBerth(fake),
+      fetch: fakeRpc([receiptEvent('receipt_pending', receipt, 'cc'.repeat(32))], 1500).fetch,
+      balanceOf: async () => fake.held,
+      tokens: [TOKEN],
+    });
+  // While it waits it is a receipt with no deposit, and said to be one.
+  assert.equal((await read()).unexplained.length, 1);
+  // Rejected: the receipt is gone from the contract and the claim is marked.
+  fake.receipts.clear();
+  fake.liabilities = 0n;
+  fake.rejected.add(claimHash(invented));
+  const after = await read();
+  assert.deepEqual(after.unexplained, []);
+  assert.ok(after.ok, after.problems.join('; '));
+});
+
+test('a state file that is not a saved state is said to be one, not read as empty or as something else', () => {
+  const file = join(mkdtempSync(join(tmpdir(), 'berth-state-')), 'state.json');
+  assert.equal(fileStore(file).load(), undefined);
+  for (const text of ['{', '"x"', '[]', 'null', '']) {
+    writeFileSync(file, text);
+    assert.throws(() => fileStore(file).load(), /does not hold a saved state/);
+  }
+  writeFileSync(file, '{"cursor":"5"}');
+  assert.deepEqual(fileStore(file).load(), { cursor: '5' });
 });

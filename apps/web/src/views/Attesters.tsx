@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { AttestOutcome, BerthError, toEventRef } from '@berth/sdk';
+import { AttestOutcome, BerthError, ReceiptStatus, toEventRef, type EventRef } from '@berth/sdk';
 import type { ViewProps } from '../App';
 import { ROLE_LABEL, XLM } from '../sandbox';
 import { Button, Chip, Panel, Tx, money, useActions } from '../ui';
@@ -33,6 +33,9 @@ export function Attesters({ sandbox, snap }: ViewProps) {
   const { run } = useActions();
   const [, bump] = useState(0);
   const [forged, setForged] = useState<string | null>(null);
+  // A false claim names a transaction that does not exist, so it has no row
+  // among the deposits below; while it waits it is rejected from here.
+  const [waiting, setWaiting] = useState<EventRef | null>(() => sandbox.forgedWaiting()[0] ?? null);
   const threshold = snap.config.threshold;
   const admin =
     <T,>(work: () => Promise<{ hash: string } & T>) =>
@@ -48,11 +51,12 @@ export function Attesters({ sandbox, snap }: ViewProps) {
         // false one.
         const { hash, outcome } = await sandbox.forge('attesterA', 1n);
         markTour('cheat');
+        setWaiting(sandbox.forgedWaiting()[0] ?? null);
         setForged(
           outcome === AttestOutcome.Recorded
             ? `${lie} The contract recorded one approval of the ${threshold} it needs and credited nothing.`
             : outcome === AttestOutcome.Pending
-              ? `${lie} With a threshold of 1 the contract takes one attester's word, so the claim now waits in the challenge window. Reject it below before it is credited.`
+              ? `${lie} With a threshold of 1 the contract takes one attester's word, so the claim now waits in the challenge window. Reject it here before it is credited.`
               : `${lie} With a threshold of 1 and no challenge window the contract takes one attester's word, and it held spare XLM nobody was owed, so the claim was credited. This is why a real deployment asks more than one attester.`,
         );
         return hash;
@@ -185,6 +189,42 @@ export function Attesters({ sandbox, snap }: ViewProps) {
             Send the false report
           </Button>
           {forged && <p className="notice">{forged}</p>}
+          {waiting && !forged && (
+            <p className="notice">A false claim made earlier still waits in the challenge window.</p>
+          )}
+          {waiting && (
+            <Button
+              small
+              kind="danger"
+              action="rej-forged"
+              onClick={() =>
+                run('rej-forged', 'The false claim was rejected', async () => {
+                  try {
+                    const hash = await admin(() => sandbox.as('admin').reject(waiting))();
+                    setForged('The false claim was rejected in its challenge window. Nothing was credited.');
+                    return hash;
+                  } catch (error) {
+                    // The window may have passed meanwhile; then there is nothing left to reject.
+                    if (!(error instanceof BerthError) || !/^Receipt/.test(error.errorName)) throw error;
+                    const gone = 'The claim no longer waits: its challenge window has passed.';
+                    setForged(gone);
+                    throw new Error(gone);
+                  } finally {
+                    const still = await sandbox.berth.receipt(waiting).catch(() => 'unread' as const);
+                    if (
+                      still === undefined ||
+                      (still !== 'unread' && still.status !== ReceiptStatus.Pending)
+                    ) {
+                      sandbox.forgedDone(waiting);
+                      setWaiting(sandbox.forgedWaiting()[0] ?? null);
+                    }
+                  }
+                })
+              }
+            >
+              Reject the false claim
+            </Button>
+          )}
         </Panel>
       </div>
 

@@ -553,3 +553,22 @@ test('plans that cannot be billed are refused when the biller is made', () => {
   assert.throws(make([{ ...PRO, periodSeconds: 0 }]), /period must be more than zero/);
   assert.throws(make([PRO, { ...BASIC, name: 'pro' }]), /two plans are named pro/);
 });
+
+test('with cancelLapsed a cancel that fails is made again in the next round', async () => {
+  const ledger = ledgerWith();
+  ledger.subscribe(7n, {}, 0n);
+  const { biller: b, shop } = biller(ledger, { graceSeconds: 60, cancelLapsed: true });
+  const cancel = ledger.berth.cancelSubscription;
+  let failures = 1;
+  ledger.berth.cancelSubscription = async (payer, number) => {
+    if (failures-- > 0) throw new Error('fetch failed');
+    return cancel(payer, number);
+  };
+  await b.round(NOW);
+  await b.round(NOW + 60_000).catch(() => undefined);
+  assert.deepEqual(ledger.world.cancelled, []);
+  await b.round(NOW + 120_000);
+  assert.deepEqual(ledger.world.cancelled, ['7/1']);
+  // Said once, however many rounds the cancel took.
+  assert.equal(shop.types().filter((type) => type === 'billing.lapsed').length, 1);
+});

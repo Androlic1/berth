@@ -165,28 +165,37 @@ export async function readTransaction(
   return found === 'absent' ? undefined : found;
 }
 
+/** The event a claim names: where the deposit is said to be. */
+export interface NamedDeposit {
+  ledger: number;
+  txHash: string;
+  opIndex?: number;
+  eventIndex?: number;
+}
+
 /**
  * The deposit that a call of `attest` or `finalize` of this contract names
  * in its arguments: the ledger it was in and the hash of its transaction.
  * Undefined when the transaction makes no such call.
  */
-export function depositNamedBy(
-  asked: Asked[],
-  contractId: string,
-): { ledger: number; txHash: string } | undefined {
-  const find = (value: unknown): { ledger: number; txHash: string } | undefined => {
+export function depositNamedBy(asked: Asked[], contractId: string): NamedDeposit | undefined {
+  const find = (value: unknown): NamedDeposit | undefined => {
     if (Array.isArray(value)) {
       // An event reference is a map with the entries ledger and tx_hash.
       let ledger: number | undefined;
       let txHash: string | undefined;
+      let opIndex: number | undefined;
+      let eventIndex: number | undefined;
       for (const item of value) {
         const entry = obj(item);
         const name = obj(entry?.key)?.symbol;
         const val = obj(entry?.val);
         if (name === 'ledger' && typeof val?.u32 === 'number') ledger = val.u32;
         if (name === 'tx_hash' && typeof val?.bytes === 'string') txHash = val.bytes;
+        if (name === 'op_index' && typeof val?.u32 === 'number') opIndex = val.u32;
+        if (name === 'event_index' && typeof val?.u32 === 'number') eventIndex = val.u32;
       }
-      if (ledger !== undefined && txHash !== undefined) return { ledger, txHash };
+      if (ledger !== undefined && txHash !== undefined) return { ledger, txHash, opIndex, eventIndex };
       for (const item of value) {
         const found = find(item);
         if (found) return found;

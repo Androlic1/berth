@@ -33,10 +33,11 @@ import {
   trustlineOperation,
   uploadWasm,
   type AssetRef,
-  type AttestOutcome,
+  AttestOutcome,
   type Account,
   type Config,
   type DecodedEvent,
+  type EventRef,
   type Invoice,
   type Rule,
   type Subscription,
@@ -455,7 +456,7 @@ export class Sandbox {
   async forge(
     who: 'attesterA' | 'attesterB',
     toAccount: bigint,
-  ): Promise<{ hash: string; outcome: AttestOutcome }> {
+  ): Promise<{ hash: string; outcome: AttestOutcome; event: EventRef }> {
     const scan = await scanDeposits({
       rpcUrl: NETWORK.rpcUrl,
       contractId: this.contractId,
@@ -476,7 +477,35 @@ export class Sandbox {
       from: undefined,
     };
     const sent = await this.queue(who, () => this.as(who).attest(claim));
-    return { hash: sent.hash, outcome: sent.value };
+    // A false claim that waits has no deposit to be listed with. It is kept
+    // here so that it can still be rejected after a change of tab or a reload.
+    if (sent.value === AttestOutcome.Pending) this.keepForged([...this.forgedWaiting(), claim.event]);
+    return { hash: sent.hash, outcome: sent.value, event: claim.event };
+  }
+
+  /** The false claims made with `forge` that were last seen waiting in the challenge window. */
+  forgedWaiting(): EventRef[] {
+    try {
+      const kept = JSON.parse(localStorage.getItem(`${KEY}.forged`) ?? '[]') as (Omit<EventRef, 'tx_hash'> & {
+        tx_hash: string;
+      })[];
+      return kept.map((one) => ({ ...one, tx_hash: Buffer.from(one.tx_hash, 'hex') }));
+    } catch {
+      return [];
+    }
+  }
+
+  /** Forgets one false claim: it was rejected, or it no longer waits. */
+  forgedDone(event: EventRef): void {
+    const hash = event.tx_hash.toString('hex');
+    this.keepForged(this.forgedWaiting().filter((one) => one.tx_hash.toString('hex') !== hash));
+  }
+
+  private keepForged(events: EventRef[]): void {
+    localStorage.setItem(
+      `${KEY}.forged`,
+      JSON.stringify(events.map((one) => ({ ...one, tx_hash: one.tx_hash.toString('hex') }))),
+    );
   }
 
   async snapshot(): Promise<Snapshot> {

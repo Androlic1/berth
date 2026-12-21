@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Attester, Biller, DEFAULT_TYPES, Notifier, audit } from '@berth/attester';
+import { Attester, Biller, DEFAULT_TYPES, EVENT_TYPES, Notifier, audit } from '@berth/attester';
 import { fileStore } from '@berth/attester/file';
 import {
   InvoiceStatus,
@@ -9,6 +9,7 @@ import {
   claimHash,
   deployBerth,
   depositAddress,
+  depositNamedBy,
   dropAddress,
   enableDrops,
   fundWithFriendbot,
@@ -18,12 +19,15 @@ import {
   latestLedger,
   parseDepositAddress,
   payToAddress,
+  readTransaction,
+  scanContractEvents,
   scanDeposits,
   toClaim,
   toEventRef,
   tokenBalance,
   uploadWasm,
   type Deposit,
+  type EventRef,
   type Plan,
 } from '@berth/sdk';
 import { Context, UsageError, str, type Flags } from './context.js';
@@ -140,6 +144,15 @@ Common flags
   --contract <C...>   deployment to use (or BERTH_CONTRACT)
   --network <name>    testnet (default) or mainnet
   --json              machine-readable output
+  --dir <path>        where keys and settings are kept, default .berth (or BERTH_DIR)
+  --rpc-url <url>     another RPC server (or BERTH_RPC_URL)
+  --state <file>      where attest, notify and bill keep their place
+  --from-ledger <n>   attest, notify, bill: start reading here
+  --rescan-every <n>  attest run: read everything again every n rounds, default 120
+  --event <index>     reject, reinstate: which deposit of a transaction that holds several
+  --no-fund           key new: do not ask the testnet faucet
+  --decimals <n>      decimals of a token that is not a Stellar asset, default 7
+  --wasm <file>, --wasm-hash <hex>, --drop-wasm <file>   deploy: other contract code
   an invoice is named <account>-<number> (2-1 is the first invoice of
   account 2), or by its W... address or full id
 `;
@@ -271,6 +284,48 @@ async function findDeposit(c: Context, txHash: string | undefined): Promise<Depo
     );
   }
   return chosen[0]!;
+}
+
+/**
+ * A claim waiting in the challenge window that the given transaction made,
+ * or that names the given transaction as its deposit. A false claim names a
+ * transaction with no deposit in it, so it is found by the claim, not by
+ * the deposits on the ledger.
+ */
+async function findWaitingClaim(
+  c: Context,
+  txHash: string,
+): Promise<{ event: EventRef; madeIn: string; names: string } | undefined> {
+  const wanted = txHash.toLowerCase();
+  const waiting = await scanContractEvents({
+    rpcUrl: c.network.rpcUrl,
+    contractId: c.contractId,
+    startLedger: await c.berth.since(),
+    names: ['receipt_pending'],
+  });
+  for (const made of waiting.decoded) {
+    const transaction = await readTransaction(c.network, made.txHash);
+    const named = transaction ? depositNamedBy(transaction.asked, c.contractId) : undefined;
+    if (!named || named.opIndex === undefined || named.eventIndex === undefined) continue;
+    if (!made.txHash.startsWith(wanted) && !named.txHash.startsWith(wanted)) continue;
+    const event: EventRef = {
+      ledger: named.ledger,
+      tx_hash: Buffer.from(named.txHash, 'hex'),
+      op_index: named.opIndex,
+      event_index: named.eventIndex,
+    };
+    const receipt = await c.berth.receipt(event);
+    if (receipt?.status === ReceiptStatus.Pending) return { event, madeIn: made.txHash, names: named.txHash };
+  }
+  return undefined;
+}
+
+/** True for what a read answers when the contract is missing or is not Berth. */
+export function notBerth(error: unknown): boolean {
+  const text = error instanceof Error ? error.message : String(error);
+  return /Error\((Storage, MissingValue|Value, InvalidInput|WasmVm, \w+|Context, InvalidAction)\)|Could not obtain contract/.test(
+    text,
+  );
 }
 
 const UNITS: Record<string, number> = { s: 1, m: 60, h: 3600, d: 86_400, w: 604_800 };
@@ -435,7 +490,12 @@ const COMMANDS: Record<string, Handler> = {
   async use(c, [contract]) {
     if (!contract) throw new UsageError('usage: berth use <C...>');
     const berth = new Context({ ...c.flags, contract }, c.env, c.out).berth;
-    await berth.config();
+    try {
+      await berth.config();
+    } catch (error) {
+      if (!notBerth(error)) throw error;
+      throw new UsageError(`${contract} does not answer as a Berth contract on ${c.network.name}`);
+    }
     c.saveConfig(contract);
     c.print({ contract }, [`now using ${contract} on ${c.network.name}`]);
   },
@@ -721,8 +781,12 @@ const COMMANDS: Record<string, Handler> = {
       const to = str(c.flags.to);
       if (!to) throw new UsageError('usage: berth invoice refund <invoice> <amount> --to <address>');
       const amount = c.amount(amountText);
+      const invoice = await c.berth.invoice(id);
       const sent = await c.signing.refundInvoice(id, c.destination(to), amount);
-      c.print({ hash: sent.hash }, [`refunded ${c.show(amount)} from ${c.describeId(id)}`, c.tx(sent.hash)]);
+      c.print({ hash: sent.hash }, [
+        `refunded ${c.show(amount, invoice?.token)} from ${c.describeId(id)}`,
+        c.tx(sent.hash),
+      ]);
     } else if (action === 'sweep') {
       const sent = await c.signing.sweepInvoice(id);
       c.print({ swept: sent.value, hash: sent.hash }, [
@@ -821,7 +885,7 @@ const COMMANDS: Record<string, Handler> = {
   async subscription(c, [action, payerText, numberText]) {
     const payer = c.id(payerText);
     const number = Number(numberText);
-    if (!Number.isInteger(number) || number < 1) {
+    if (!/^\d{1,10}$/.test(numberText ?? '') || number < 1 || number > 4_294_967_295) {
       throw new UsageError('usage: berth subscription show|cancel <payer-id> <number>');
     }
     if (action === 'cancel') {
@@ -849,13 +913,14 @@ const COMMANDS: Record<string, Handler> = {
   async charge(c, [payerText, numberText, amountText]) {
     const payer = c.id(payerText);
     const number = Number(numberText);
-    if (!Number.isInteger(number) || number < 1) {
+    if (!/^\d{1,10}$/.test(numberText ?? '') || number < 1 || number > 4_294_967_295) {
       throw new UsageError('usage: berth charge <payer-id> <number> <amount>');
     }
     const amount = c.amount(amountText);
+    const subscription = await c.berth.subscription(payer, number);
     const sent = await c.signing.charge(payer, number, amount);
     c.print({ hash: sent.hash }, [
-      `charged ${c.show(amount)} under subscription ${payer}/${number}`,
+      `charged ${c.show(amount, subscription?.token)} under subscription ${payer}/${number}`,
       c.tx(sent.hash),
     ]);
   },
@@ -871,6 +936,14 @@ const COMMANDS: Record<string, Handler> = {
     if (url && !secret) throw new UsageError('--secret is required with --url (or set BERTH_WEBHOOK_SECRET)');
     const merchant = c.id(str(c.flags.merchant));
     const berth = c.signing;
+    // Charging is signed by the owner of the merchant account: said before a round, not after it found nothing.
+    const account = await c.berth.account(merchant);
+    if (!account) throw new UsageError(`${c.describeId(merchant)} does not exist`);
+    if (account.owner !== c.signer().publicKey()) {
+      throw new UsageError(
+        `${c.describeId(merchant)} belongs to ${account.owner}; billing for it is signed by that key, not by ${c.signer().publicKey()}`,
+      );
+    }
     const biller = new Biller({
       berth,
       rpcUrl: c.network.rpcUrl,
@@ -898,7 +971,7 @@ const COMMANDS: Record<string, Handler> = {
       ]);
       return;
     }
-    const seconds = c.number('interval', 30);
+    const seconds = c.number('interval', 30, 1);
     const stop = new AbortController();
     process.once('SIGINT', () => stop.abort());
     process.once('SIGTERM', () => stop.abort());
@@ -955,7 +1028,7 @@ const COMMANDS: Record<string, Handler> = {
   async billing(c, [payerText, numberText]) {
     const payer = c.id(payerText);
     const number = Number(numberText);
-    if (!Number.isInteger(number) || number < 1 || !str(c.flags.price)) {
+    if (!/^\d{1,10}$/.test(numberText ?? '') || number < 1 || number > 4_294_967_295 || !str(c.flags.price)) {
       throw new UsageError('usage: berth billing <payer-id> <number> --price <x>');
     }
     const price = c.amount(str(c.flags.price));
@@ -970,8 +1043,9 @@ const COMMANDS: Record<string, Handler> = {
       paid: `paid until ${day(billing.paidThrough)}`,
       due: `due: ${c.show(billing.due, subscription.token)} can be charged now`,
       short: `short: ${c.show(billing.due, subscription.token)} is due and the account holds less`,
+      // The subscription itself may still be active: what has ended is charging it for this price.
       ended:
-        `ended (${billing.reason})` +
+        (subscription.active ? `cannot be charged (${billing.reason})` : `ended (${billing.reason})`) +
         (billing.paidThrough !== 0n ? `, paid until ${day(billing.paidThrough)}` : ''),
     };
     c.print({ payer, number, price, ...billing }, [
@@ -990,6 +1064,15 @@ const COMMANDS: Record<string, Handler> = {
     if (!url || !/^https?:\/\//.test(url)) throw new UsageError('--url must be an http(s) address');
     if (!secret) throw new UsageError('--secret is required (or set BERTH_WEBHOOK_SECRET)');
     const types = str(c.flags.types);
+    const unknown =
+      types === undefined || types === 'all'
+        ? []
+        : types.split(',').filter((type) => !EVENT_TYPES.includes(type));
+    if (unknown.length > 0) {
+      throw new UsageError(
+        `--types names ${unknown.map((type) => `"${type}"`).join(', ')}, which the contract never writes; the types are ${EVENT_TYPES.join(', ')}`,
+      );
+    }
     const notifier = new Notifier({
       rpcUrl: c.network.rpcUrl,
       contractId: c.contractId,
@@ -1008,7 +1091,7 @@ const COMMANDS: Record<string, Handler> = {
       ]);
       return;
     }
-    const seconds = c.number('interval', 5);
+    const seconds = c.number('interval', 5, 1);
     const stop = new AbortController();
     process.once('SIGINT', () => stop.abort());
     process.once('SIGTERM', () => stop.abort());
@@ -1042,7 +1125,7 @@ const COMMANDS: Record<string, Handler> = {
       );
       return;
     }
-    const seconds = c.number('interval', 5);
+    const seconds = c.number('interval', 5, 1);
     const stop = new AbortController();
     process.once('SIGINT', () => stop.abort());
     process.once('SIGTERM', () => stop.abort());
@@ -1078,7 +1161,29 @@ const COMMANDS: Record<string, Handler> = {
   },
 
   async reject(c, [txHash]) {
-    const deposit = await findDeposit(c, txHash);
+    let found: Deposit | undefined;
+    try {
+      found = await findDeposit(c, txHash);
+    } catch (error) {
+      if (!(error instanceof UsageError) || !error.message.startsWith('no deposit')) throw error;
+    }
+    if (!found) {
+      // No deposit in that transaction: a claim that says there is one is false.
+      const claim = await findWaitingClaim(c, txHash!);
+      if (!claim) {
+        throw new UsageError(
+          `no deposit to this contract in transaction ${txHash}, and no waiting claim that names it or was made in it`,
+        );
+      }
+      const sent = await c.signing.reject(claim.event);
+      c.print({ hash: sent.hash, matchedLedger: false, madeIn: claim.madeIn, names: claim.names }, [
+        `rejected the pending claim made in transaction ${claim.madeIn}`,
+        `it names transaction ${claim.names}, which holds no deposit to this contract: the claim was false`,
+        c.tx(sent.hash),
+      ]);
+      return;
+    }
+    const deposit = found;
     const receipt = await c.berth.receipt(toEventRef(deposit.event));
     if (!receipt || receipt.status !== ReceiptStatus.Pending) {
       throw new UsageError('only a pending deposit can be rejected');
@@ -1119,6 +1224,15 @@ const COMMANDS: Record<string, Handler> = {
       `  refused by the admin           ${count('rejected')}`,
       `  credited differently (BAD)     ${count('MISMATCH')}`,
       `receipts without a deposit (BAD) ${report.unexplained.length}`,
+      ...report.unexplained.map(
+        (one) =>
+          `  ${c.show(one.amount, one.token)} for ${c.describeId(one.id)}, accepted in transaction ${one.txHash}`,
+      ),
+      ...(report.unexplained.length > 0
+        ? [
+            '  while such a claim still waits in the challenge window, "berth reject <that transaction>" refuses it',
+          ]
+        : []),
       ...(report.beyond.length > 0
         ? [
             `receipts for deposits before ledger ${report.fromLedger}, older than the events the RPC keeps: ` +

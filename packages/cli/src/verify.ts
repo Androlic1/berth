@@ -76,7 +76,14 @@ export function recordProblems(record: unknown): string[] {
   const problems: string[] = [];
   const isObject = (value: unknown): value is Record<string, unknown> =>
     typeof value === 'object' && value !== null && !Array.isArray(value);
-  const shown = (value: unknown) => (value === undefined ? 'missing' : JSON.stringify(value));
+  // A value that is refused is shown as JSON, with the characters JSON leaves
+  // as they are but a terminal acts on (direction marks, line separators) escaped too.
+  const plain = (json: string) =>
+    json.replace(
+      /[\p{Cf}\p{Zl}\p{Zp}]/gu,
+      (one) => `\\u${one.codePointAt(0)!.toString(16).padStart(4, '0')}`,
+    );
+  const shown = (value: unknown) => (value === undefined ? 'missing' : plain(JSON.stringify(value)));
   /** Checks the fields of one object and names any it does not know. */
   const fields = (
     where: string,
@@ -99,7 +106,7 @@ export function recordProblems(record: unknown): string[] {
     }
     for (const name of Object.keys(value)) {
       if (!Object.hasOwn(known, name))
-        problems.push(`${where} has ${JSON.stringify(name)}, which is not a field of a record`);
+        problems.push(`${where} has ${plain(JSON.stringify(name))}, which is not a field of a record`);
     }
     return true;
   };
@@ -245,7 +252,8 @@ export async function verify(c: Context, file?: string): Promise<void> {
   }
   let parsed: unknown;
   try {
-    parsed = JSON.parse(readFileSync(path, 'utf8'));
+    // Some editors put a byte order mark before the text; it is not part of the record.
+    parsed = JSON.parse(readFileSync(path, 'utf8').replace(/^\uFEFF/, ''));
   } catch {
     throw new UsageError(`${path} is not JSON, so it is not a record`);
   }

@@ -397,11 +397,13 @@ export async function demo(c: Context): Promise<void> {
   writeFileSync(join(c.dir, 'record.json'), JSON.stringify(written, null, 2) + '\n');
 
   say(`\nThe deployment is saved in ${c.dir}/config.json and what this run did in ${c.dir}/record.json.`);
-  say(`To check that record against the network, with no key: berth verify ${join(c.dir, 'record.json')}`);
+  say(
+    `To check that record against the network, with no key: npm run berth -- verify ${join(c.dir, 'record.json')}`,
+  );
   say(`Try:`);
-  say(`  berth info`);
-  say(`  berth deposits`);
-  say(`  berth account show ${account}`);
-  say(`  berth rule show ${account}`);
-  say(`  berth subscription show ${customerAccount} ${number}`);
+  say(`  npm run berth -- info`);
+  say(`  npm run berth -- deposits`);
+  say(`  npm run berth -- account show ${account}`);
+  say(`  npm run berth -- rule show ${account}`);
+  say(`  npm run berth -- subscription show ${customerAccount} ${number}`);
 }

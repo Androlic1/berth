@@ -39,6 +39,8 @@ export interface Known {
   shortSince?: number;
   /** A `billing.lapsed` notice was made for the stretch it has been short. */
   lapsed?: boolean;
+  /** With `cancelLapsed`: the call that ends it after lapsing has gone through. */
+  cancelled?: boolean;
   /** It has ended for good and is not looked at again. */
   ended?: string;
   /** Unix milliseconds before which it is left alone: a charge is out and its outcome is not known. */
@@ -340,6 +342,7 @@ export class Biller {
       known.shortSince = undefined;
       known.shortPeriod = undefined;
       known.lapsed = undefined;
+      known.cancelled = undefined;
       // One notice per paid period, whether it was charged just now, by an
       // earlier run that stopped before it could say so, or by hand.
       if (known.paidPeriod !== at.periodStart.toString()) {
@@ -391,10 +394,13 @@ export class Biller {
           { ...common, due: at.due.toString(), short_since: known.shortSince },
           now,
         );
-        if (options.cancelLapsed) {
-          const sent = await options.berth.cancelSubscription(payer, number);
-          this.log(`ended    ${name}: cancelled after lapsing  ${sent.hash}`);
-        }
+      }
+      // Ending it is a call that can fail; it is made again each round until
+      // it has gone through, not only in the round the notice was written.
+      if (known.lapsed && options.cancelLapsed && !known.cancelled) {
+        const sent = await options.berth.cancelSubscription(payer, number);
+        known.cancelled = true;
+        this.log(`ended    ${name}: cancelled after lapsing  ${sent.hash}`);
       }
       return;
     }

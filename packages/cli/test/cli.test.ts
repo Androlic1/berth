@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { TESTNET, depositAddress, dropAddress, invoiceId, nativeToken } from '@berth/sdk';
-import { KNOWN_FLAGS, duration, parse, run, shellWord, siteBase, span } from '../src/commands.js';
+import { KNOWN_FLAGS, duration, notBerth, parse, run, shellWord, siteBase, span } from '../src/commands.js';
 import { Context, UsageError } from '../src/context.js';
 
 const CONTRACT = 'CAYC22GGAUHLMKWWJCOI2UQYW66GQWGLQBLK2UN47KJRTXMXM22PRYSV';
@@ -321,6 +321,9 @@ test('words of a record cannot pass for lines of the check, and ids that cannot 
   assert.match(changed((r) => (r.transactions[0].what = 'x] and more'))[0]!, plain);
   assert.match(changed((r) => (r.transactions[0].what = 'x\u2028ok'))[0]!, plain);
   assert.match(changed((r) => (r.transactions[0].what = 'x\u202eko'))[0]!, plain);
+  // What is refused is shown with such marks written out, not acted on.
+  assert.match(changed((r) => (r.transactions[0].what = 'x\u202eko'))[0]!, /is "x\\u202eko"/);
+  assert.match(changed((r) => (r['a\u2028b'] = 1))[0]!, /has "a\\u2028b"/);
   assert.match(changed((r) => (r.transactions[0].what = 'x'.repeat(201)))[0]!, plain);
   assert.match(changed((r) => (r.expect[0].says = 'a\r\nFAIL'))[0]!, plain);
   assert.match(changed((r) => (r.expect[where('invoice')].label = '1-1]'))[0]!, plain);
@@ -362,5 +365,53 @@ test('words of a record cannot pass for lines of the check, and ids that cannot 
   assert.match(
     changed((r) => r.expect.push({ ...r.expect[0], says: 'in other words' }))[0]!,
     /expect\[\d+\] is the same as expect\[0\]/,
+  );
+});
+
+test('a number from a flag is digits only and fits the contract, and a broken key or settings file is named', async () => {
+  const { writeFileSync, mkdirSync } = await import('node:fs');
+  const number = (value: string, least?: number) => context({ n: value }).c.number('n', undefined, least);
+  assert.equal(number('17'), 17);
+  assert.equal(number('4294967295'), 4294967295);
+  for (const bad of ['', '1e3', '0x10', '-1', '1.5', ' 5', '4294967296', '99999999999']) {
+    assert.throws(() => number(bad), /--n must be a whole number from 0 to 4294967295/, bad);
+  }
+  assert.throws(() => number('0', 1), /from 1 to/);
+  const { c, dir } = context();
+  assert.throws(
+    () => new Context({ dir }, { BERTH_SECRET: 'garbage' }).signer(),
+    /BERTH_SECRET is not a secret key/,
+  );
+  mkdirSync(join(dir, 'keys'), { recursive: true });
+  writeFileSync(join(dir, 'keys', 'broken.secret'), 'x\n');
+  assert.throws(() => c.loadKey('broken'), /does not hold a secret key/);
+  for (const text of ['{', '"x"', '[]']) {
+    writeFileSync(join(dir, 'config.json'), text);
+    assert.throws(() => new Context({ dir }), /is not a settings file/);
+  }
+});
+
+test('what a read answers when the contract is not Berth is told apart from other failures', () => {
+  assert.ok(notBerth(new Error('Transaction simulation failed: "HostError: Error(Storage, MissingValue)"')));
+  assert.ok(notBerth(new Error('HostError: Error(Value, InvalidInput)')));
+  assert.ok(notBerth(new Error('HostError: Error(WasmVm, MissingValue)')));
+  assert.ok(notBerth(new Error('Could not obtain contract instance from server')));
+  assert.ok(!notBerth(new Error('HostError: Error(Contract, #13)')));
+  assert.ok(!notBerth(new Error('fetch failed')));
+});
+
+test('every type a notice can have is an event the contract writes, and notify refuses any other', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { DEFAULT_TYPES, EVENT_TYPES } = await import('@berth/attester');
+  const source = readFileSync(new URL('../../../contracts/berth/src/events.rs', import.meta.url), 'utf8');
+  const written = [...source.matchAll(/#\[contractevent\]\s*(?:#\[[^\]]*\]\s*)*pub struct (\w+)/g)].map(
+    (match) => match[1]!.replace(/(?<!^)(?=[A-Z])/g, '_').toLowerCase(),
+  );
+  assert.deepEqual([...EVENT_TYPES].sort(), written.sort());
+  for (const type of DEFAULT_TYPES) assert.ok(EVENT_TYPES.includes(type), type);
+  const { c } = context({ url: 'http://localhost:9/hook', secret: 's', types: 'invoice_paid,nonsense' });
+  await assert.rejects(
+    run(['notify', 'once'], c),
+    /--types names "nonsense", which the contract never writes/,
   );
 });

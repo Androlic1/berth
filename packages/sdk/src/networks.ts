@@ -20,8 +20,14 @@ export const RPC_TIMEOUT_MS = 30_000;
  * limit, one request that the other side never answers would leave the
  * caller waiting for ever.
  */
+/** True when the RPC address is plain http, as a server run locally is. */
+export function allowsHttp(network: Network): boolean {
+  return network.rpcUrl.startsWith('http://');
+}
+
 export function rpcServer(network: Network): rpc.Server {
-  return new rpc.Server(network.rpcUrl, { timeout: RPC_TIMEOUT_MS });
+  // A server on this machine is reached over plain http; the SDK asks to be told so.
+  return new rpc.Server(network.rpcUrl, { timeout: RPC_TIMEOUT_MS, allowHttp: allowsHttp(network) });
 }
 
 /** True for an error of the connection, not an answer from the network. */

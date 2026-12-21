@@ -72,9 +72,19 @@ test('the deposit is read from a call of this contract that names one, and from 
   ]);
   const txHash = '07'.repeat(32);
   const attest = new Contract(BERTH).call('attest', new Address(key.publicKey()).toScVal(), claim);
-  assert.deepEqual(depositNamedBy(askedBy(envelope(attest)), BERTH), { ledger: 900, txHash });
+  assert.deepEqual(depositNamedBy(askedBy(envelope(attest)), BERTH), {
+    ledger: 900,
+    txHash,
+    opIndex: 0,
+    eventIndex: 0,
+  });
   const finalize = new Contract(BERTH).call('finalize', eventRef(1234));
-  assert.deepEqual(depositNamedBy(askedBy(envelope(finalize)), BERTH), { ledger: 1234, txHash });
+  assert.deepEqual(depositNamedBy(askedBy(envelope(finalize)), BERTH), {
+    ledger: 1234,
+    txHash,
+    opIndex: 0,
+    eventIndex: 0,
+  });
   // A call of another function names no deposit, whatever its arguments look like.
   const other = new Contract(BERTH).call('collect', eventRef(900));
   assert.equal(depositNamedBy(askedBy(envelope(other)), BERTH), undefined);

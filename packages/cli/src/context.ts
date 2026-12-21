@@ -49,7 +49,20 @@ export class Context {
     this.dir = str(flags.dir) ?? env.BERTH_DIR ?? '.berth';
     this.json = flags.json === true;
     const file = join(this.dir, 'config.json');
-    this.saved = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as typeof this.saved) : {};
+    let saved: unknown = {};
+    if (existsSync(file)) {
+      try {
+        saved = JSON.parse(readFileSync(file, 'utf8'));
+      } catch {
+        saved = undefined;
+      }
+      if (typeof saved !== 'object' || saved === null || Array.isArray(saved)) {
+        throw new UsageError(
+          `${file} is not a settings file: mend it, or delete it and run "berth use <contract>"`,
+        );
+      }
+    }
+    this.saved = saved as typeof this.saved;
   }
 
   get network(): Network {
@@ -102,7 +115,11 @@ export class Context {
     if (!this.hasKey(name)) {
       throw new UsageError(`no key named "${name}", create it with "berth key new ${name}"`);
     }
-    return Keypair.fromSecret(readFileSync(this.keyFile(name), 'utf8').trim());
+    try {
+      return Keypair.fromSecret(readFileSync(this.keyFile(name), 'utf8').trim());
+    } catch {
+      throw new UsageError(`${this.keyFile(name)} does not hold a secret key (S...)`);
+    }
   }
 
   newKey(name: string): Keypair {
@@ -116,7 +133,13 @@ export class Context {
   signer(): Keypair {
     const name = str(this.flags.as);
     if (name) return this.loadKey(name);
-    if (this.env.BERTH_SECRET) return Keypair.fromSecret(this.env.BERTH_SECRET.trim());
+    if (this.env.BERTH_SECRET) {
+      try {
+        return Keypair.fromSecret(this.env.BERTH_SECRET.trim());
+      } catch {
+        throw new UsageError('BERTH_SECRET is not a secret key (S...)');
+      }
+    }
     throw new UsageError('this command signs a transaction: pass --as <key name> or set BERTH_SECRET');
   }
 
@@ -220,14 +243,17 @@ export class Context {
     return isInvoiceId(id) ? `invoice ${invoiceLabel(id)}` : id === 0n ? 'house account' : `account ${id}`;
   }
 
-  number(name: string, fallback?: number): number {
+  /** A whole number from a flag: digits only, and no larger than the contract's 32-bit numbers. */
+  number(name: string, fallback?: number, least = 0): number {
     const raw = str(this.flags[name]);
     if (raw === undefined) {
       if (fallback === undefined) throw new UsageError(`--${name} is required`);
       return fallback;
     }
-    const value = Number(raw);
-    if (!Number.isInteger(value) || value < 0) throw new UsageError(`--${name} must be a whole number`);
+    const value = /^\d{1,10}$/.test(raw) ? Number(raw) : NaN;
+    if (!(value >= least && value <= 4_294_967_295)) {
+      throw new UsageError(`--${name} must be a whole number from ${least} to 4294967295`);
+    }
     return value;
   }
 

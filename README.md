@@ -53,14 +53,14 @@ says about how a state came about, follow in square brackets as the record's own
 npm run demo
 ```
 
-This creates six fresh keys, deploys a new Berth with two attesters, and runs everything once: a customer pays a
+This makes six keys of its own (a later run uses them again), deploys a new Berth with two attesters, and runs everything once: a customer pays a
 deposit address with an ordinary transfer, both attesters report it, an invoice is paid in two parts and settles
 with a fee, a mistaken extra payment is held apart and refunded, the merchant starts sharing 20% of its income
 with a partner, an exact invoice returns an overpayment by itself, a subscription is charged inside the
 customer's limit and refused above it, a plan is billed once per period by a biller that is run four times, an
 invoice is paid through its drop address and collected by a bystander with no attester involved, one attester
 lies and gets nowhere, the merchant withdraws, and the books are audited against the ledger. Every step prints
-its transaction hash with an explorer link. It ends with `OK: nothing contradicts the ledger`, and
+its transaction hash with an explorer link. The audit at its end prints `OK: nothing contradicts the ledger`, and
 `npm run berth -- verify .berth/record.json` then checks that run the same way `npm run verify` checks the
 reference deployment.
 
@@ -130,7 +130,7 @@ Everything in this table runs on testnet today. The middle column is the command
 | The SDK, the attester, the audit, the notifier, the biller and the command line             | `npm test`                                                      | 1 minute   |
 | A period is charged once, even by six billers at the same instant; short accounts, notices  | `npm run billing:test`                                          | 5 minutes  |
 | Nothing is lost or doubled when many pay, report and collect at once                        | `npm run load`                                                  | 10 minutes |
-| A shop that is paid by `W...` and by drop address and confirms orders by signed notice      | `node examples/shop/e2e.mjs`                                    | 3 minutes  |
+| A shop that is paid by `W...` and by drop address and confirms orders by signed notice      | `node examples/shop/e2e.mjs`                                    | 2 minutes  |
 | The browser app: sandbox, shop, a subscribe link, the account page, billing                 | `npm run web:e2e` (needs Playwright, see `scripts/web-lib.mjs`) | 30 minutes |
 
 Not finished, and not claimed: the contract has not been audited and is not on mainnet; attesters are a program
@@ -523,8 +523,10 @@ await new Notifier({ rpcUrl, contractId, url: 'https://shop.example/hook', secre
 const ok = await verifyNotice(secret, request.headers['berth-signature'], rawBody);
 ```
 
-A notice carries the event's id in `berth-delivery`. A receiver that has seen that id before can ignore the
-repeat, which makes delivery safe to retry.
+A notice carries the event's id as `id` in its signed body and again in the header `berth-delivery`. A receiver
+that has seen that id before can ignore the repeat, which makes delivery safe to retry. The signature covers the
+body and the timestamp, not the header, so take the id from the body or check that the header equals it, as
+`examples/shop/server.mjs` does.
 
 Running an attester:
 
@@ -560,7 +562,7 @@ scripts             bindings generation, load test, billing test, browser tests,
 
 ```
 cargo test          77 contract tests, including a randomised solvency invariant
-npm test            201 tests of the SDK, the attester, the audit, the notifier, the biller, the command line and plan links
+npm test            209 tests of the SDK, the attester, the audit, the notifier, the biller, the command line and plan links
 npm run demo        the whole flow against testnet
 npm run verify      what this README says about the reference deployment, against the network
 npm run billing:test  billing against testnet: the race for a period, short accounts, notices; five minutes

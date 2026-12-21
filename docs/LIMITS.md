@@ -46,7 +46,8 @@ What Berth does not do, where it needs trust, and what was measured. The README 
   wants to be charged keeps the account funded.
 - Periods are measured with the ledger's clock, which closes a ledger about every five seconds.
 - The notifier delivers each notice at least once and gives up after thirty tries, about a day. A receiver must
-  treat a repeated `berth-delivery` id as already handled.
+  treat a repeated id as already handled. The id is `id` in the signed body; the `berth-delivery` header repeats it
+  and is not covered by the signature, so a receiver checks that the two are equal.
 - No request to the RPC waits longer than thirty seconds. A read is asked again. A write is one signed
   transaction, and once it is signed the SDK follows that transaction to its end: a read of its status that
   fails is made again and does not fail the call, so the caller is not led to make the call twice. A send

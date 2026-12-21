@@ -67,6 +67,42 @@ export interface NotifierRound {
 }
 
 /** Events a merchant usually wants to hear about. */
+/** Every event the contract writes, by the name a notice carries as its type. */
+export const EVENT_TYPES = [
+  'account_opened',
+  'owner_changed',
+  'deposited',
+  'credited',
+  'unmatched',
+  'attested',
+  'receipt_pending',
+  'receipt_credited',
+  'receipt_rejected',
+  'claim_reinstated',
+  'withdrawn',
+  'transferred',
+  'approved',
+  'invoice_created',
+  'invoice_payment',
+  'invoice_paid',
+  'invoice_closed',
+  'invoice_refunded',
+  'invoice_swept',
+  'invoice_returned',
+  'config_changed',
+  'attesters_changed',
+  'admin_changed',
+  'paused_changed',
+  'upgraded',
+  'rule_set',
+  'rule_cleared',
+  'forwarded',
+  'forward_failed',
+  'subscribed',
+  'subscription_charged',
+  'subscription_cancelled',
+];
+
 export const DEFAULT_TYPES = [
   'invoice_paid',
   'invoice_payment',

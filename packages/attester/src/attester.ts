@@ -124,6 +124,12 @@ export class Attester {
       fetch: this.options.fetch,
     });
     result.seen = scan.deposits.length;
+    if (scan.skippedTo !== undefined && this.state.cursor !== undefined && !options.rescan) {
+      this.log(
+        `GAP      the RPC no longer keeps events before ledger ${scan.skippedTo}; ` +
+          'deposits made before it while this attester was not running were not seen and have to be reported by hand',
+      );
+    }
 
     const attempts = new Map<Deposit, number>();
     const queue: Deposit[] = [];

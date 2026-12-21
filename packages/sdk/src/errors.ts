@@ -124,6 +124,44 @@ export function isServerAnswer(error: unknown): boolean {
   );
 }
 
+/** The number of a contract error in what a simulation or a send answered, if it names one. */
+export function contractErrorCode(error: unknown): string | undefined {
+  return /Error\(Contract, #(\d+)\)/.exec(errorText(error))?.[1];
+}
+
+/**
+ * What the token meant by refusing a transfer, in words the caller can act
+ * on, or nothing when the number is not one of these.
+ *
+ * The network's answer is only a number, and the Stellar asset contract
+ * numbers its errors as Berth numbers its own. Which of the two refused has
+ * to be told from the call: this is for a call that moves the token `in`
+ * from the signing account or `out` to an address, and for a number the
+ * contract itself does not give for that call.
+ */
+export function tokenRefusal(code: string | undefined, moves: 'in' | 'out'): string | undefined {
+  if (code === '12') return 'the amount is more than the token can hold';
+  if (moves === 'in') {
+    if (code === '10') return 'the signing account does not hold enough of this token';
+    if (code === '11') return 'the signing account is not authorised by the issuer to use this asset';
+    if (code === '13') {
+      return 'the signing account has no trustline to this asset. Add the trustline, get some of the asset and try again';
+    }
+    return undefined;
+  }
+  if (code === '6') {
+    return 'the receiving address does not exist on the network yet: it has never held XLM, so nothing can be sent to it';
+  }
+  if (code === '11') return 'the receiving address is not authorised by the issuer to hold this asset';
+  if (code === '13') {
+    return 'the receiving address has no trustline to this asset. Add the trustline there and try again';
+  }
+  if (code === '14') {
+    return 'the receiving address has never held XLM, and this amount is less than a new account must hold. Send at least 1 XLM, or send to an address that exists';
+  }
+  return undefined;
+}
+
 /**
  * Rethrows a failed simulation or submission as a `BerthError` when the
  * failure is a contract error, and unchanged otherwise.

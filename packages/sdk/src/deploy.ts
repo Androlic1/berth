@@ -12,7 +12,7 @@ import { basicNodeSigner } from '@stellar/stellar-sdk/contract';
 import { Client, type Config } from './bindings.js';
 import { rethrow } from './errors.js';
 import { HOUSE_ACCOUNT } from './ids.js';
-import { rpcServer, type Network } from './networks.js';
+import { allowsHttp, rpcServer, type Network } from './networks.js';
 
 /** Settings that suit a single operator: one attester, instant credit. */
 export const DEFAULT_CONFIG: Config = {
@@ -49,6 +49,7 @@ export async function deployBerth(options: {
         wasmHash: options.wasmHash,
         format: 'hex',
         rpcUrl: network.rpcUrl,
+        allowHttp: allowsHttp(network),
         networkPassphrase: network.networkPassphrase,
         publicKey: deployer.publicKey(),
         ...basicNodeSigner(deployer, network.networkPassphrase),
@@ -122,6 +123,7 @@ export async function enableDrops(options: {
     const client = new Client({
       contractId: options.contractId,
       rpcUrl: network.rpcUrl,
+      allowHttp: allowsHttp(network),
       networkPassphrase: network.networkPassphrase,
       publicKey: admin.publicKey(),
       server: rpcServer(network),

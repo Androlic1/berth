@@ -36,7 +36,7 @@ lists nothing, or one that lists a thing twice is not checked at all: `verify` s
 `--decimals` is refused, since every amount it shows is of a Stellar asset.
 
 `npm run demo` builds the TypeScript packages and runs the whole flow against testnet with fresh keys. It takes
-about four minutes and ends with the line `OK: nothing contradicts the ledger`. Exit code 0 means every step did
+about four minutes, and the audit at its end prints the line `OK: nothing contradicts the ledger`. Exit code 0 means every step did
 what it should; a failed audit exits with 2.
 
 It writes the deployment and its keys to `.berth/` in the repository root, which is ignored by git, and what it
@@ -142,7 +142,7 @@ example http://localhost:5173/#/audit/ followed by the contract id from the READ
 ## Tests
 
 ```
-npm test             # SDK, attester, audit, biller, command line, plan links: 201 tests, no network
+npm test             # SDK, attester, audit, biller, command line, plan links: 209 tests, no network
 cargo test           # contract: 77 tests, about a minute
 ```
 

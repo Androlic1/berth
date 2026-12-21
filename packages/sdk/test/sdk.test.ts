@@ -46,7 +46,7 @@ import {
   toClaim,
   toUnits,
 } from '../src/index.js';
-import { rethrow } from '../src/errors.js';
+import { contractErrorCode, rethrow, tokenRefusal } from '../src/errors.js';
 import {
   PAYER,
   TOKEN,
@@ -1061,4 +1061,27 @@ test('an error a server sends as a plain object is still told in words', () => {
     () => rethrow({ code: -32603, message: 'HostError: Error(Contract, #6)' }),
     (error: unknown) => error instanceof BerthError && error.code === 6,
   );
+});
+
+test('a number the token answers with is said as the token meant it, by the way the money moves', () => {
+  assert.equal(contractErrorCode(new Error('HostError: Error(Contract, #10)')), '10');
+  assert.equal(contractErrorCode(new Error('fetch failed')), undefined);
+  assert.match(tokenRefusal('10', 'in')!, /does not hold enough/);
+  assert.match(tokenRefusal('13', 'in')!, /signing account has no trustline/);
+  assert.match(tokenRefusal('11', 'in')!, /signing account is not authorised/);
+  assert.match(tokenRefusal('6', 'out')!, /does not exist on the network yet/);
+  assert.match(tokenRefusal('13', 'out')!, /receiving address has no trustline/);
+  assert.match(tokenRefusal('14', 'out')!, /less than a new account must hold/);
+  assert.match(tokenRefusal('12', 'in')!, /more than the token can hold/);
+  // Numbers that are the contract's own for these calls are left to it.
+  assert.equal(tokenRefusal('5', 'out'), undefined);
+  assert.equal(tokenRefusal('2', 'in'), undefined);
+  assert.equal(tokenRefusal('10', 'out'), undefined);
+  assert.equal(tokenRefusal(undefined, 'in'), undefined);
+});
+
+test('a server on this machine may be reached over plain http, a public one is not asked to allow it', async () => {
+  const { allowsHttp } = await import('../src/networks.js');
+  assert.equal(allowsHttp(TESTNET), false);
+  assert.equal(allowsHttp({ ...TESTNET, rpcUrl: 'http://127.0.0.1:8000/rpc' }), true);
 });

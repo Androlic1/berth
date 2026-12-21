@@ -75,7 +75,7 @@ a new random one at every start).
     npm run build
     node examples/shop/e2e.mjs
 
-Takes about a minute and needs nothing but the network. It makes its own
+Takes about two minutes and needs nothing but the network. It makes its own
 keys, deploys a fresh contract with two attesters and a 1% fee, starts the
 server, buys a product over HTTP, pays 0.5 XLM too much with a plain
 transfer and runs the attesters. It fails unless the order stays pending

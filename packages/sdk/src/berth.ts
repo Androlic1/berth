@@ -14,6 +14,7 @@ import { basicNodeSigner } from '@stellar/stellar-sdk/contract';
 import type { AssembledTransaction } from '@stellar/stellar-sdk/contract';
 import {
   Client,
+  InvoiceStatus,
   type Account as BerthAccount,
   type AttestOutcome,
   type Claim,
@@ -33,13 +34,15 @@ import {
   BerthError,
   NotSentError,
   OutcomeUnknownError,
+  contractErrorCode,
   errorName,
   errorText,
   isServerAnswer,
   rethrow,
+  tokenRefusal,
 } from './errors.js';
-import { depositAddress, dropAddress, invoiceId } from './ids.js';
-import { isNetworkError, rpcServer, type Network } from './networks.js';
+import { depositAddress, dropAddress, invoiceId, isInvoiceId } from './ids.js';
+import { allowsHttp, isNetworkError, rpcServer, type Network } from './networks.js';
 
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -131,6 +134,7 @@ export class Berth {
     this.client = new Client({
       contractId: options.contractId,
       rpcUrl: options.network.rpcUrl,
+      allowHttp: allowsHttp(options.network),
       server: rpcServer(options.network),
       networkPassphrase: options.network.networkPassphrase,
       ...(options.signer
@@ -225,12 +229,16 @@ export class Berth {
 
   /** Deposits through the contract. Credited in the same transaction. */
   deposit(to: bigint, token: string, amount: bigint): Promise<Sent<bigint>> {
-    return this.write(() => this.client.deposit({ from: this.me(), to, token, amount }));
+    return this.write(() => this.client.deposit({ from: this.me(), to, token, amount }), {
+      moves: 'in',
+      // Error 13 is the contract's own when the invoice does not exist.
+      own: async (code) => code === '13' && isInvoiceId(to) && (await this.invoice(to)) === undefined,
+    });
   }
 
   /** Sends from an account to any address, muxed addresses included. */
   withdraw(id: bigint, token: string, to: string, amount: bigint): Promise<Sent<void>> {
-    return this.write(() => this.client.withdraw({ id, token, to, amount }));
+    return this.write(() => this.client.withdraw({ id, token, to, amount }), { moves: 'out' });
   }
 
   /** Moves a balance to another account or to an invoice. */
@@ -277,7 +285,15 @@ export class Berth {
   }
 
   refundInvoice(invoice: bigint, to: string, amount: bigint): Promise<Sent<void>> {
-    return this.write(() => this.client.refund_invoice({ invoice, to, amount }));
+    return this.write(() => this.client.refund_invoice({ invoice, to, amount }), {
+      moves: 'out',
+      // Errors 13 and 14 are the contract's own for an invoice that is missing or still open.
+      own: async (code) => {
+        if (code !== '13' && code !== '14') return false;
+        const state = await this.invoice(invoice);
+        return code === '13' ? state === undefined : state?.status === InvoiceStatus.Open;
+      },
+    });
   }
 
   /** Moves a closed invoice's escrow to the merchant. Returns the net amount. */
@@ -690,7 +706,14 @@ export class Berth {
    * same deposit. A failed transaction changes nothing, so the call is
    * simulated again against the new state and sent again, a few times.
    */
-  private async write<T>(make: () => Promise<AssembledTransaction<T>>): Promise<Sent<Unwrapped<T>>> {
+  private async write<T>(
+    make: () => Promise<AssembledTransaction<T>>,
+    /**
+     * For a call that moves the token: which way, and whether a number is
+     * the contract's own error for this call rather than the token's.
+     */
+    token?: { moves: 'in' | 'out'; own?: (code: string) => Promise<boolean> },
+  ): Promise<Sent<Unwrapped<T>>> {
     this.me();
     let busy = 0;
     for (let attempt = 1; ; attempt += 1) {
@@ -757,6 +780,12 @@ export class Berth {
             continue;
           }
           throw new NotSentError(refused.text);
+        }
+        if (token) {
+          // The token numbers its errors as the contract does; said as the token's where it is.
+          const code = contractErrorCode(error);
+          const words = tokenRefusal(code, token.moves);
+          if (code && words && !(await token.own?.(code).catch(() => true))) throw new Error(words);
         }
         rethrow(error);
       }
@@ -1176,6 +1205,8 @@ function transferRefused(error: unknown, network: Network): Error {
     '8': 'the token refused the amount: it is negative',
     '10': 'the paying account does not hold enough of this token',
     '13': 'the paying account has no trustline to this asset. Add the trustline, get some of the asset and try again',
+    '6': tokenRefusal('6', 'out')!,
+    '14': tokenRefusal('14', 'out')!,
   };
   if (code && known[code]) return new Error(known[code]);
   if (code) return new Error(`the token refused the transfer (its error ${code})`);
