@@ -43,9 +43,9 @@ npm run verify
 `verify` reads only. It works out the hash of the contract code in this repository and compares it with the code
 on testnet, looks up every transaction listed below and reads from it that it does what the list says, reads the
 state the demo left (invoices paid, what each subscription was charged in all, income shared) and compares what
-the contract holds with what it owes. It prints one line per claim and ends with `Everything listed holds.` Where
-a record says how a state came about, which the state itself cannot show, the line carries that as the record's
-note and says it was not checked.
+the contract holds with what it owes. It prints one line per claim and ends with `Everything listed holds.` Each
+line states what was read from the network, amounts included. The name a record gives a transaction, and what it
+says about how a state came about, follow in square brackets as the record's own words, which are not checked.
 
 **2. The whole product in a terminal, about four minutes.**
 

@@ -6,6 +6,7 @@ import { audit } from '@berth/attester';
 import {
   InvoiceStatus,
   Berth,
+  invoiceLabel,
   contractCreatedBy,
   depositAddress,
   nativeToken,
@@ -166,35 +167,51 @@ export async function verify(c: Context, file?: string): Promise<void> {
     }
     const id = BigInt(does.id);
     const to = does.via === 'w' ? depositAddress(record.contract, id) : berth.dropAddress(id);
-    const paid = asked.some(
+    const paid = asked.find(
       (one) =>
         one.does === 'call' && one.contract === xlm && one.fn === 'transfer' && hasAddress(one.args, to),
     );
     const where = does.via === 'w' ? 'the W address' : 'the drop address';
-    return paid
-      ? { ok: true, text: `transfers XLM to ${where} this contract gives that id (${to.slice(0, 6)}…)` }
-      : { ok: false, text: `does not transfer XLM to ${where} this contract gives that id` };
+    const whose = `${where} this contract gives ${c.describeId(id)}`;
+    if (!paid || paid.does !== 'call') return { ok: false, text: `does not transfer XLM to ${whose}` };
+    // The amount is read from the transfer itself, so the line says what was sent.
+    const units = paid.args
+      .map((arg) => (arg as { i128?: unknown } | null)?.i128)
+      .find((value): value is string => typeof value === 'string' && /^\d+$/.test(value));
+    return {
+      ok: true,
+      text: `transfers ${units === undefined ? 'XLM' : c.show(BigInt(units), xlm)} to ${whose} (${to.slice(0, 6)}…)`,
+    };
   };
+  // What the record calls a transaction is the record's wording. It is shown
+  // as that, after what was read from the transaction itself.
+  const listed = (what: string) => ` [listed in the record as: ${what}]`;
   for (const { what, hash, does } of record.transactions) {
     const found = await findTransaction(network, hash);
     if (found === 'absent') {
       line(
         'FAIL',
-        `${what}: there is no transaction ${hash}: the RPC server and Horizon both answer that they have none`,
+        `there is no transaction ${hash}: the RPC server and Horizon both answer that they have none${listed(what)}`,
       );
     } else if (!found) {
-      line('?', `${what}: transaction ${hash} could not be looked up just now; ${network.explorerTx(hash)}`);
+      line(
+        '?',
+        `transaction ${hash} could not be looked up just now; ${network.explorerTx(hash)}${listed(what)}`,
+      );
     } else if (!found.successful) {
-      line('FAIL', `${what}: transaction ${hash} failed`);
+      line('FAIL', `transaction ${hash} failed${listed(what)}`);
     } else if (!does) {
-      line('ok', `${what}: transaction ${brief(hash)} is on the ledger and succeeded`);
+      line(
+        'ok',
+        `transaction ${brief(hash)} is on the ledger and succeeded; what it does was not read${listed(what)}`,
+      );
     } else {
       const said = read(does, found.asked);
       line(
         said.ok ? 'ok' : 'FAIL',
         said.ok
-          ? `${what}: transaction ${brief(hash)} succeeded and ${said.text}`
-          : `${what}: transaction ${hash} succeeded but ${said.text}`,
+          ? `transaction ${brief(hash)} succeeded and ${said.text}${listed(what)}`
+          : `transaction ${hash} succeeded but ${said.text}${listed(what)}`,
       );
     }
   }
@@ -204,13 +221,27 @@ export async function verify(c: Context, file?: string): Promise<void> {
   const noted = (says: string) => ` [the record's note, not checked: ${says}]`;
   // The state the demo left, which only its keys could change.
   for (const expected of record.expect) {
-    await attempt(expected.says, async () => {
+    // Named by what is looked up, never by the record's own words.
+    const subject =
+      expected.check === 'invoice'
+        ? `invoice ${invoiceLabel(BigInt(expected.id))}`
+        : expected.check === 'rule'
+          ? `the rule of account ${expected.account}`
+          : expected.check === 'subscription'
+            ? `subscription ${expected.payer}/${expected.number}`
+            : `the drop address of ${c.describeId(BigInt(expected.id))}`;
+    await attempt(subject, async () => {
       if (expected.check === 'invoice') {
+        // The label follows from the id; a record that gives another is wrong about it.
+        const label = invoiceLabel(BigInt(expected.id));
         const invoice = await berth.invoice(BigInt(expected.id));
         const status = invoice ? InvoiceStatus[invoice.status] : 'missing';
         line(
-          status === expected.status ? 'ok' : 'FAIL',
-          `invoice ${expected.label} is ${status}${noted(expected.says)}`,
+          status === expected.status && label === expected.label ? 'ok' : 'FAIL',
+          `invoice ${label} is ${status}` +
+            (label === expected.label ? '' : `, and the record calls it ${expected.label}, which it is not`) +
+            (status === expected.status ? '' : `, where the record says ${expected.status}`) +
+            noted(expected.says),
         );
       } else if (expected.check === 'rule') {
         const rule = await berth.rule(BigInt(expected.account));
@@ -218,7 +249,9 @@ export async function verify(c: Context, file?: string): Promise<void> {
         const percent = share ? share.bps / 100 : 0;
         line(
           percent === expected.percent ? 'ok' : 'FAIL',
-          `account ${expected.account} gives ${percent}% of its income to account ${expected.to}${noted(expected.says)}`,
+          `account ${expected.account} gives ${percent}% of its income to account ${expected.to}` +
+            (percent === expected.percent ? '' : `, where the record says ${expected.percent}%`) +
+            noted(expected.says),
         );
       } else if (expected.check === 'subscription') {
         const s = await berth.subscription(BigInt(expected.payer), expected.number);
@@ -232,6 +265,10 @@ export async function verify(c: Context, file?: string): Promise<void> {
             s
               ? `was charged ${c.show(s.charged_total, s.token)} in all and is ${s.active ? 'active' : 'ended'}`
               : 'is missing'
+          }${
+            same
+              ? ''
+              : `, where the record says ${c.show(BigInt(expected.chargedTotal), s?.token ?? xlm)} and ${expected.active ? 'active' : 'ended'}`
           }${noted(expected.says)}`,
         );
       } else {
@@ -239,7 +276,12 @@ export async function verify(c: Context, file?: string): Promise<void> {
         const [derived, asked] = [berth.dropAddress(id), await berth.dropAddressOnLedger(id)];
         line(
           derived === asked && derived === expected.address ? 'ok' : 'FAIL',
-          `the drop address worked out here is the one the contract gives (${derived.slice(0, 6)}…)${noted(expected.says)}`,
+          (derived !== asked
+            ? `the drop address of ${c.describeId(id)} worked out here (${derived.slice(0, 6)}…) is not the one the contract gives`
+            : derived !== expected.address
+              ? `the drop address of ${c.describeId(id)} is ${derived.slice(0, 6)}…, where the record gives another`
+              : `the drop address of ${c.describeId(id)} worked out here is the one the contract gives (${derived.slice(0, 6)}…)`) +
+            noted(expected.says),
         );
       }
     });

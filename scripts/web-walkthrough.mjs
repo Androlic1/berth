@@ -5,7 +5,15 @@
 import { STORE, openSite } from './web-lib.mjs';
 
 const { url, browser, context, page, errors, server } = await openSite();
-page.on('console', (message) => message.type() === 'error' && errors.push(message.text()));
+// What the browser says about a request that failed on the way is the
+// network's doing, and the page tries again: those are counted apart and
+// shown, and only the page's own errors fail the run.
+const network = [];
+const lost = (text) => /^Failed to load resource|^Access to fetch at|net::ERR_/.test(text);
+page.on('console', (message) => {
+  if (message.type() !== 'error') return;
+  (lost(message.text()) ? network : errors).push(message.text());
+});
 
 const started = Date.now();
 const step = (text) => console.log(`${Math.round((Date.now() - started) / 1000)}s`.padStart(5), text);
@@ -222,6 +230,10 @@ try {
   }
   step('at 360 px wide no tab overflows sideways');
   if (errors.length > 0) throw new Error(`the page logged errors:\n${errors.join('\n')}`);
+  if (network.length > 0) {
+    console.log(`note: ${network.length} request(s) to the network failed on the way and the page went on:`);
+    for (const text of [...new Set(network)].slice(0, 3)) console.log(`  ${text.slice(0, 200)}`);
+  }
   console.log('PASSED');
 } catch (error) {
   console.error('FAILED', error);

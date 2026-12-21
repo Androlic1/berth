@@ -26,8 +26,10 @@ asks for (that it creates this very contract from that code, calls the named fun
 an address this contract gives) and reads the state they left. It prints one line per claim, `ok`, `FAIL` or `?` (could not be checked), and ends with
 `Everything listed holds.` Exit code 0 means every claim was confirmed, 2 that one failed, 3 that one could not
 be checked, for example because the network did not answer. A listed transaction that the RPC server and Horizon
-both say does not exist is a failure. A sentence in square brackets after a state is the record's own note about
-how the state came about; it is shown and not checked.
+both say does not exist is a failure. Every line says what was read from the network: what a transaction does and
+how much it moves, the label of an invoice worked out from its id, the state as the contract gives it. What the
+record itself calls a transaction, and what it says about how a state came about, follows in square brackets as
+the record's words; that part is shown and not checked.
 
 `npm run demo` builds the TypeScript packages and runs the whole flow against testnet with fresh keys. It takes
 about four minutes and ends with the line `OK: nothing contradicts the ledger`. Exit code 0 means every step did
