@@ -16,6 +16,7 @@ import {
   tokenBalance,
   type Asked,
 } from '@berth/sdk';
+import { StrKey } from '@stellar/stellar-sdk';
 import { UsageError, type Context } from './context.js';
 
 /**
@@ -64,6 +65,116 @@ const here = dirname(fileURLToPath(import.meta.url));
 /** The record of the reference deployment the README describes. */
 export const REFERENCE_RECORD = join(here, '..', 'reference.json');
 
+/**
+ * What is wrong with the shape of a record, one sentence each; empty when
+ * it can be checked. A record is read strictly: a field that is missing,
+ * misspelt or of another kind is said, never guessed at, because a guess
+ * would check something other than what the record claims.
+ */
+export function recordProblems(record: unknown): string[] {
+  const problems: string[] = [];
+  const isObject = (value: unknown): value is Record<string, unknown> =>
+    typeof value === 'object' && value !== null && !Array.isArray(value);
+  const shown = (value: unknown) => (value === undefined ? 'missing' : JSON.stringify(value));
+  /** Checks the fields of one object and names any it does not know. */
+  const fields = (
+    where: string,
+    value: unknown,
+    known: Record<string, (v: unknown) => boolean | string>,
+    optional: string[] = [],
+  ): value is Record<string, unknown> => {
+    if (!isObject(value)) {
+      problems.push(`${where} is ${shown(value)}, not an object`);
+      return false;
+    }
+    for (const [name, test] of Object.entries(known)) {
+      if (value[name] === undefined && optional.includes(name)) continue;
+      const verdict = test(value[name]);
+      if (verdict !== true) {
+        problems.push(
+          `${where}.${name} is ${shown(value[name])}${typeof verdict === 'string' ? `, expected ${verdict}` : ''}`,
+        );
+      }
+    }
+    for (const name of Object.keys(value)) {
+      if (!(name in known)) problems.push(`${where}.${name} is not a field of a record`);
+    }
+    return true;
+  };
+  const text = (v: unknown) => (typeof v === 'string' && v.length > 0) || 'some text';
+  const hex64 = (v: unknown) => (typeof v === 'string' && /^[0-9a-f]{64}$/.test(v)) || '64 hex digits';
+  const whole = (v: unknown) =>
+    (typeof v === 'string' && /^(0|[1-9]\d{0,38})$/.test(v)) || 'a whole number as text';
+  const contract = (v: unknown) => (typeof v === 'string' && StrKey.isValidContract(v)) || 'a contract id';
+  const oneOf =
+    (...choices: unknown[]) =>
+    (v: unknown) =>
+      choices.includes(v) || choices.map((choice) => JSON.stringify(choice)).join(' or ');
+  const any = () => true;
+
+  if (
+    !fields('the record', record, {
+      network: text,
+      contract,
+      codeHash: hex64,
+      dropCodeHash: hex64,
+      transactions: (v) => Array.isArray(v) || 'a list',
+      expect: (v) => Array.isArray(v) || 'a list',
+    })
+  ) {
+    return problems;
+  }
+  const kinds = ['deploy', 'call', 'pay'];
+  for (const [index, one] of (Array.isArray(record.transactions) ? record.transactions : []).entries()) {
+    const where = `transactions[${index}]`;
+    if (!fields(where, one, { what: text, hash: hex64, does: any }, ['does'])) continue;
+    const does = one.does;
+    if (does === undefined) continue;
+    const kind = isObject(does) ? does.kind : undefined;
+    if (!kinds.includes(kind as string)) {
+      problems.push(`${where}.does.kind is ${shown(kind)}, expected "deploy", "call" or "pay"`);
+    } else if (kind === 'deploy') {
+      fields(`${where}.does`, does, { kind: any });
+    } else if (kind === 'call') {
+      fields(`${where}.does`, does, { kind: any, fn: text });
+    } else {
+      fields(`${where}.does`, does, { kind: any, id: whole, via: oneOf('w', 'drop') });
+    }
+  }
+  const checks = ['invoice', 'rule', 'subscription', 'drop'];
+  for (const [index, one] of (Array.isArray(record.expect) ? record.expect : []).entries()) {
+    const where = `expect[${index}]`;
+    const check = isObject(one) ? one.check : undefined;
+    if (!checks.includes(check as string)) {
+      problems.push(
+        `${where}.check is ${shown(check)}, expected "invoice", "rule", "subscription" or "drop"`,
+      );
+    } else if (check === 'invoice') {
+      fields(where, one, { check: any, id: whole, label: text, status: oneOf('Paid'), says: text });
+    } else if (check === 'rule') {
+      fields(where, one, {
+        check: any,
+        account: whole,
+        to: whole,
+        percent: (v) => (typeof v === 'number' && v >= 0 && v <= 100) || 'a number from 0 to 100',
+        says: text,
+      });
+    } else if (check === 'subscription') {
+      fields(where, one, {
+        check: any,
+        payer: whole,
+        number: (v) => (Number.isInteger(v) && (v as number) > 0) || 'a whole number above zero',
+        active: (v) => typeof v === 'boolean' || 'true or false',
+        chargedTotal: whole,
+        says: text,
+      });
+    } else {
+      fields(where, one, { check: any, id: whole, address: contract, says: text });
+    }
+  }
+  return problems;
+}
+
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 const brief = (hash: string) => `${hash.slice(0, 8)}…`;
 
@@ -82,10 +193,50 @@ const brief = (hash: string) => `${hash.slice(0, 8)}…`;
 export async function verify(c: Context, file?: string): Promise<void> {
   const path = file ?? REFERENCE_RECORD;
   if (!existsSync(path)) throw new UsageError(`no record at ${path}; "berth demo" writes one`);
-  const record = JSON.parse(readFileSync(path, 'utf8')) as DemoRecord;
-  if (record.network !== c.network.name) {
-    throw new UsageError(`the record is of ${record.network}; run this with --network ${record.network}`);
+  // Every amount here is of XLM or another Stellar asset, which have seven decimals.
+  if (c.decimals !== 7) {
+    throw new UsageError(
+      'verify shows amounts of Stellar assets, which have 7 decimals; leave --decimals out',
+    );
   }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(path, 'utf8'));
+  } catch {
+    throw new UsageError(`${path} is not JSON, so it is not a record`);
+  }
+  // A record of another network is said first: nothing in it could be looked up here.
+  const named = (parsed as { network?: unknown } | null)?.network;
+  if (typeof named === 'string' && named !== c.network.name) {
+    throw new UsageError(`the record is of ${named}; run this with --network ${named}`);
+  }
+  const wrong = recordProblems(parsed);
+  if (wrong.length > 0) {
+    // Nothing is looked up for a record that does not say clearly what it claims.
+    if (c.json) {
+      c.out(
+        JSON.stringify(
+          {
+            ok: 0,
+            failed: wrong.length,
+            unknown: 0,
+            results: wrong.map((what) => ({ result: 'FAIL', what })),
+          },
+          null,
+          2,
+        ),
+      );
+    } else {
+      for (const what of wrong) c.out(`FAIL  ${what}`);
+      c.out('');
+      c.out(
+        `The record cannot be checked as it is: ${wrong.length} of its fields ${wrong.length === 1 ? 'is' : 'are'} wrong. Nothing was looked up.`,
+      );
+    }
+    process.exitCode = 2;
+    return;
+  }
+  const record = parsed as DemoRecord;
   const network = c.network;
   const berth = new Berth({ contractId: record.contract, network });
   const xlm = nativeToken(network);

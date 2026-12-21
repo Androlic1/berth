@@ -262,3 +262,41 @@ test('a printed command keeps an argument with a space or a sign of the shell in
   assert.equal(shellWord('Plan&Plus+:5:60'), '"Plan&Plus+:5:60"');
   assert.equal(shellWord('a "b" $c:1:60'), '"a \\"b\\" \\$c:1:60"');
 });
+
+test('the reference record is one verify can check, and a misspelt or missing field is said, not guessed', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { REFERENCE_RECORD, recordProblems } = await import('../src/verify.js');
+  const good = () => JSON.parse(readFileSync(REFERENCE_RECORD, 'utf8'));
+  assert.deepEqual(recordProblems(good()), []);
+  const changed = (change: (record: any) => void) => {
+    const record = good();
+    change(record);
+    return recordProblems(record);
+  };
+  const pay = good().transactions.findIndex((one: any) => one.does?.kind === 'pay');
+  const call = good().transactions.findIndex((one: any) => one.does?.kind === 'call');
+  assert.match(
+    changed((r) => (r.transactions[pay].does.via = 'drpo'))[0]!,
+    /does\.via is "drpo", expected "w" or "drop"/,
+  );
+  assert.match(changed((r) => delete r.transactions[pay].does.via)[0]!, /does\.via is missing/);
+  assert.match(changed((r) => (r.transactions[pay].does.kind = 'payy'))[0]!, /does\.kind is "payy"/);
+  assert.match(changed((r) => (r.transactions[call].does.kind = 'cal'))[0]!, /does\.kind is "cal"/);
+  assert.match(changed((r) => delete r.transactions[call].does.fn)[0]!, /does\.fn is missing/);
+  assert.match(
+    changed((r) => (r.transactions[pay].does.id = 1))[0]!,
+    /does\.id is 1, expected a whole number as text/,
+  );
+  assert.match(changed((r) => (r.transactions[0].hash = 'abc'))[0]!, /hash is "abc", expected 64 hex digits/);
+  assert.match(
+    changed((r) => (r.transactions[0].amount = '999'))[0]!,
+    /transactions\[0\]\.amount is not a field/,
+  );
+  assert.match(changed((r) => (r.expect[0].check = 'invoce'))[0]!, /expect\[0\]\.check is "invoce"/);
+  assert.match(changed((r) => (r.expect[0].status = 'Open'))[0]!, /status is "Open", expected "Paid"/);
+  assert.match(changed((r) => delete r.expect[0].id)[0]!, /expect\[0\]\.id is missing/);
+  assert.match(changed((r) => (r.contract = 'CABC'))[0]!, /contract is "CABC", expected a contract id/);
+  assert.match(changed((r) => delete r.expect)[0]!, /expect is missing, expected a list/);
+  assert.match(recordProblems([])[0]!, /not an object/);
+  assert.match(recordProblems(null)[0]!, /not an object/);
+});

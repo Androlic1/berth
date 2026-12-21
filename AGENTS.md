@@ -29,7 +29,9 @@ be checked, for example because the network did not answer. A listed transaction
 both say does not exist is a failure. Every line says what was read from the network: what a transaction does and
 how much it moves, the label of an invoice worked out from its id, the state as the contract gives it. What the
 record itself calls a transaction, and what it says about how a state came about, follows in square brackets as
-the record's words; that part is shown and not checked.
+the record's words; that part is shown and not checked. A record with a field that is missing, misspelt or unknown
+is not checked at all: `verify` names the field and exits with 2. `--decimals` is refused, since every amount it
+shows is of a Stellar asset.
 
 `npm run demo` builds the TypeScript packages and runs the whole flow against testnet with fresh keys. It takes
 about four minutes and ends with the line `OK: nothing contradicts the ledger`. Exit code 0 means every step did
@@ -138,7 +140,7 @@ example http://localhost:5173/#/audit/ followed by the contract id from the READ
 ## Tests
 
 ```
-npm test             # SDK, attester, audit, biller, command line, plan links: 199 tests, no network
+npm test             # SDK, attester, audit, biller, command line, plan links: 200 tests, no network
 cargo test           # contract: 77 tests, about a minute
 ```
 
