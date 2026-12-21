@@ -77,4 +77,12 @@ pub enum Error {
     NothingToCollect = 32,
     /// The drop code is already set and cannot be changed.
     DropsAlreadyEnabled = 33,
+    /// No guardian key is set.
+    GuardianNotSet = 34,
+    /// A guardian key is set, so this call needs its signature too.
+    GuardianSignatureNeeded = 35,
+    /// No recovery has been started.
+    NoRecovery = 36,
+    /// The recovery cannot be finished yet: its delay has not passed.
+    RecoveryNotReady = 37,
 }

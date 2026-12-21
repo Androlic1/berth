@@ -270,6 +270,64 @@ pub enum DataKey {
     Since,
     /// The code hash every drop runs.
     DropCode,
+    /// The guardian key and its settings.
+    Guardian,
+    /// How many messages the guardian key has signed for this contract.
+    GuardianNonce,
+    /// A change of admin the guardian key has started.
+    Recovery,
     /// Whether the drop of this id has been created.
     Drop(u64),
+}
+
+/// The longest delay a recovery may be given: about 30 days of ledgers.
+pub const MAX_RECOVERY_DELAY: u32 = 30 * 17_280;
+
+/// A post-quantum key that stands beside the admin's.
+///
+/// The admin signs with a classical key. Once a guardian key is set, the
+/// two things that key alone should not be able to do need a signature by
+/// the guardian key as well: replacing the contract's code, and replacing
+/// or removing the guardian key. The guardian key can also move the admin
+/// role to a new address after a delay, which is how an admin key that was
+/// lost is replaced without a custodian.
+///
+/// The key is an ML-DSA-65 verifying key (FIPS 204), checked by the host
+/// function Protocol 30 added.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Guardian {
+    pub key: BytesN<1952>,
+    /// Ledgers between the start of a recovery and the moment it can be
+    /// finished.
+    pub delay_ledgers: u32,
+}
+
+/// What `guardian` answers: the key by its hash, since the key itself is
+/// two kilobytes.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GuardianInfo {
+    /// SHA-256 of the key.
+    pub key_hash: BytesN<32>,
+    pub delay_ledgers: u32,
+    /// The number the next message of the guardian key has to carry.
+    pub nonce: u32,
+}
+
+/// A change of admin started by the guardian key.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Recovery {
+    pub new_admin: Address,
+    /// The first ledger in which it can be finished.
+    pub ready_ledger: u32,
+}
+
+/// What a message of the guardian key is for. Part of the message, so a
+/// signature for one purpose is never one for another.
+pub mod guardian_action {
+    pub const UPGRADE: u8 = 1;
+    pub const SET_GUARDIAN: u8 = 2;
+    pub const RECOVER: u8 = 3;
 }

@@ -9,8 +9,8 @@ use soroban_sdk::{Address, BytesN, Env, Vec};
 
 use crate::errors::Error;
 use crate::types::{
-    Account, Allowance, Config, DataKey, EventRef, Invoice, Receipt, Rule, Subscription,
-    MAX_ACCOUNT_ID, MAX_INVOICE_NUMBER,
+    Account, Allowance, Config, DataKey, EventRef, Guardian, Invoice, Receipt, Recovery, Rule,
+    Subscription, MAX_ACCOUNT_ID, MAX_INVOICE_NUMBER,
 };
 
 /// A conservative ledger count for one day (5 second ledgers). Faster
@@ -323,6 +323,49 @@ pub fn has_drop(env: &Env, id: u64) -> bool {
 
 pub fn set_drop(env: &Env, id: u64) {
     set_persistent(env, &DataKey::Drop(id), &true);
+}
+
+// ---- guardian ----------------------------------------------------------
+
+/// The guardian key is two kilobytes, so it is kept in an entry of its own
+/// and read only by the calls that check it.
+pub fn guardian(env: &Env) -> Option<Guardian> {
+    get_persistent(env, &DataKey::Guardian)
+}
+
+pub fn set_guardian(env: &Env, guardian: Option<&Guardian>) {
+    match guardian {
+        Some(g) => set_persistent(env, &DataKey::Guardian, g),
+        None => env.storage().persistent().remove(&DataKey::Guardian),
+    }
+}
+
+pub fn guardian_nonce(env: &Env) -> u32 {
+    env.storage()
+        .instance()
+        .get(&DataKey::GuardianNonce)
+        .unwrap_or(0)
+}
+
+/// Returns the nonce a message has to carry now and moves on to the next,
+/// so no signature can be used twice.
+pub fn take_guardian_nonce(env: &Env) -> u32 {
+    let nonce = guardian_nonce(env);
+    env.storage()
+        .instance()
+        .set(&DataKey::GuardianNonce, &(nonce + 1));
+    nonce
+}
+
+pub fn recovery(env: &Env) -> Option<Recovery> {
+    env.storage().instance().get(&DataKey::Recovery)
+}
+
+pub fn set_recovery(env: &Env, recovery: Option<&Recovery>) {
+    match recovery {
+        Some(r) => env.storage().instance().set(&DataKey::Recovery, r),
+        None => env.storage().instance().remove(&DataKey::Recovery),
+    }
 }
 
 // ---- history -----------------------------------------------------------

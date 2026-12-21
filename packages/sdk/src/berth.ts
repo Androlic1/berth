@@ -1,3 +1,4 @@
+import { GuardianSignatureError, guardianMessage, upgradePayload, type GuardianAction } from './guardian.js';
 import { Buffer } from 'buffer';
 import {
   Account,
@@ -661,6 +662,89 @@ export class Berth {
     return this.write(() => this.client.accept_admin());
   }
 
+  // ---- guardian key ------------------------------------------------------
+
+  /** The guardian key by its hash, its delay and the number its next message carries; undefined when none is set. */
+  async guardian(): Promise<GuardianState | undefined> {
+    const info = await this.read(() => this.client.guardian());
+    if (!info) return undefined;
+    return {
+      keyHash: Buffer.from(info.key_hash).toString('hex'),
+      delayLedgers: info.delay_ledgers,
+      nonce: info.nonce,
+    };
+  }
+
+  /** The change of admin the guardian has started, if one is under way. */
+  async recovery(): Promise<RecoveryState | undefined> {
+    const found = await this.read(() => this.client.recovery());
+    return found ? { newAdmin: found.new_admin, readyLedger: found.ready_ledger } : undefined;
+  }
+
+  /**
+   * The bytes the guardian has to sign now for an action: built here, with
+   * the number the contract expects next read from the contract.
+   */
+  async guardianMessage(action: GuardianAction, payload: Uint8Array): Promise<Uint8Array> {
+    const state = await this.guardian();
+    return guardianMessage({
+      networkPassphrase: this.network.networkPassphrase,
+      contractId: this.contractId,
+      action,
+      nonce: state?.nonce ?? 0,
+      payload,
+    });
+  }
+
+  /**
+   * Sets, replaces or removes (`null`) the guardian key. Signed by the
+   * admin; when a key is already set, `signature` is that key's signature
+   * over `setGuardianPayload(key, delayLedgers)`.
+   */
+  setGuardian(key: Uint8Array | null, delayLedgers: number, signature?: Uint8Array): Promise<Sent<void>> {
+    return guarded(
+      this.write(() =>
+        this.client.set_guardian({
+          key: key ? Buffer.from(key) : undefined,
+          delay_ledgers: delayLedgers,
+          signature: signature ? Buffer.from(signature) : undefined,
+        }),
+      ).then(done),
+    );
+  }
+
+  /**
+   * Replaces the contract's code with uploaded code. Signed by the admin;
+   * when a guardian is set, `signature` is its signature over
+   * `upgradePayload(wasmHash)`.
+   */
+  upgrade(wasmHash: string | Uint8Array, signature?: Uint8Array): Promise<Sent<void>> {
+    const code = Buffer.from(upgradePayload(wasmHash));
+    return guarded(
+      this.write(() =>
+        this.client.upgrade({ wasm_hash: code, signature: signature ? Buffer.from(signature) : undefined }),
+      ).then(done),
+    );
+  }
+
+  /**
+   * Starts moving the admin role to `newAdmin` on the guardian's signature
+   * over `recoverPayload(newAdmin)`. Any account can send it. Gives the
+   * first ledger in which `finishRecovery` goes through.
+   */
+  startRecovery(newAdmin: string, signature: Uint8Array): Promise<Sent<number>> {
+    return guarded(
+      this.write(() =>
+        this.client.start_recovery({ new_admin: newAdmin, signature: Buffer.from(signature) }),
+      ),
+    );
+  }
+
+  /** Completes a recovery whose delay has passed. Any account can send it. */
+  finishRecovery(): Promise<Sent<void>> {
+    return this.write(() => this.client.finish_recovery()).then(done);
+  }
+
   // ---- plumbing ----------------------------------------------------------
 
   private me(): string {
@@ -1071,6 +1155,37 @@ const WRITE_ATTEMPTS = 8;
 type Unwrapped<T> = T extends { unwrap(): infer U } ? U : T;
 
 const done = (sent: Sent<unknown>): Sent<void> => ({ value: undefined, hash: sent.hash });
+
+/**
+ * A guardian signature that does not verify stops the call inside the
+ * ledger's own check, which answers with a host error and not with one of
+ * the contract's. That is said here in words.
+ */
+async function guarded<T>(sending: Promise<T>): Promise<T> {
+  try {
+    return await sending;
+  } catch (error) {
+    if (/Error\(Crypto,/.test(String((error as Error)?.message ?? error))) throw new GuardianSignatureError();
+    throw error;
+  }
+}
+
+/** The guardian key as the contract reports it. */
+export interface GuardianState {
+  /** SHA-256 of the public key, in hex. */
+  keyHash: string;
+  /** How many ledgers a recovery waits before it can be finished. */
+  delayLedgers: number;
+  /** The number the guardian's next message has to carry. */
+  nonce: number;
+}
+
+/** A change of admin started by the guardian. */
+export interface RecoveryState {
+  newAdmin: string;
+  /** The first ledger in which it can be finished. */
+  readyLedger: number;
+}
 
 /** Bindings wrap fallible results; a contract error becomes an exception. */
 function unwrap<T>(result: T): Unwrapped<T> {

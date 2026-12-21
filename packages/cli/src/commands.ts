@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Attester, Biller, DEFAULT_TYPES, EVENT_TYPES, Notifier, audit } from '@berth/attester';
@@ -6,13 +7,18 @@ import { fileStore } from '@berth/attester/file';
 import {
   InvoiceStatus,
   ReceiptStatus,
+  GuardianAction,
+  MAX_RECOVERY_DELAY,
   claimHash,
+  codeExists,
   deployBerth,
   depositAddress,
   depositNamedBy,
   dropAddress,
   enableDrops,
   fundWithFriendbot,
+  guardianKeyHash,
+  guardianMessage,
   isDepositAddress,
   invoiceLabel,
   isInvoiceId,
@@ -20,12 +26,16 @@ import {
   parseDepositAddress,
   payToAddress,
   readTransaction,
+  recoverPayload,
   scanContractEvents,
   scanDeposits,
+  setGuardianPayload,
+  signGuardianMessage,
   toClaim,
   toEventRef,
   tokenBalance,
   uploadWasm,
+  upgradePayload,
   type Deposit,
   type EventRef,
   type Plan,
@@ -133,6 +143,24 @@ Administration
   set-config [--threshold n] [--maturity n] [--fee-bps n] [--fee-account id] [--open|--closed]
   set-attesters <addr>... --threshold <n>
   propose-admin <addr> | accept-admin
+  upgrade                        admin: replace the contract's code
+      --wasm <file> | --wasm-hash <hex>   the new code, default the code that comes with this tool
+      --guardian <name> | --signature <hex|file>   needed when a guardian key is set
+
+Guardian key (a post-quantum second key, ML-DSA-65; it needs no account and can stay offline)
+  guardian new <name>            make a guardian key in .berth/keys
+  guardian show                  the guardian set on the contract, and a recovery under way
+  guardian set <name>            admin: put the key in as guardian
+      --delay <ledgers>          how long a recovery waits, default 17280 (about a day)
+      --guardian <old> | --signature <hex|file>   needed when a guardian key is already set
+  guardian remove                admin: take the guardian away; needs --guardian or --signature
+  guardian sign upgrade <wasm-hash> | set <name|none> [--delay n] | recover <new-admin>
+      --guardian <name>          the key that signs; prints the signature, sends nothing
+      --nonce <n>                with --contract, signs without asking the network
+      --out <file>               write the signature to a file
+  recover start <new-admin>      move the admin role on the guardian's word; any key may send it
+      --guardian <name> | --signature <hex|file>
+  recover finish                 complete it once the delay has passed; any key may send it
 
   demo                           run the whole flow on testnet with fresh keys
   verify [record.json]           check what the README says about the reference deployment (or
@@ -173,6 +201,11 @@ const REPEATED = new Set(['attester', 'share', 'plan']);
 const VALUED = new Set([
   'amount',
   'as',
+  'delay',
+  'guardian',
+  'nonce',
+  'out',
+  'signature',
   'attester',
   'contract',
   'decimals',
@@ -408,6 +441,87 @@ function plansFrom(c: Context, token: string, usage: string): Plan[] {
   });
 }
 
+/** The SHA-256 of contract code, which is how the network names it. */
+function codeHashOf(wasm: Uint8Array): string {
+  return createHash('sha256').update(wasm).digest('hex');
+}
+
+/** A value the user typed that the library found malformed is a usage error, not a crash. */
+function hexArg<T>(make: () => T): T {
+  try {
+    return make();
+  } catch (error) {
+    throw new UsageError((error as Error).message);
+  }
+}
+
+/** A length of time in ledgers said in everyday units, to the nearest one. */
+function roughly(seconds: number): string {
+  for (const [size, name] of [
+    [86_400, 'day'],
+    [3_600, 'hour'],
+    [60, 'minute'],
+  ] as const) {
+    if (seconds >= size) {
+      const n = Math.round(seconds / size);
+      return `about ${n} ${name}${n === 1 ? '' : 's'}`;
+    }
+  }
+  return seconds === 0 ? 'no time' : `about ${seconds} seconds`;
+}
+
+function recoveryLine(recovery: { newAdmin: string; readyLedger: number }, ledger: number): string {
+  const left = recovery.readyLedger - ledger;
+  return left > 0
+    ? `a recovery is under way: ${recovery.newAdmin} can become admin from ledger ${recovery.readyLedger}, in ${left} ledgers (${roughly(left * 5)})`
+    : `a recovery is under way and its delay has passed: "berth recover finish" makes ${recovery.newAdmin} the admin`;
+}
+
+/**
+ * The guardian's signature for a call, when the contract has a guardian:
+ * given as --signature (hex, or a file that holds it), or made here with
+ * the key named by --guardian. Undefined when no guardian is set.
+ */
+async function guardianSignature(
+  c: Context,
+  action: GuardianAction,
+  payload: Uint8Array,
+  toDo: string,
+): Promise<Uint8Array | undefined> {
+  const state = await c.berth.guardian();
+  if (!state) return undefined;
+  const given = str(c.flags.signature);
+  if (given !== undefined) {
+    const text = (existsSync(given) ? readFileSync(given, 'utf8') : given).trim();
+    if (!/^[0-9a-f]{6618}$/i.test(text)) {
+      throw new UsageError(
+        '--signature takes a guardian signature: 6618 hex characters, or a file that holds them',
+      );
+    }
+    return Uint8Array.from(Buffer.from(text, 'hex'));
+  }
+  const name = str(c.flags.guardian);
+  if (!name) {
+    throw new UsageError(
+      `this contract has a guardian key (${state.keyHash.slice(0, 16)}…): to ${toDo}, pass --guardian <name> or --signature <hex|file>`,
+    );
+  }
+  const key = c.loadGuardian(name);
+  if (guardianKeyHash(key.publicKey) !== state.keyHash) {
+    throw new UsageError(
+      `"${name}" is not the guardian key of this contract (that one is ${state.keyHash.slice(0, 16)}…)`,
+    );
+  }
+  const message = guardianMessage({
+    networkPassphrase: c.network.networkPassphrase,
+    contractId: c.contractId,
+    action,
+    nonce: state.nonce,
+    payload,
+  });
+  return signGuardianMessage(key.seed, message);
+}
+
 const COMMANDS: Record<string, Handler> = {
   async key(c, [action, name]) {
     if (!name) throw new UsageError('usage: berth key new|show <name>');
@@ -502,13 +616,15 @@ const COMMANDS: Record<string, Handler> = {
 
   async info(c) {
     const w = c.berth;
-    const [admin, config, attesters, paused, accounts, dropCode] = await Promise.all([
+    const [admin, config, attesters, paused, accounts, dropCode, guardian] = await Promise.all([
       w.admin(),
       w.config(),
       w.attesters(),
       w.paused(),
       w.accountCount(),
       w.dropCode(),
+      // Code from before the guardian key has no such question to answer.
+      w.guardian().catch(() => undefined),
     ]);
     // Every account counts its own invoices. Adding them up takes a read
     // per account, so a very large deployment is not counted here.
@@ -536,6 +652,7 @@ const COMMANDS: Record<string, Handler> = {
         accounts,
         invoices,
         dropCode,
+        guardian,
         token,
         held,
         owed,
@@ -549,6 +666,7 @@ const COMMANDS: Record<string, Handler> = {
         `accounts   ${accounts}${config.open_registration ? '' : '  (only the admin opens accounts)'}`,
         `invoices   ${invoices ?? 'many'}, fee ${config.fee_bps / 100}% to ${c.describeId(config.fee_account)}`,
         `drops      ${dropCode ? `on, code ${dropCode}` : 'off: only W addresses take payments here'}`,
+        `guardian   ${guardian ? `set, key ${guardian.keyHash.slice(0, 16)}…: the code changes only with its signature, and it can move the admin role after ${guardian.delayLedgers} ledgers` : 'none: the admin key alone replaces the code'}`,
         `holds      ${c.show(held, token)}, owes ${c.show(owed, token)}`,
       ],
     );
@@ -1291,6 +1409,185 @@ const COMMANDS: Record<string, Handler> = {
   async 'accept-admin'(c) {
     const sent = await c.signing.acceptAdmin();
     c.print({ hash: sent.hash }, ['admin role taken over', c.tx(sent.hash)]);
+  },
+
+  async upgrade(c) {
+    const admin = c.signer();
+    let wasmHash = str(c.flags['wasm-hash']);
+    if (!wasmHash) {
+      const file =
+        str(c.flags.wasm) ?? join(dirname(fileURLToPath(import.meta.url)), '..', 'wasm', 'berth.wasm');
+      const wasm = readFileSync(file);
+      wasmHash = codeHashOf(wasm);
+      if (!(await codeExists(c.network, wasmHash))) {
+        await uploadWasm({ network: c.network, deployer: admin, wasm });
+        if (!c.json) c.out(`code uploaded, hash ${wasmHash}`);
+      }
+    }
+    const payload = hexArg(() => upgradePayload(wasmHash));
+    const signature = await guardianSignature(c, GuardianAction.Upgrade, payload, 'replace the code');
+    const sent = await c.signing.upgrade(wasmHash, signature);
+    c.print({ wasmHash, guardian: signature !== undefined, hash: sent.hash }, [
+      `the contract now runs code ${wasmHash}`,
+      signature ? 'signed by the admin and by the guardian key' : 'signed by the admin',
+      c.tx(sent.hash),
+    ]);
+  },
+
+  async guardian(c, [action, first, second]) {
+    const usage = 'usage: berth guardian new <name> | show | set <name> | remove | sign <what> ...';
+    if (action === 'new') {
+      if (!first) throw new UsageError('usage: berth guardian new <name>');
+      const key = c.newGuardian(first);
+      c.print({ name: first, keyHash: guardianKeyHash(key.publicKey), file: c.guardianFile(first) }, [
+        `guardian key "${first}": ${guardianKeyHash(key.publicKey)}`,
+        `secret stored in ${c.guardianFile(first)}`,
+        'it needs no account and no funds; keep a copy of the file somewhere the admin key is not',
+      ]);
+      return;
+    }
+    if (action === 'show') {
+      const [state, recovery, ledger] = await Promise.all([
+        c.berth.guardian(),
+        c.berth.recovery(),
+        latestLedger(c.network),
+      ]);
+      c.print({ guardian: state ?? null, recovery: recovery ?? null, ledger }, [
+        state
+          ? `guardian key ${state.keyHash}`
+          : 'no guardian key: the admin key alone replaces the code, and nothing brings a lost admin key back',
+        ...(state
+          ? [
+              `a recovery waits ${state.delayLedgers} ledgers (${roughly(state.delayLedgers * 5)})`,
+              `its next signature carries number ${state.nonce}`,
+            ]
+          : []),
+        ...(recovery ? [recoveryLine(recovery, ledger)] : []),
+      ]);
+      return;
+    }
+    if (action === 'set' || action === 'remove') {
+      if (action === 'set' && !first)
+        throw new UsageError('usage: berth guardian set <name> [--delay <ledgers>]');
+      const key = action === 'set' ? c.loadGuardian(first!).publicKey : null;
+      const delay = action === 'set' ? c.number('delay', 17_280) : 0;
+      if (delay > MAX_RECOVERY_DELAY) {
+        throw new UsageError(`--delay is at most ${MAX_RECOVERY_DELAY} ledgers (30 days)`);
+      }
+      c.signer();
+      const signature = await guardianSignature(
+        c,
+        GuardianAction.SetGuardian,
+        setGuardianPayload(key, delay),
+        action === 'set' ? 'put another one in' : 'take it away',
+      );
+      if (action === 'remove' && !signature) throw new UsageError('this contract has no guardian key');
+      const sent = await c.signing.setGuardian(key, delay, signature);
+      c.print({ keyHash: key ? guardianKeyHash(key) : null, delayLedgers: delay, hash: sent.hash }, [
+        key
+          ? `guardian key set: ${guardianKeyHash(key)}`
+          : 'guardian key removed: the admin key alone replaces the code again',
+        ...(key
+          ? [
+              "from now on the code changes only with this key's signature beside the admin's",
+              `it can move the admin role to a new address after ${delay} ledgers (${roughly(delay * 5)})`,
+            ]
+          : []),
+        c.tx(sent.hash),
+      ]);
+      return;
+    }
+    if (action === 'sign') {
+      const name = str(c.flags.guardian);
+      if (!name) throw new UsageError('guardian sign needs --guardian <name>, the key that signs');
+      const key = c.loadGuardian(name);
+      let what: GuardianAction;
+      let payload: Uint8Array;
+      let words: string;
+      if (first === 'upgrade' && second) {
+        what = GuardianAction.Upgrade;
+        payload = hexArg(() => upgradePayload(second));
+        words = `replacing the code with ${second}`;
+      } else if (first === 'set' && second) {
+        const next = second === 'none' ? null : c.loadGuardian(second).publicKey;
+        const delay = next ? c.number('delay', 17_280) : 0;
+        what = GuardianAction.SetGuardian;
+        payload = setGuardianPayload(next, delay);
+        words = next
+          ? `putting key ${guardianKeyHash(next)} in as guardian with a delay of ${delay} ledgers`
+          : 'removing the guardian key';
+      } else if (first === 'recover' && second) {
+        what = GuardianAction.Recover;
+        payload = recoverPayload(c.address(second));
+        words = `moving the admin role to ${c.address(second)}`;
+      } else {
+        throw new UsageError(
+          'usage: berth guardian sign upgrade <wasm-hash> | set <name|none> [--delay n] | recover <new-admin>',
+        );
+      }
+      // With the number given, nothing is asked of the network: the key can sign on a machine that is never online.
+      const nonce =
+        str(c.flags.nonce) !== undefined ? c.number('nonce') : ((await c.berth.guardian())?.nonce ?? 0);
+      const message = guardianMessage({
+        networkPassphrase: c.network.networkPassphrase,
+        contractId: c.contractId,
+        action: what,
+        nonce,
+        payload,
+      });
+      const signature = Buffer.from(signGuardianMessage(key.seed, message)).toString('hex');
+      const out = str(c.flags.out);
+      if (out) writeFileSync(out, signature + '\n');
+      c.print(
+        { for: words, contract: c.contractId, network: c.network.name, nonce, signature },
+        out
+          ? [
+              `signed for ${words}`,
+              `on ${c.contractId} (${c.network.name}), number ${nonce}`,
+              `signature written to ${out}; pass it as --signature ${out}`,
+            ]
+          : [signature],
+      );
+      return;
+    }
+    throw new UsageError(usage);
+  },
+
+  async recover(c, [action, address]) {
+    if (action === 'start') {
+      if (!address) throw new UsageError('usage: berth recover start <new-admin> --guardian <name>');
+      const newAdmin = c.address(address);
+      c.signer();
+      const state = await c.berth.guardian();
+      if (!state)
+        throw new UsageError('this contract has no guardian key, so there is nothing to recover with');
+      const signature = await guardianSignature(
+        c,
+        GuardianAction.Recover,
+        recoverPayload(newAdmin),
+        'start a recovery',
+      );
+      const sent = await c.signing.startRecovery(newAdmin, signature!);
+      c.print({ newAdmin, readyLedger: sent.value, hash: sent.hash }, [
+        `recovery started: ${newAdmin} becomes admin`,
+        `"berth recover finish" goes through from ledger ${sent.value} (${roughly(state.delayLedgers * 5)} from now)`,
+        c.tx(sent.hash),
+      ]);
+      return;
+    }
+    if (action === 'finish') {
+      c.signer();
+      const [recovery, ledger] = await Promise.all([c.berth.recovery(), latestLedger(c.network)]);
+      if (!recovery) throw new UsageError('no recovery is under way');
+      if (ledger + 1 < recovery.readyLedger) throw new UsageError(recoveryLine(recovery, ledger));
+      const sent = await c.signing.finishRecovery();
+      c.print({ admin: recovery.newAdmin, hash: sent.hash }, [
+        `the admin is now ${recovery.newAdmin}`,
+        c.tx(sent.hash),
+      ]);
+      return;
+    }
+    throw new UsageError('usage: berth recover start <new-admin> | finish');
   },
 
   async demo(c) {

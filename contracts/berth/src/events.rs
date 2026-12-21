@@ -318,3 +318,20 @@ pub struct SubscriptionCancelled {
     #[topic]
     pub number: u32,
 }
+
+/// A guardian key was set, replaced or removed. `key_hash` is the SHA-256
+/// of the new key, or all zeros when the key was removed.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GuardianChanged {
+    pub key_hash: BytesN<32>,
+    pub delay_ledgers: u32,
+}
+
+/// The guardian key started moving the admin role to `new_admin`.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RecoveryStarted {
+    pub new_admin: Address,
+    pub ready_ledger: u32,
+}

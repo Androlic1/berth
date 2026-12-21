@@ -10,7 +10,33 @@ export {
   tokenBalanceAt,
   fundWithFriendbot,
 } from './berth.js';
-export type { BerthOptions, Sent, NewInvoice, NewRule, NewSubscription, Billed } from './berth.js';
+export type {
+  BerthOptions,
+  Sent,
+  NewInvoice,
+  NewRule,
+  NewSubscription,
+  Billed,
+  GuardianState,
+  RecoveryState,
+} from './berth.js';
+export {
+  GuardianAction,
+  GuardianSignatureError,
+  GUARDIAN_KEY_BYTES,
+  GUARDIAN_SEED_BYTES,
+  GUARDIAN_SIGNATURE_BYTES,
+  MAX_RECOVERY_DELAY,
+  guardianKey,
+  guardianKeyHash,
+  guardianMessage,
+  recoverPayload,
+  setGuardianPayload,
+  signGuardianMessage,
+  upgradePayload,
+  verifyGuardianSignature,
+} from './guardian.js';
+export type { GuardianKey, GuardianMessageParts } from './guardian.js';
 export { billingOf, planOf, readBilling } from './billing.js';
 export { buildCall } from './calls.js';
 export {

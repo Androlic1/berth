@@ -33,7 +33,7 @@ mod types;
 mod test;
 
 use soroban_sdk::{
-    contract, contractimpl, symbol_short, token, vec, xdr::ToXdr, Address, BytesN,
+    contract, contractimpl, symbol_short, token, vec, xdr::ToXdr, Address, Bytes, BytesN,
     ContractExecutable, Env, MuxedAddress, String, Vec,
 };
 
@@ -925,12 +925,132 @@ impl Berth {
         Ok(())
     }
 
-    /// Replaces the contract code. Signed by the admin.
-    pub fn upgrade(env: Env, wasm_hash: BytesN<32>) {
+    /// Replaces the contract code. Signed by the admin, and by the guardian
+    /// key as well when one is set: the code holds everyone's money, so a
+    /// stolen admin key alone must not be able to replace it.
+    pub fn upgrade(
+        env: Env,
+        wasm_hash: BytesN<32>,
+        signature: Option<BytesN<3309>>,
+    ) -> Result<(), Error> {
         storage::admin(&env).require_auth();
+        if let Some(guardian) = storage::guardian(&env) {
+            let payload = Bytes::from_array(&env, &wasm_hash.to_array());
+            guardian_signed(
+                &env,
+                &guardian,
+                guardian_action::UPGRADE,
+                &payload,
+                signature,
+            )?;
+        }
         env.deployer()
             .update_current_contract(ContractExecutable::Wasm(wasm_hash.clone()));
         Upgraded { wasm_hash }.publish(&env);
+        Ok(())
+    }
+
+    // ---- guardian key --------------------------------------------------
+
+    /// Sets, replaces or removes the guardian key: an ML-DSA-65 key that
+    /// has to sign beside the admin for the code to be replaced, and that
+    /// can move the admin role after `delay_ledgers`. Signed by the admin.
+    /// When a key is already set, the change needs that key's signature as
+    /// well, so the admin key alone cannot take the guard away. Any
+    /// recovery under way ends.
+    pub fn set_guardian(
+        env: Env,
+        key: Option<BytesN<1952>>,
+        delay_ledgers: u32,
+        signature: Option<BytesN<3309>>,
+    ) -> Result<(), Error> {
+        storage::admin(&env).require_auth();
+        if delay_ledgers > MAX_RECOVERY_DELAY {
+            return Err(Error::InvalidConfig);
+        }
+        let key_hash = match &key {
+            Some(key) => guardian_key_hash(&env, key),
+            None => BytesN::from_array(&env, &[0; 32]),
+        };
+        if let Some(current) = storage::guardian(&env) {
+            let mut payload = Bytes::from_array(&env, &key_hash.to_array());
+            payload.extend_from_array(&delay_ledgers.to_be_bytes());
+            guardian_signed(
+                &env,
+                &current,
+                guardian_action::SET_GUARDIAN,
+                &payload,
+                signature,
+            )?;
+        }
+        match key {
+            Some(key) => storage::set_guardian(&env, Some(&Guardian { key, delay_ledgers })),
+            None => storage::set_guardian(&env, None),
+        }
+        storage::set_recovery(&env, None);
+        GuardianChanged {
+            key_hash,
+            delay_ledgers,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Starts moving the admin role to `new_admin`, on the word of the
+    /// guardian key alone. Anyone may send it: the signature is what
+    /// counts. The move can be finished once the guardian's delay has
+    /// passed, and returns the first ledger in which it can. A recovery
+    /// already under way is replaced.
+    ///
+    /// The admin cannot cancel it. An owner who holds both keys ends it by
+    /// replacing the guardian key, which needs both.
+    pub fn start_recovery(
+        env: Env,
+        new_admin: Address,
+        signature: BytesN<3309>,
+    ) -> Result<u32, Error> {
+        let guardian = storage::guardian(&env).ok_or(Error::GuardianNotSet)?;
+        let payload = new_admin.clone().to_xdr(&env);
+        guardian_signed(
+            &env,
+            &guardian,
+            guardian_action::RECOVER,
+            &payload,
+            Some(signature),
+        )?;
+        let ready_ledger = env
+            .ledger()
+            .sequence()
+            .saturating_add(guardian.delay_ledgers);
+        storage::set_recovery(
+            &env,
+            Some(&Recovery {
+                new_admin: new_admin.clone(),
+                ready_ledger,
+            }),
+        );
+        RecoveryStarted {
+            new_admin,
+            ready_ledger,
+        }
+        .publish(&env);
+        Ok(ready_ledger)
+    }
+
+    /// Completes a recovery whose delay has passed. Anyone may send it.
+    pub fn finish_recovery(env: Env) -> Result<(), Error> {
+        let recovery = storage::recovery(&env).ok_or(Error::NoRecovery)?;
+        if env.ledger().sequence() < recovery.ready_ledger {
+            return Err(Error::RecoveryNotReady);
+        }
+        storage::set_admin(&env, &recovery.new_admin);
+        storage::set_pending_admin(&env, None);
+        storage::set_recovery(&env, None);
+        AdminChanged {
+            admin: recovery.new_admin,
+        }
+        .publish(&env);
+        Ok(())
     }
 
     // ---- views ---------------------------------------------------------
@@ -944,6 +1064,28 @@ impl Berth {
     pub fn admin(env: Env) -> Address {
         storage::bump_instance(&env);
         storage::admin(&env)
+    }
+
+    /// The guardian key, by its hash, with its delay and the number its next
+    /// message has to carry. None when no key is set.
+    pub fn guardian(env: Env) -> Option<GuardianInfo> {
+        storage::guardian(&env).map(|guardian| GuardianInfo {
+            key_hash: guardian_key_hash(&env, &guardian.key),
+            delay_ledgers: guardian.delay_ledgers,
+            nonce: storage::guardian_nonce(&env),
+        })
+    }
+
+    /// The recovery under way, if any.
+    pub fn recovery(env: Env) -> Option<Recovery> {
+        storage::recovery(&env)
+    }
+
+    /// The exact bytes the guardian key signs for an action now, with the
+    /// context `berth`. A signer builds the same bytes itself; this is here
+    /// so that it can check them.
+    pub fn guardian_message(env: Env, action: u32, payload: Bytes) -> Bytes {
+        guardian_message(&env, action as u8, storage::guardian_nonce(&env), &payload)
     }
 
     pub fn pending_admin(env: Env) -> Option<Address> {
@@ -1497,4 +1639,50 @@ fn chargeable_now(env: &Env, payer: u64, sub: &Subscription) -> i128 {
         room = room.min(current.max_total - current.charged_total);
     }
     room.max(0)
+}
+
+// ---- guardian key ----------------------------------------------------------
+
+/// The domain a guardian signature is for, passed as the ML-DSA context.
+const GUARDIAN_CONTEXT: &[u8] = b"berth";
+
+fn guardian_key_hash(env: &Env, key: &BytesN<1952>) -> BytesN<32> {
+    env.crypto()
+        .sha256(&Bytes::from_array(env, &key.to_array()))
+        .into()
+}
+
+/// What the guardian key signs: the network, this contract, what the
+/// signature is for, a number that is used once, and the thing itself.
+/// A signature therefore fits one action on one contract on one network,
+/// once.
+fn guardian_message(env: &Env, action: u8, nonce: u32, payload: &Bytes) -> Bytes {
+    let mut message = Bytes::from_slice(env, b"berth guardian v1");
+    message.append(&env.ledger().network_id().into());
+    message.append(&env.current_contract_address().to_xdr(env));
+    message.push_back(action);
+    message.extend_from_array(&nonce.to_be_bytes());
+    message.append(payload);
+    message
+}
+
+/// Checks the guardian key's signature for an action and uses up its
+/// nonce. A signature that does not verify ends the transaction: the host
+/// function traps, and nothing the call did is kept.
+fn guardian_signed(
+    env: &Env,
+    guardian: &Guardian,
+    action: u8,
+    payload: &Bytes,
+    signature: Option<BytesN<3309>>,
+) -> Result<(), Error> {
+    let signature = signature.ok_or(Error::GuardianSignatureNeeded)?;
+    let nonce = storage::take_guardian_nonce(env);
+    env.crypto().ml_dsa_65_verify(
+        &guardian.key,
+        &guardian_message(env, action, nonce, payload),
+        &signature,
+        &Bytes::from_slice(env, GUARDIAN_CONTEXT),
+    );
+    Ok(())
 }

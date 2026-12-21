@@ -60,7 +60,9 @@ export type Expectation =
       chargedTotal: string;
       says: string;
     }
-  | { check: 'drop'; id: string; address: string; says: string };
+  | { check: 'drop'; id: string; address: string; says: string }
+  /** The guardian key in place, by the hash of its public key, and the admin it left in charge. */
+  | { check: 'guardian'; keyHash: string; delayLedgers: number; admin: string; says: string };
 
 const here = dirname(fileURLToPath(import.meta.url));
 /** The record of the reference deployment the README describes. */
@@ -165,13 +167,13 @@ export function recordProblems(record: unknown): string[] {
       fields(`${where}.does`, does, { kind: any, id, via: oneOf('w', 'drop') });
     }
   }
-  const checks = ['invoice', 'rule', 'subscription', 'drop'];
+  const checks = ['invoice', 'rule', 'subscription', 'drop', 'guardian'];
   for (const [index, one] of (Array.isArray(record.expect) ? record.expect : []).entries()) {
     const where = `expect[${index}]`;
     const check = isObject(one) ? one.check : undefined;
     if (!checks.includes(check as string)) {
       problems.push(
-        `${where}.check is ${shown(check)}, expected "invoice", "rule", "subscription" or "drop"`,
+        `${where}.check is ${shown(check)}, expected "invoice", "rule", "subscription", "drop" or "guardian"`,
       );
     } else if (check === 'invoice') {
       fields(where, one, { check: any, id: invoice, label: text, status: oneOf('Paid'), says: text });
@@ -192,6 +194,18 @@ export function recordProblems(record: unknown): string[] {
           'a whole number above zero',
         active: (v) => typeof v === 'boolean' || 'true or false',
         chargedTotal: whole,
+        says: text,
+      });
+    } else if (check === 'guardian') {
+      fields(where, one, {
+        check: any,
+        keyHash: hex64,
+        delayLedgers: (v) =>
+          (Number.isInteger(v) && (v as number) >= 0 && (v as number) < 2 ** 32) ||
+          'a whole number of ledgers',
+        admin: (v) =>
+          (typeof v === 'string' && (StrKey.isValidEd25519PublicKey(v) || StrKey.isValidContract(v))) ||
+          'an address',
         says: text,
       });
     } else {
@@ -456,7 +470,9 @@ export async function verify(c: Context, file?: string): Promise<void> {
           ? `the rule of account ${expected.account}`
           : expected.check === 'subscription'
             ? `subscription ${expected.payer}/${expected.number}`
-            : `the drop address of ${c.describeId(BigInt(expected.id))}`;
+            : expected.check === 'guardian'
+              ? 'the guardian key'
+              : `the drop address of ${c.describeId(BigInt(expected.id))}`;
     await attempt(subject, async () => {
       if (expected.check === 'invoice') {
         // The label follows from the id; a record that gives another is wrong about it.
@@ -504,6 +520,21 @@ export async function verify(c: Context, file?: string): Promise<void> {
               ? ''
               : `, where the record says ${c.show(BigInt(expected.chargedTotal), s?.token ?? xlm)} and ${expected.active ? 'active' : 'ended'}`
           }`,
+          { note: expected.says },
+        );
+      } else if (expected.check === 'guardian') {
+        const [state, admin] = [await berth.guardian(), await berth.admin()];
+        const key = state?.keyHash === expected.keyHash && state.delayLedgers === expected.delayLedgers;
+        line(
+          key && admin === expected.admin ? 'ok' : 'FAIL',
+          (state
+            ? `the guardian key is ${brief(state.keyHash)} with a delay of ${state.delayLedgers} ledgers`
+            : 'the contract has no guardian key') +
+            (key
+              ? ''
+              : `, where the record says ${brief(expected.keyHash)} and ${expected.delayLedgers} ledgers`) +
+            `, and the admin is ${admin.slice(0, 6)}…` +
+            (admin === expected.admin ? '' : ', where the record names another'),
           { note: expected.says },
         );
       } else {

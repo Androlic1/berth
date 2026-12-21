@@ -7,6 +7,7 @@ import {
   Berth,
   assetToken,
   fromUnits,
+  guardianKey,
   invoiceId,
   invoiceLabel,
   isDepositAddress,
@@ -14,6 +15,7 @@ import {
   nativeToken,
   parseDepositAddress,
   toUnits,
+  type GuardianKey,
   type Network,
 } from '@berth/sdk';
 
@@ -128,6 +130,33 @@ export class Context {
     mkdirSync(join(this.dir, 'keys'), { recursive: true });
     writeFileSync(this.keyFile(name), pair.secret() + '\n', { mode: 0o600 });
     return pair;
+  }
+
+  // ---- guardian keys ------------------------------------------------------
+
+  guardianFile(name: string): string {
+    if (!/^[A-Za-z0-9_-]+$/.test(name)) throw new UsageError(`not a usable key name: ${name}`);
+    return join(this.dir, 'keys', `${name}.guardian`);
+  }
+
+  /** The 32-byte seed of a stored guardian key. */
+  loadGuardian(name: string): GuardianKey {
+    const file = this.guardianFile(name);
+    if (!existsSync(file)) {
+      throw new UsageError(`no guardian key named "${name}", create it with "berth guardian new ${name}"`);
+    }
+    const text = readFileSync(file, 'utf8').trim();
+    if (!/^[0-9a-f]{64}$/.test(text)) throw new UsageError(`${file} does not hold a guardian key`);
+    return guardianKey(Uint8Array.from(Buffer.from(text, 'hex')));
+  }
+
+  newGuardian(name: string): GuardianKey {
+    const file = this.guardianFile(name);
+    if (existsSync(file)) throw new UsageError(`a guardian key named "${name}" already exists`);
+    const key = guardianKey();
+    mkdirSync(join(this.dir, 'keys'), { recursive: true });
+    writeFileSync(file, Buffer.from(key.seed).toString('hex') + '\n', { mode: 0o600 });
+    return key;
   }
 
   signer(): Keypair {

@@ -1148,7 +1148,7 @@ fn admin_calls_need_the_admin() {
     assert!(f.berth.try_propose_admin(&anyone).is_err());
     assert!(f
         .berth
-        .try_upgrade(&BytesN::from_array(&f.env, &[0; 32]))
+        .try_upgrade(&BytesN::from_array(&f.env, &[0; 32]), &None)
         .is_err());
     assert!(!f.berth.paused());
 }
@@ -2655,4 +2655,426 @@ fn the_contract_remembers_the_ledger_it_was_deployed_in() {
     f.env.ledger().with_mut(|l| l.sequence_number += 50);
     f.open();
     assert_eq!(f.berth.since(), 1_000);
+}
+
+// ---- guardian key --------------------------------------------------------
+
+use ml_dsa::{ExpandedSigningKey, MlDsa65};
+use soroban_sdk::{xdr::ToXdr, Bytes};
+
+use crate::{guardian_action, MAX_RECOVERY_DELAY};
+
+/// An ML-DSA-65 key pair made from a seed, the way a wallet would hold one.
+struct GuardianKey {
+    key: ExpandedSigningKey<MlDsa65>,
+}
+
+impl GuardianKey {
+    fn new(seed: u8) -> Self {
+        GuardianKey {
+            key: ExpandedSigningKey::<MlDsa65>::from_seed(&[seed; 32].into()),
+        }
+    }
+
+    fn public(&self, env: &Env) -> BytesN<1952> {
+        let bytes: [u8; 1952] = self.key.verifying_key().encode().into();
+        BytesN::from_array(env, &bytes)
+    }
+
+    fn sign_bytes(&self, env: &Env, message: &Bytes) -> BytesN<3309> {
+        let mut buffer = std::vec![0u8; message.len() as usize];
+        message.copy_into_slice(&mut buffer);
+        let signature = self.key.sign_deterministic(&buffer, b"berth").unwrap();
+        let bytes: [u8; 3309] = signature.encode().into();
+        BytesN::from_array(env, &bytes)
+    }
+
+    /// Signs what the contract expects now for an action.
+    fn sign(&self, f: &Fixture, action: u8, payload: &Bytes) -> BytesN<3309> {
+        let message = f.berth.guardian_message(&(action as u32), payload);
+        self.sign_bytes(&f.env, &message)
+    }
+
+    fn for_upgrade(&self, f: &Fixture, hash: &BytesN<32>) -> BytesN<3309> {
+        self.sign(
+            f,
+            guardian_action::UPGRADE,
+            &Bytes::from_array(&f.env, &hash.to_array()),
+        )
+    }
+
+    fn for_change(
+        &self,
+        f: &Fixture,
+        next: Option<&BytesN<1952>>,
+        delay_ledgers: u32,
+    ) -> BytesN<3309> {
+        let mut payload = match next {
+            Some(key) => {
+                let hash: BytesN<32> = f
+                    .env
+                    .crypto()
+                    .sha256(&Bytes::from_array(&f.env, &key.to_array()))
+                    .into();
+                Bytes::from_array(&f.env, &hash.to_array())
+            }
+            None => Bytes::from_array(&f.env, &[0; 32]),
+        };
+        payload.extend_from_array(&delay_ledgers.to_be_bytes());
+        self.sign(f, guardian_action::SET_GUARDIAN, &payload)
+    }
+
+    fn for_recovery(&self, f: &Fixture, new_admin: &Address) -> BytesN<3309> {
+        self.sign(
+            f,
+            guardian_action::RECOVER,
+            &new_admin.clone().to_xdr(&f.env),
+        )
+    }
+}
+
+impl<'a> Fixture<'a> {
+    /// A fixture whose contract has a guardian key with the given delay.
+    fn with_guardian(delay_ledgers: u32) -> (Self, GuardianKey) {
+        let f = Fixture::new(config(1), 1);
+        let guardian = GuardianKey::new(7);
+        f.berth
+            .set_guardian(&Some(guardian.public(&f.env)), &delay_ledgers, &None);
+        (f, guardian)
+    }
+
+    fn skip(&self, ledgers: u32) {
+        self.env.ledger().with_mut(|l| l.sequence_number += ledgers);
+    }
+}
+
+#[test]
+fn a_contract_without_a_guardian_is_upgraded_by_the_admin_alone() {
+    let f = Fixture::new(config(1), 1);
+    assert_eq!(f.berth.guardian(), None);
+    assert_eq!(f.berth.recovery(), None);
+    let hash = f.env.deployer().upload_contract_wasm(DROP_WASM);
+    f.berth.upgrade(&hash, &None);
+}
+
+#[test]
+fn the_first_guardian_key_is_set_by_the_admin_alone() {
+    let f = Fixture::new(config(1), 1);
+    let guardian = GuardianKey::new(7);
+    let key = guardian.public(&f.env);
+    f.berth.set_guardian(&Some(key.clone()), &100, &None);
+    let info = f.berth.guardian().unwrap();
+    let hash: BytesN<32> = f
+        .env
+        .crypto()
+        .sha256(&Bytes::from_array(&f.env, &key.to_array()))
+        .into();
+    assert_eq!(info.key_hash, hash);
+    assert_eq!(info.delay_ledgers, 100);
+    assert_eq!(info.nonce, 0);
+
+    f.env.set_auths(&[]);
+    assert!(f.berth.try_set_guardian(&None, &0, &None).is_err());
+}
+
+#[test]
+fn a_delay_longer_than_the_limit_is_refused() {
+    let f = Fixture::new(config(1), 1);
+    let key = GuardianKey::new(7).public(&f.env);
+    assert_eq!(
+        f.berth
+            .try_set_guardian(&Some(key.clone()), &(MAX_RECOVERY_DELAY + 1), &None),
+        Err(Ok(Error::InvalidConfig))
+    );
+    f.berth.set_guardian(&Some(key), &MAX_RECOVERY_DELAY, &None);
+}
+
+#[test]
+fn with_a_guardian_the_admin_alone_cannot_replace_the_code() {
+    let (f, guardian) = Fixture::with_guardian(100);
+    let hash = f.env.deployer().upload_contract_wasm(DROP_WASM);
+    assert_eq!(
+        f.berth.try_upgrade(&hash, &None),
+        Err(Ok(Error::GuardianSignatureNeeded))
+    );
+
+    // Signed for another piece of code.
+    let other = BytesN::from_array(&f.env, &[9; 32]);
+    let wrong = guardian.for_upgrade(&f, &other);
+    assert!(f.berth.try_upgrade(&hash, &Some(wrong)).is_err());
+
+    // Signed by a key that is not the guardian.
+    let stranger = GuardianKey::new(8).for_upgrade(&f, &hash);
+    assert!(f.berth.try_upgrade(&hash, &Some(stranger)).is_err());
+
+    // A refused attempt uses nothing up.
+    assert_eq!(f.berth.guardian().unwrap().nonce, 0);
+
+    // The guardian's signature without the admin's is not enough either.
+    let signature = guardian.for_upgrade(&f, &hash);
+    f.env.set_auths(&[]);
+    assert!(f
+        .berth
+        .try_upgrade(&hash, &Some(signature.clone()))
+        .is_err());
+
+    f.env.mock_all_auths();
+    f.berth.upgrade(&hash, &Some(signature));
+}
+
+#[test]
+fn a_guardian_signature_works_once() {
+    let (f, guardian) = Fixture::with_guardian(100);
+    let next = GuardianKey::new(8);
+    let signature = guardian.for_change(&f, Some(&guardian.public(&f.env)), 50);
+    f.berth.set_guardian(
+        &Some(guardian.public(&f.env)),
+        &50,
+        &Some(signature.clone()),
+    );
+    assert_eq!(f.berth.guardian().unwrap().delay_ledgers, 50);
+    assert_eq!(f.berth.guardian().unwrap().nonce, 1);
+
+    // The same signature again, for the same change.
+    assert!(f
+        .berth
+        .try_set_guardian(&Some(guardian.public(&f.env)), &50, &Some(signature))
+        .is_err());
+
+    // A signature for one kind of action does not pass as another.
+    let hash = f.env.deployer().upload_contract_wasm(DROP_WASM);
+    let payload = Bytes::from_array(&f.env, &hash.to_array());
+    let as_change = guardian.sign(&f, guardian_action::SET_GUARDIAN, &payload);
+    assert!(f.berth.try_upgrade(&hash, &Some(as_change)).is_err());
+    let _ = next;
+}
+
+#[test]
+fn the_guardian_key_is_replaced_or_removed_only_with_its_own_signature() {
+    let (f, old) = Fixture::with_guardian(100);
+    let new = GuardianKey::new(8);
+    let new_key = new.public(&f.env);
+
+    assert_eq!(
+        f.berth.try_set_guardian(&Some(new_key.clone()), &10, &None),
+        Err(Ok(Error::GuardianSignatureNeeded))
+    );
+    assert_eq!(
+        f.berth.try_set_guardian(&None, &0, &None),
+        Err(Ok(Error::GuardianSignatureNeeded))
+    );
+    // The new key cannot let itself in.
+    let by_new = new.for_change(&f, Some(&new_key), 10);
+    assert!(f
+        .berth
+        .try_set_guardian(&Some(new_key.clone()), &10, &Some(by_new))
+        .is_err());
+    // A signature for one delay does not carry another.
+    let for_ten = old.for_change(&f, Some(&new_key), 10);
+    assert!(f
+        .berth
+        .try_set_guardian(&Some(new_key.clone()), &11, &Some(for_ten.clone()))
+        .is_err());
+
+    f.berth
+        .set_guardian(&Some(new_key.clone()), &10, &Some(for_ten));
+    let info = f.berth.guardian().unwrap();
+    assert_eq!(info.delay_ledgers, 10);
+    assert_eq!(info.nonce, 1);
+
+    // The old key is out.
+    let hash = f.env.deployer().upload_contract_wasm(DROP_WASM);
+    let stale = old.for_upgrade(&f, &hash);
+    assert!(f.berth.try_upgrade(&hash, &Some(stale)).is_err());
+
+    // Removed with the signature of the key in place.
+    let removal = new.for_change(&f, None, 0);
+    f.berth.set_guardian(&None, &0, &Some(removal));
+    assert_eq!(f.berth.guardian(), None);
+    f.berth.upgrade(&hash, &None);
+}
+
+#[test]
+fn the_guardian_moves_the_admin_role_after_the_delay() {
+    let (f, guardian) = Fixture::with_guardian(100);
+    let new_admin = Address::generate(&f.env);
+    let signature = guardian.for_recovery(&f, &new_admin);
+
+    // Nobody signs the transaction: the guardian's signature is what counts.
+    f.env.set_auths(&[]);
+    let ready = f.berth.start_recovery(&new_admin, &signature);
+    assert_eq!(ready, 1_100);
+    let recovery = f.berth.recovery().unwrap();
+    assert_eq!(recovery.new_admin, new_admin);
+    assert_eq!(recovery.ready_ledger, 1_100);
+
+    assert_eq!(
+        f.berth.try_finish_recovery(),
+        Err(Ok(Error::RecoveryNotReady))
+    );
+    f.skip(99);
+    assert_eq!(
+        f.berth.try_finish_recovery(),
+        Err(Ok(Error::RecoveryNotReady))
+    );
+    assert_eq!(f.berth.admin(), f.admin);
+    f.skip(1);
+    f.berth.finish_recovery();
+    assert_eq!(f.berth.admin(), new_admin);
+    assert_eq!(f.berth.recovery(), None);
+    assert_eq!(f.berth.try_finish_recovery(), Err(Ok(Error::NoRecovery)));
+
+    // The signature that started it does not start another.
+    assert!(f.berth.try_start_recovery(&new_admin, &signature).is_err());
+    // The guardian stays, for the new admin.
+    assert_eq!(f.berth.guardian().unwrap().nonce, 1);
+}
+
+#[test]
+fn a_recovery_needs_the_guardian() {
+    let f = Fixture::new(config(1), 1);
+    let stranger = GuardianKey::new(8);
+    let new_admin = Address::generate(&f.env);
+    let signature = stranger.for_recovery(&f, &new_admin);
+    assert_eq!(
+        f.berth.try_start_recovery(&new_admin, &signature),
+        Err(Ok(Error::GuardianNotSet))
+    );
+    assert_eq!(f.berth.try_finish_recovery(), Err(Ok(Error::NoRecovery)));
+
+    let (f, guardian) = Fixture::with_guardian(100);
+    let new_admin = Address::generate(&f.env);
+    let signature = stranger.for_recovery(&f, &new_admin);
+    assert!(f.berth.try_start_recovery(&new_admin, &signature).is_err());
+    // Signed for someone else.
+    let other = Address::generate(&f.env);
+    let signature = guardian.for_recovery(&f, &other);
+    assert!(f.berth.try_start_recovery(&new_admin, &signature).is_err());
+    assert_eq!(f.berth.recovery(), None);
+}
+
+#[test]
+fn replacing_the_guardian_key_ends_a_recovery() {
+    let (f, guardian) = Fixture::with_guardian(100);
+    let thief = Address::generate(&f.env);
+    f.berth
+        .start_recovery(&thief, &guardian.for_recovery(&f, &thief));
+    assert!(f.berth.recovery().is_some());
+
+    // The owner, who holds both keys, puts a fresh guardian key in.
+    let fresh = GuardianKey::new(9);
+    let fresh_key = fresh.public(&f.env);
+    let signature = guardian.for_change(&f, Some(&fresh_key), 100);
+    f.berth
+        .set_guardian(&Some(fresh_key), &100, &Some(signature));
+    assert_eq!(f.berth.recovery(), None);
+    f.skip(200);
+    assert_eq!(f.berth.try_finish_recovery(), Err(Ok(Error::NoRecovery)));
+    assert_eq!(f.berth.admin(), f.admin);
+}
+
+#[test]
+fn a_recovery_ends_a_handover_that_was_waiting() {
+    let (f, guardian) = Fixture::with_guardian(0);
+    let proposed = Address::generate(&f.env);
+    f.berth.propose_admin(&proposed);
+    let new_admin = Address::generate(&f.env);
+    f.berth
+        .start_recovery(&new_admin, &guardian.for_recovery(&f, &new_admin));
+    // A delay of zero: it can be finished in the same ledger.
+    f.berth.finish_recovery();
+    assert_eq!(f.berth.admin(), new_admin);
+    assert_eq!(f.berth.pending_admin(), None);
+    assert!(f.berth.try_accept_admin().is_err());
+}
+
+#[test]
+fn a_later_recovery_replaces_an_earlier_one() {
+    let (f, guardian) = Fixture::with_guardian(100);
+    let first = Address::generate(&f.env);
+    let second = Address::generate(&f.env);
+    f.berth
+        .start_recovery(&first, &guardian.for_recovery(&f, &first));
+    f.skip(60);
+    f.berth
+        .start_recovery(&second, &guardian.for_recovery(&f, &second));
+    f.skip(60);
+    // The clock started again with the second.
+    assert_eq!(
+        f.berth.try_finish_recovery(),
+        Err(Ok(Error::RecoveryNotReady))
+    );
+    f.skip(40);
+    f.berth.finish_recovery();
+    assert_eq!(f.berth.admin(), second);
+}
+
+#[test]
+fn a_guardian_signature_is_for_one_contract_on_one_network() {
+    let (a, guardian) = Fixture::with_guardian(100);
+    let (b, _) = Fixture::with_guardian(100);
+    let hash = [5u8; 32];
+    let payload_a = Bytes::from_array(&a.env, &hash);
+    let payload_b = Bytes::from_array(&b.env, &hash);
+    let on_a = a
+        .berth
+        .guardian_message(&(guardian_action::UPGRADE as u32), &payload_a);
+    let other_contract = a
+        .env
+        .register(Berth, (a.admin.clone(), a.attesters.clone(), config(1)));
+    let on_other = BerthClient::new(&a.env, &other_contract)
+        .guardian_message(&(guardian_action::UPGRADE as u32), &payload_a);
+    assert_ne!(on_a, on_other);
+
+    b.env.ledger().with_mut(|l| l.network_id = [3; 32]);
+    let on_b = b
+        .berth
+        .guardian_message(&(guardian_action::UPGRADE as u32), &payload_b);
+    let mut x = std::vec![0u8; on_a.len() as usize];
+    let mut y = std::vec![0u8; on_b.len() as usize];
+    on_a.copy_into_slice(&mut x);
+    on_b.copy_into_slice(&mut y);
+    assert_ne!(x, y);
+    let _ = guardian;
+}
+
+/// The bytes the SDK builds in TypeScript are tested against this same
+/// vector (packages/sdk/test/guardian.test.ts).
+#[test]
+fn the_guardian_message_is_laid_out_as_documented() {
+    let env = Env::default();
+    env.mock_all_auths();
+    // The id of the test network.
+    let network: [u8; 32] = [
+        0xce, 0xe0, 0x30, 0x2d, 0x59, 0x84, 0x4d, 0x32, 0xbd, 0xca, 0x91, 0x5c, 0x82, 0x03, 0xdd,
+        0x44, 0xb3, 0x3f, 0xbb, 0x7e, 0xdc, 0x19, 0x05, 0x1e, 0xa3, 0x7a, 0xbe, 0xdf, 0x28, 0xec,
+        0xd4, 0x72,
+    ];
+    env.ledger().with_mut(|l| l.network_id = network);
+    let at = Address::from_str(
+        &env,
+        "CAAQEAYEAUDAOCAJBIFQYDIOB4IBCEQTCQKRMFYYDENBWHA5DYPSBFLM",
+    );
+    let admin = Address::generate(&env);
+    let attesters = vec![&env, Address::generate(&env)];
+    env.register_at(&at, Berth, (admin, attesters, config(1)));
+    let berth = BerthClient::new(&env, &at);
+
+    let payload = Bytes::from_array(&env, &[0xab; 32]);
+    let message = berth.guardian_message(&(guardian_action::UPGRADE as u32), &payload);
+    let mut bytes = std::vec![0u8; message.len() as usize];
+    message.copy_into_slice(&mut bytes);
+
+    let mut expected = std::vec::Vec::new();
+    expected.extend_from_slice(b"berth guardian v1");
+    expected.extend_from_slice(&network);
+    // An address as XDR: the kind (18, an address), the sort (1, a
+    // contract), and the 32 bytes of its id.
+    expected.extend_from_slice(&[0, 0, 0, 18, 0, 0, 0, 1]);
+    expected.extend((1u8..=32).collect::<std::vec::Vec<u8>>());
+    expected.push(1);
+    expected.extend_from_slice(&[0, 0, 0, 0]);
+    expected.extend_from_slice(&[0xab; 32]);
+    assert_eq!(bytes, expected);
+    assert_eq!(bytes.len(), 126);
 }

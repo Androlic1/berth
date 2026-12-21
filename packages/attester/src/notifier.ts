@@ -101,6 +101,8 @@ export const EVENT_TYPES = [
   'subscribed',
   'subscription_charged',
   'subscription_cancelled',
+  'guardian_changed',
+  'recovery_started',
 ];
 
 export const DEFAULT_TYPES = [

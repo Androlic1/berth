@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Keypair } from '@stellar/stellar-sdk';
@@ -17,6 +17,15 @@ import {
   uploadWasm,
   scanDeposits,
   BerthError,
+  GuardianAction,
+  GuardianSignatureError,
+  WrongSignerError,
+  guardianKey,
+  guardianKeyHash,
+  latestLedger,
+  recoverPayload,
+  signGuardianMessage,
+  upgradePayload,
 } from '@berth/sdk';
 import { UsageError, type Context } from './context.js';
 import type { DemoRecord, Does } from './verify.js';
@@ -46,7 +55,15 @@ export async function demo(c: Context): Promise<void> {
   };
 
   step('Keys');
-  const names = ['admin', 'attester-a', 'attester-b', 'merchant', 'customer', 'partner'] as const;
+  const names = [
+    'admin',
+    'attester-a',
+    'attester-b',
+    'merchant',
+    'customer',
+    'partner',
+    'new-admin',
+  ] as const;
   const keys = {} as Record<(typeof names)[number], Keypair>;
   for (const name of names) {
     keys[name] = c.hasKey(`demo-${name}`) ? c.loadKey(`demo-${name}`) : c.newKey(`demo-${name}`);
@@ -320,6 +337,68 @@ export async function demo(c: Context): Promise<void> {
   shown('Withdrawal', withdrawn.hash, { kind: 'call', fn: 'withdraw' });
   say(`left in the account: ${xlmOf(await berth.balance(account, xlm))}`);
 
+  const hashOf = (name: string) =>
+    createHash('sha256')
+      .update(readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'wasm', name)))
+      .digest('hex');
+
+  step('A guardian key: the admin key is stolen, and the code still cannot be replaced');
+  // A second key of a kind no quantum computer is known to break (ML-DSA-65).
+  // It needs no account: it signs a short message, and anyone can send it.
+  const guardian = existsSync(c.guardianFile('demo-guardian'))
+    ? c.loadGuardian('demo-guardian')
+    : c.newGuardian('demo-guardian');
+  // Two ledgers so that the demo does not wait; a real one would wait a day or more.
+  const delay = 2;
+  const guarded = await berth.as(keys.admin).setGuardian(guardian.publicKey, delay);
+  shown('The guardian key is set', guarded.hash, { kind: 'call', fn: 'set_guardian' });
+  say(`guardian key ${guardianKeyHash(guardian.publicKey)}`);
+  // The thief has the admin key and wants its own code in.
+  const thief = berth.as(keys.admin);
+  const otherCode = hashOf('berth_drop.wasm');
+  try {
+    await thief.upgrade(otherCode);
+  } catch (error) {
+    if (!(error instanceof BerthError)) throw error;
+    say(`the admin key alone tries to replace the code: refused, ${error.errorName}`);
+  }
+  try {
+    const forged = signGuardianMessage(
+      guardianKey().seed,
+      await berth.guardianMessage(GuardianAction.Upgrade, upgradePayload(otherCode)),
+    );
+    await thief.upgrade(otherCode, forged);
+  } catch (error) {
+    if (!(error instanceof GuardianSignatureError)) throw error;
+    say('with a signature by a key of its own: refused, the signature does not verify');
+  }
+  // The owner takes the contract back: the guardian signs for a new admin,
+  // and a bystander sends it. The stolen key cannot stop it.
+  const newAdmin = keys['new-admin'].publicKey();
+  const bystander = berth.as(keys.partner);
+  const started = await bystander.startRecovery(
+    newAdmin,
+    signGuardianMessage(
+      guardian.seed,
+      await berth.guardianMessage(GuardianAction.Recover, recoverPayload(newAdmin)),
+    ),
+  );
+  shown('The guardian starts a recovery', started.hash, { kind: 'call', fn: 'start_recovery' });
+  say(`the guardian names a new admin; it can take over from ledger ${started.value}`);
+  for (let tries = 0; (await latestLedger(network)) < started.value; tries += 1) {
+    if (tries > 60) throw new Error('the network stopped closing ledgers');
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+  }
+  const finished = await bystander.finishRecovery();
+  shown('The recovery is finished', finished.hash, { kind: 'call', fn: 'finish_recovery' });
+  say(`admin is now ${await berth.admin()}`);
+  try {
+    await thief.setPaused(true);
+  } catch (error) {
+    if (!(error instanceof WrongSignerError)) throw error;
+    say('the stolen key is refused from here on');
+  }
+
   step('Audit: the books against the ledger, using no key');
   const report = await audit({ berth, tokens: [xlm] });
   const book = report.books[0]!;
@@ -331,10 +410,6 @@ export async function demo(c: Context): Promise<void> {
   say(report.ok ? 'OK: nothing contradicts the ledger' : 'FAILED');
   if (!report.ok) process.exitCode = 2;
 
-  const hashOf = (name: string) =>
-    createHash('sha256')
-      .update(readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'wasm', name)))
-      .digest('hex');
   record.expect.push(
     {
       check: 'invoice',
@@ -386,6 +461,13 @@ export async function demo(c: Context): Promise<void> {
       chargedTotal: (price * 2n).toString(),
       says: 'the biller ran four times over two periods and charged each period once',
     },
+    {
+      check: 'guardian',
+      keyHash: guardianKeyHash(guardian.publicKey),
+      delayLedgers: delay,
+      admin: newAdmin,
+      says: 'the guardian moved the admin role to a new key after the first one was treated as stolen',
+    },
   );
   const written: DemoRecord = {
     network: network.name,
@@ -406,4 +488,5 @@ export async function demo(c: Context): Promise<void> {
   say(`  npm run berth -- account show ${account}`);
   say(`  npm run berth -- rule show ${account}`);
   say(`  npm run berth -- subscription show ${customerAccount} ${number}`);
+  say(`  npm run berth -- guardian show`);
 }
