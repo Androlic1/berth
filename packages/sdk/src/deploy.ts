@@ -13,6 +13,7 @@ import { Client, type Config } from './bindings.js';
 import { rethrow } from './errors.js';
 import { HOUSE_ACCOUNT } from './ids.js';
 import { allowsHttp, rpcServer, type Network } from './networks.js';
+import { pricedAgain } from './priced.js';
 
 /** Settings that suit a single operator: one attester, instant credit. */
 export const DEFAULT_CONFIG: Config = {
@@ -85,7 +86,7 @@ export async function uploadWasm(options: {
     .addOperation(Operation.uploadContractWasm({ wasm: Buffer.from(options.wasm) }))
     .setTimeout(120)
     .build();
-  const prepared = await server.prepareTransaction(tx);
+  const prepared = await pricedAgain(server, tx);
   prepared.sign(deployer);
   const sent = await server.sendTransaction(prepared);
   if (sent.status === 'ERROR') {

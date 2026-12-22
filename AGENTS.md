@@ -155,7 +155,7 @@ example http://localhost:5173/#/audit/ followed by the contract id from the READ
 ## Tests
 
 ```
-npm test             # SDK, attester, audit, biller, command line, plan links, button tag: 224 tests, no network
+npm test             # SDK, attester, audit, biller, command line, plan links, button tag: 225 tests, no network
 cargo test           # contract: 92 tests, about a minute
 ```
 

@@ -11,6 +11,7 @@ import {
   type Transaction,
 } from '@stellar/stellar-sdk';
 import { rpcServer, type Network } from './networks.js';
+import { pricedAgain } from './priced.js';
 
 /**
  * Helpers for classic Stellar assets (a code and an issuer, such as a
@@ -196,7 +197,7 @@ export async function ensureAssetContract(options: {
       .addOperation(assetContractOperation(asset))
       .setTimeout(120)
       .build();
-    const prepared = await server.prepareTransaction(tx);
+    const prepared = await pricedAgain(server, tx);
     prepared.sign(source);
     return { contractId, hash: await submit(server, prepared, 'asset contract deployment') };
   } catch (error) {

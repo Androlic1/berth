@@ -466,6 +466,22 @@ test('a call the network is too busy to take is sent again a moment later', asyn
   assert.equal(sent(), 2);
 });
 
+test('a call the server is too busy to price is priced again, and sent once', async () => {
+  const { berth, sent } = berthSending(['SUCCESS']);
+  const client = (berth as unknown as { client: Record<string, () => Promise<unknown>> }).client;
+  const priced = client.open_account!;
+  let asked = 0;
+  client.open_account = async () => {
+    asked += 1;
+    // What the RPC server answers when its queue for simulations is full: a JSON-RPC error, not an Error.
+    if (asked <= 2) throw { code: -32603, message: 'preflight queue full; retry later' };
+    return priced();
+  };
+  assert.deepEqual(await berth.openAccount(), { value: 7n, hash: 'tx1' });
+  assert.equal(asked, 3);
+  assert.equal(sent(), 1);
+});
+
 test('a call refused because the same key sent something else first is built and sent again', async () => {
   const { berth, sent } = berthSending([BAD_SEQ, 'SUCCESS']);
   assert.deepEqual(await berth.openAccount(), { value: 7n, hash: 'tx2' });

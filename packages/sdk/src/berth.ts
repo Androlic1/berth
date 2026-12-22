@@ -818,9 +818,22 @@ export class Berth {
   ): Promise<Sent<Unwrapped<T>>> {
     this.me();
     let busy = 0;
+    let unpriced = 0;
     for (let attempt = 1; ; attempt += 1) {
       try {
-        const assembled = await make();
+        let assembled: AssembledTransaction<T>;
+        try {
+          assembled = await make();
+        } catch (error) {
+          // The server was too busy to price the call ("preflight queue
+          // full"). Nothing is signed yet, so it is simply asked again.
+          if (isServerAnswer(error) && (unpriced += 1) <= BUSY_ATTEMPTS) {
+            await pause(1000 * unpriced);
+            attempt -= 1;
+            continue;
+          }
+          throw error;
+        }
         if (this.maxFee !== undefined) {
           // What the transaction offers to pay: the network's charge for what
           // the call reads, writes and keeps, as the simulation priced it.

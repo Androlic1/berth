@@ -733,7 +733,7 @@ scripts             bindings generation, load test, billing test, browser tests,
 
 ```
 cargo test          92 contract tests, including a randomised solvency invariant
-npm test            224 tests of the SDK, the attester, the audit, the notifier, the biller, the command line, plan links and the button's tag
+npm test            225 tests of the SDK, the attester, the audit, the notifier, the biller, the command line, plan links and the button's tag
 npm run demo        the whole flow against testnet
 npm run verify      what this README says about the reference deployment, against the network
 npm run billing:test  billing against testnet: the race for a period, short accounts, notices; five minutes
