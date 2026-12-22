@@ -53,7 +53,7 @@ export interface Wallet {
   sign(network: Network, address: string, xdr: string, giveUp?: AbortSignal): Promise<string>;
 }
 
-export type WalletId = 'freighter' | 'xbull' | 'albedo';
+export type WalletId = 'varial' | 'xbull' | 'albedo';
 
 /** Wallets answer a refusal in their own shapes; this finds the sentence in any of them. */
 function reason(error: unknown, fallback: string): Error {
@@ -129,12 +129,12 @@ function soon<T>(work: Promise<T>, ms: number): Promise<T | undefined> {
 const closedText = (name: string) =>
   `${name}'s window was closed before it answered, so nothing was done. Press the button again to retry.`;
 
-const freighter: Wallet = {
-  id: 'freighter',
-  name: 'Freighter',
+const varial: Wallet = {
+  id: 'varial',
+  name: 'Varial',
   kind: 'extension',
-  needs: 'browser extension, now called Varial',
-  url: 'https://www.freighter.app/',
+  needs: 'browser extension',
+  url: 'https://varialwallet.com/',
   muxed: true,
   async available() {
     try {
@@ -146,12 +146,12 @@ const freighter: Wallet = {
   async connect(network) {
     const access = await requestAccess();
     if (access.error || !access.address) {
-      throw new Error(access.error?.message ?? 'Freighter did not share an address.');
+      throw new Error(access.error?.message ?? 'Varial did not share an address.');
     }
     const details = await getNetworkDetails();
     if (details.error) throw new Error(details.error.message);
     if (details.networkPassphrase !== network.networkPassphrase) {
-      throw new Error(`Freighter is on ${details.network}. Switch it to ${network.name} and try again.`);
+      throw new Error(`Varial is on ${details.network}. Switch it to ${network.name} and try again.`);
     }
     return access.address;
   },
@@ -169,11 +169,11 @@ const freighter: Wallet = {
         details.networkPassphrase &&
         details.networkPassphrase !== network.networkPassphrase
       ) {
-        throw new Error(`Freighter is on ${details.network}. Switch it to ${network.name} and try again.`);
+        throw new Error(`Varial is on ${details.network}. Switch it to ${network.name} and try again.`);
       }
       if (!active.error && active.address && active.address !== address) {
         throw new Error(
-          `Freighter's active account is now ${active.address.slice(0, 5)}…${active.address.slice(-4)}, not the one connected here. Switch back in the wallet, or connect again to use the other account.`,
+          `Varial's active account is now ${active.address.slice(0, 5)}…${active.address.slice(-4)}, not the one connected here. Switch back in the wallet, or connect again to use the other account.`,
         );
       }
     }
@@ -182,10 +182,10 @@ const freighter: Wallet = {
       const said = signed.error?.message ?? '';
       if (/reject|declin|denied|cancel/i.test(said)) {
         throw new Error(
-          'You declined the request in Freighter, so nothing was signed or sent. Press the button to try again.',
+          'You declined the request in Varial, so nothing was signed or sent. Press the button to try again.',
         );
       }
-      throw new Error(said || 'Freighter did not sign the transaction.');
+      throw new Error(said || 'Varial did not sign the transaction.');
     }
     return signed.signedTxXdr;
   },
@@ -196,7 +196,7 @@ const xbull: Wallet = {
   name: 'xBull',
   kind: 'web',
   needs: 'extension or web wallet, opens in a window',
-  url: 'https://xbull.app/',
+  url: 'https://wallet.xbull.app/',
   muxed: false,
   available: () => Promise.resolve(true),
   async connect(_network, giveUp) {
@@ -261,7 +261,7 @@ const albedoWallet: Wallet = {
 };
 
 /** In the order the page offers them. */
-export const WALLETS: readonly Wallet[] = [freighter, xbull, albedoWallet];
+export const WALLETS: readonly Wallet[] = [varial, xbull, albedoWallet];
 
 /** The wallets this browser can use now. */
 export async function usableWallets(): Promise<Wallet[]> {

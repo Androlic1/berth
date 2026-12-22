@@ -11,7 +11,7 @@ import { ANSWER_TIME, WALLETS, callWithWallet, connectWallet, usableWallets, typ
  * browser. Both make the same calls, built the same way.
  */
 export interface Signer {
-  /** What the page calls it, e.g. `Freighter`. */
+  /** What the page calls it, e.g. `Varial`. */
   name: string;
   address: string;
   /** True for a wallet, which shows each call to a person and waits for an answer. */

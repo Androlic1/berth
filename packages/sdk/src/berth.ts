@@ -1217,7 +1217,7 @@ function unwrap<T>(result: T): Unwrapped<T> {
  * Builds the transfer any wallet makes to pay a deposit address: one call
  * to the token's `transfer`, simulated and ready to sign. Nothing in it
  * knows about Berth. Returns the transaction as base64 XDR, for a wallet
- * that holds the key (Freighter, a hardware signer) to sign.
+ * that holds the key (Varial, a hardware signer) to sign.
  */
 export async function buildPayment(options: {
   network: Network;

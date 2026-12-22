@@ -17,6 +17,21 @@ const wallet = async () => {
   return m ? { xlm: Number(m[1].replace(/,/g, '')), usdc: Number(m[2].replace(/,/g, '')), shown } : { shown };
 };
 const card = () => page.locator('.shop-order');
+// What the wallet lost is the price and the network's fees. The fees move with the network (testnet's
+// charge for storage rises steeply once it holds more than its target), so they are read from the ledger
+// and taken off: what is left has to be the price, once.
+const HORIZON = 'https://horizon-testnet.stellar.org';
+const ledgerNow = async () =>
+  (await (await fetch(`${HORIZON}/ledgers?order=desc&limit=1`)).json())._embedded.records[0].sequence;
+const sourceOf = async (hash) =>
+  (await (await fetch(`${HORIZON}/transactions/${hash}`)).json()).source_account;
+const feesSince = async (address, ledger) => {
+  const found = await (await fetch(`${HORIZON}/accounts/${address}/transactions?order=desc&limit=50`)).json();
+  return found._embedded.records
+    .filter((tx) => tx.ledger > ledger && tx.source_account === address)
+    .reduce((sum, tx) => sum + Number(tx.fee_charged), 0);
+};
+const near = (a, b) => Math.abs(a - b) < 0.00001;
 const waitPaid = async (seconds = 90) => {
   await card()
     .locator('[data-action="shop-download"]')
@@ -36,6 +51,7 @@ try {
   await page.locator('.shop-product').first().waitFor({ timeout: 180_000 });
   check((await page.locator('.shop-product').count()) === 3, 'the shop opens with three products');
   const start = await waitWallet((w) => w.xlm > 0);
+  const startLedger = await ledgerNow();
   check(start.usdc === 1000 && start.xlm > 9990, `the demo wallet: ${start.shown}`);
 
   // 1. An order in XLM, paid from the demo wallet through the drop address.
@@ -51,9 +67,14 @@ try {
   await waitPaid();
   check(/paid in full/.test(await text(card())), 'paid in full after one click');
   const after1 = await waitWallet((w) => w.xlm < start.xlm - 1.9);
+  const paidLink = await card().locator('a[href*="/tx/"]').first().getAttribute('href');
+  const walletAddress = await sourceOf(paidLink.match(/[0-9a-f]{64}/)[0]);
+  await page.waitForTimeout(6000);
+  const fees1 = (await feesSince(walletAddress, startLedger)) / 1e7;
+  const left1 = (await waitWallet((w) => near(start.xlm - w.xlm - fees1, 2), 15)).xlm;
   check(
-    start.xlm - after1.xlm >= 2 && start.xlm - after1.xlm < 3,
-    `the wallet paid 2 XLM and fees (the first payment also makes the order’s drop address): ${after1.shown}`,
+    near(start.xlm - left1 - fees1, 2),
+    `the wallet paid 2 XLM and ${fees1} XLM in network fees: ${start.shown} → ${left1}`,
   );
   const [download] = await Promise.all([
     page.waitForEvent('download'),
@@ -116,6 +137,7 @@ try {
 
   // 4. Two quick clicks pay once.
   const before4 = await waitWallet((w) => w.xlm !== undefined);
+  const ledger4 = await ledgerNow();
   await page.locator('[data-action="buy-tide"]').click();
   await card().getByText('Order #1-4').waitFor({ timeout: 60_000 });
   await card().getByText('waiting for payment').waitFor({ timeout: 30_000 });
@@ -123,9 +145,10 @@ try {
   await waitPaid();
   await page.waitForTimeout(12_000);
   const after4 = await waitWallet((w) => w.xlm < before4.xlm - 1.9);
+  const fees4 = (await feesSince(walletAddress, ledger4)) / 1e7;
   check(
-    before4.xlm - after4.xlm >= 2 && before4.xlm - after4.xlm < 2.5,
-    `two quick clicks paid once: ${before4.shown} → ${after4.shown}`,
+    near(before4.xlm - after4.xlm - fees4, 2),
+    `two quick clicks paid once: 2 XLM and ${fees4} XLM in network fees, ${before4.shown} → ${after4.shown}`,
   );
 
   // 5. The list of orders, and a reload.

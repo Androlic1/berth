@@ -70,11 +70,12 @@ What Berth does not do, where it needs trust, and what was measured. The README 
   moment are one transaction and the money moves once. A key per program is still the better setup.
 - Wallets on the payment page. The page builds the transaction and the wallet only signs it, so what a wallet
   can pay depends on what it can read. Tried on testnet on 19 December 2026:
-  - Freighter (the extension, now called Varial) pays a `W...` address: transaction
-    `9372eefb210e3ade621d6e873e48f0b37811683a9aec73942cd3af89104481c7`. The page talks to it through
-    `@stellar/varial-sdk`, which took the place of `@stellar/freighter-api` after that payment was made; the two
-    send the extension the same messages, and the newer one was not tried with the extension itself. Before asking for a signature the wallet once showed a warning about the fee that did not apply.
-    That payment was made before the page offered a choice of wallets; Freighter was not tried again since.
+  - Varial 5.54.0 (the browser extension) pays a `W...` address, tried on 21 December 2026: transaction
+    `ab5b71b9572abbc4c5de99ceeb26c209f7bddff3a255e693903a0024d33060ee`. A request declined in the wallet, a
+    wallet window closed without an answer, a reload while the payment was on its way and a wallet set to the
+    public network were tried as well, and each ended as the page says it should. Since then the page also asks
+    the wallet for its active account and network right before a signature and words a declined request
+    itself; those two were tried with a stand-in for the extension, not with the extension.
   - Albedo 1.3.0 pays a `W...` address (`1b8d9a59e66cc6b41ee1085cf78dd84cb7512631ec753848196147a604d0aa68`) and
     a drop address, and collects (`fa60f4635d15b395d437282ef0a8953c6fb23972aaeba2535bda2f01c23ceafb`,
     `0a82745b94ac58dda8aa548d1ff98003f5181381d65020c2bf1dbc27f07d065f`). In its own preview it shows a `W...`
@@ -156,7 +157,7 @@ What Berth does not do, where it needs trust, and what was measured. The README 
 - Wallets on the subscribe and account pages. The calls are ordinary contract calls with no `W...` address in
   them, so a wallet that signs contract calls can make them. Tried on testnet on 20 December 2026 with Albedo
   1.3.0: opening an account, a deposit, subscribing, ending the subscription and taking the money out, each
-  shown by the wallet with the function it calls. Freighter and xBull were not tried on these two pages.
+  shown by the wallet with the function it calls. Tried again on 21 December 2026 with Varial 5.54.0: an account, a deposit and the limit (`c8caa4e372d8e8df1a8ef6c9e6408454edf0beec99efd0f5f80f4ef1b6fabb9d`), ending the subscription, and taking the money out (`6980a55e27c7fbf159fd6b9f8734f51aaec739db4a6988d971c8d24485aeef3f`). xBull was not tried on these two pages.
 - Cost. Creating something costs far more than using it, because the network charges rent for every new
   entry and the contract pays for 30 to 60 days of it at once: on testnet on 21 December 2026, about 0.18 XLM to
   open an account, 0.35 to create an invoice and 0.44 to sign a subscription limit, against about 0.001 for a
@@ -164,7 +165,11 @@ What Berth does not do, where it needs trust, and what was measured. The README 
   An invoice that lives for an hour pays for the same weeks of storage as one that is kept. A shorter first
   lifetime for invoices would make them cheaper and is not done: an entry that outlives its paid time is
   archived, and the audit and the receipts read invoices long after they are paid. Mainnet's rates are its
-  own; nothing here was measured there.
+  own; nothing here was measured there. The price of storage itself moves: the network raises it steeply once it
+  holds more contract data than its target. Testnet passed its target of 7 GB on 22 December 2026, and the
+  same account opening then cost 5.48 XLM where it had cost 0.18 the evening before; the fees in the README are
+  from before that. A merchant who opens accounts for customers carries that risk on any network, and the
+  contract does nothing to soften it: it always pays for the full 30 to 60 days at once.
 - The guardian key. It guards two things: replacing the code, and replacing or removing itself. Pausing,
   settings, the attester list, rejecting a claim and handing the role over stay with the admin key alone, so a
   thief with the admin key can still pause the contract or name its own attesters until the guardian has put a

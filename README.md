@@ -61,8 +61,16 @@ transactions is in the list under [On testnet](#on-testnet) with a link to the e
 
 <!-- costs:end -->
 
-Four things to read with them. The fees are testnet's on the day they were measured; mainnet charges by the same
-rules at rates its validators set, so take them as the size of the thing and not as a quote. The first time
+Five things to read with them. The fees are testnet's when they were measured, in the evening of 21 December
+2026 (UTC), and most of each is the network's price for storage, which is not fixed: it follows how much contract
+data the network holds against a target, gently below the target and steeply above it. That evening testnet was
+just under its target of 7 GB. The next morning it was over it, and opening an account on the same deployment
+cost 5.48 XLM, thirty times the table's figure (transaction
+`a36350e04b8990a69e627ad2bc0218f34d510794f05c6f562eaa21f65df38ab4`); whoever runs the demos while that lasts will
+see fees like that, paid in test XLM from the faucet. Mainnet's numbers are its own: read the same day, it held
+1.63 GB against a target of 3 GB, so by the same rule its price for storage was below what testnet charged when
+the table was measured. Nothing here was measured on mainnet, so take the table as the size of the thing on a
+network under its target and not as a quote. The first time
 costs more than every time after, and both are shown: the first call of a kind on a new deployment, the first
 payment to an address and the first collection from a drop address each set something up on the ledger. That
 matters most for drop addresses: every invoice has a drop address of its own, so a payer who uses it meets the
@@ -129,7 +137,7 @@ opens: how many accounts it has, what it holds and what it owes. Three things to
   its own keys and deploys its own copy of the contract. Every order is an exact invoice with an address of its
   own; "Pay from the demo wallet" sends a plain transfer to the order's drop address and the contract credits it
   with no attester; the page hands over the download when the ledger says the order is paid. The same order can
-  be paid from Freighter, xBull or Albedo, or by scanning a QR code.
+  be paid from Varial, xBull or Albedo, or by scanning a QR code.
 - **Start the sandbox** and play merchant, customer, partner, attester and operator. A list of things to try is
   on the right. Under Subscriptions the merchant sets a plan and runs the biller, and the panel gives the link a
   customer with a wallet of their own would open.
@@ -191,8 +199,8 @@ Everything in this table runs on testnet today. The middle column is the command
 | A stolen admin key cannot replace the code, and a lost one is replaced by the guardian key                    | `npm run demo`, its last step but one; `cargo test guardian`    | 4 minutes  |
 
 Not finished, and not claimed: the contract has not been audited and is not on mainnet; attesters are a program
-anyone can run, not a network that exists today; on the subscribe and account pages only one wallet (Albedo) has
-been tried. [docs/LIMITS.md](docs/LIMITS.md) lists every limit that is known.
+anyone can run, not a network that exists today; on the subscribe and account pages two wallets (Varial and Albedo) have
+been tried, and xBull has not. [docs/LIMITS.md](docs/LIMITS.md) lists every limit that is known.
 
 ## On testnet
 
@@ -339,7 +347,7 @@ copied from the sandbox:
 https://<the site>/#/subscribe/<the merchant's W address>?price=5&every=2592000&token=C...&name=Pro
 ```
 
-The page shows the plan and the exact terms, and the customer's wallet (Freighter, xBull or Albedo) signs up to
+The page shows the plan and the exact terms, and the customer's wallet (Varial, xBull or Albedo) signs up to
 three calls: open an account in the contract, put money in it, and agree to "at most 5 USDC every 30 days". The
 page sends nothing the customer did not sign and holds no key. Afterwards `#/account/<the customer's W address>`
 is the customer's own page: balances, every subscription with what was charged and when, a button that ends
@@ -625,7 +633,7 @@ const xdr = await buildCall(
     periodSeconds: 2592000,
   },
 );
-const signed = await wallet.signTransaction(xdr); // Freighter, xBull, Albedo...
+const signed = await wallet.signTransaction(xdr); // Varial, xBull, Albedo...
 await submitSigned(TESTNET, signed);
 ```
 
