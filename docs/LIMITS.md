@@ -75,7 +75,15 @@ What Berth does not do, where it needs trust, and what was measured. The README 
     wallet window closed without an answer, a reload while the payment was on its way and a wallet set to the
     public network were tried as well, and each ended as the page says it should. Since then the page also asks
     the wallet for its active account and network right before a signature and words a declined request
-    itself; those two were tried with a stand-in for the extension, not with the extension.
+    itself. Those were tried with the extension on 22 December 2026: a declined request, another account made
+    active in the wallet, the wallet set to the public network, and then the payment
+    (`26080cf8a645a5250266119c542622b02d3229ae3c9a5f4512783549affa7d63`). One thing the extension does by
+    itself: the page's sentence about a changed account appears only when the other account is also allowed
+    for the site. When it is not, the extension tells the page nothing about it and offers the signature with
+    the account that was connected, which is the right account. And one thing that is the wallet's and not the
+    page's: the extension reads balances from its maker's service, and that day the service did not know an
+    account for at least half an hour after the faucet had funded it, so the extension refused to sign for it
+    ("insufficient funds for fee") while the ledger showed 10,000 XLM. An account the service knew signed at once.
   - Albedo 1.3.0 pays a `W...` address (`1b8d9a59e66cc6b41ee1085cf78dd84cb7512631ec753848196147a604d0aa68`) and
     a drop address, and collects (`fa60f4635d15b395d437282ef0a8953c6fb23972aaeba2535bda2f01c23ceafb`,
     `0a82745b94ac58dda8aa548d1ff98003f5181381d65020c2bf1dbc27f07d065f`). In its own preview it shows a `W...`
@@ -84,7 +92,9 @@ What Berth does not do, where it needs trust, and what was measured. The README 
     and stops at the new address type. It pays a drop address, which is an ordinary contract address, and
     collects (`f6ea15e52f9025d481254932b69bc646139f70805b7dfc378ea2122444481c5c`,
     `692c4df87a2d17e252eb1262027cb32c8b5961ef839a06eaec0cca37b549e148`). The page moves xBull to the drop
-    address by itself and says why. That is one more use of a drop address: it works with a wallet that has not
+    address by itself and says why. Tried again on 22 December 2026, with a request declined in xBull first
+    (`1e8a29c0ebae46664d08143ea049e05f01d277d9d5b7eb8d4246a0b82cd24eb7`,
+    `b279e023064a005985e0c8fa34d154c852d575ed2c34cd6e7ee9799d274e1a4c`). That is one more use of a drop address: it works with a wallet that has not
     caught up with muxed contract addresses.
   - Albedo and xBull sign in a window of their own, which a browser opens only straight after a click. So with
     them the payer collects a drop payment with a second click. A blocked window is reported as such, and so

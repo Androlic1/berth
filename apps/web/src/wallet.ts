@@ -218,7 +218,13 @@ const xbull: Wallet = {
         giveUp,
       );
     } catch (error) {
-      throw reason(error, 'xBull did not sign the transaction.');
+      const why = reason(error, 'xBull did not sign the transaction.');
+      if (/reject|declin|denied|cancel/i.test(why.message)) {
+        throw new Error(
+          'You declined the request in xBull, so nothing was signed or sent. Press the button to try again.',
+        );
+      }
+      throw why;
     } finally {
       bridge.closeConnections();
     }

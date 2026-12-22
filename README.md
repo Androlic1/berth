@@ -731,7 +731,7 @@ ledger; now it simulates and sends it again.
 The contract has not been audited and is not deployed on mainnet. Attesters at the threshold can misdirect a
 deposit that is not credited yet (never create money), which is why drop addresses and direct deposits exist.
 The public RPC keeps a week of events, and the audit can only check what it can still read. A biller charges
-about twelve subscriptions a minute per key. The subscribe and account pages were tried with one wallet, Albedo.
+about twelve subscriptions a minute per key. The subscribe and account pages were tried with two wallets, Varial and Albedo.
 The demo shop keeps the merchant's test key in the browser, which a real shop would never do;
 `examples/shop` shows the same shop with a server.
 
