@@ -72,6 +72,39 @@ export class NotSentError extends Error {
 }
 
 /**
+ * A call was prepared and not sent, because the network would charge more
+ * for it than the limit the caller set (`maxFee`). Nothing changed. The
+ * network's price for storage moves with how much it holds, so the same
+ * call can cost many times more on one day than on the day before; this is
+ * how a program that pays for calls on its own keeps that from emptying
+ * its key.
+ */
+export class FeeTooHighError extends NotSentError {
+  constructor(
+    /** What the transaction would pay at most, in stroops (ten-millionths of an XLM). */
+    readonly fee: bigint,
+    /** The limit that was set, in stroops. */
+    readonly maxFee: bigint,
+  ) {
+    super(
+      maxFee === MOST_ANY_TRANSACTION_PAYS
+        ? `the network asks ${xlm(fee)} XLM for this call, more than one transaction can pay at all (${xlm(maxFee)} XLM). Nothing was sent`
+        : `the network fee for this call is ${xlm(fee)} XLM, above the limit of ${xlm(maxFee)} XLM set for it. Nothing was sent`,
+    );
+    this.name = 'FeeTooHighError';
+  }
+}
+
+/** The fee field of a transaction is 32 bits of stroops: no transaction can offer more. */
+export const MOST_ANY_TRANSACTION_PAYS = 4_294_967_295n;
+
+const xlm = (stroops: bigint) => {
+  const whole = stroops / 10_000_000n;
+  const rest = (stroops % 10_000_000n).toString().padStart(7, '0').replace(/0+$/, '');
+  return rest ? `${whole}.${rest}` : whole.toString();
+};
+
+/**
  * A transaction was sent and what became of it could not be read, for as
  * long as it could still be applied and two minutes more. It may have been
  * applied. Look the hash up before making the call again.
@@ -176,6 +209,9 @@ export function rethrow(error: unknown): never {
   if (/requires signatures from/.test(text)) {
     throw new WrongSignerError(text.match(/\b[GC][A-Z2-7]{55}\b/g) ?? ['another address']);
   }
+  // A call priced above what a transaction can offer cannot be built; said as the fee it is.
+  const beyond = /exceeds the maximum uint32 value \(4294967295\)\. Got (\d+)/.exec(text);
+  if (beyond) throw new FeeTooHighError(BigInt(beyond[1]!), MOST_ANY_TRANSACTION_PAYS);
   // Whatever is thrown on from here is an Error with a sentence in it.
   throw error instanceof Error ? error : new Error(text);
 }

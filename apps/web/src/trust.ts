@@ -85,6 +85,33 @@ export async function heldToKnownCode(built: string, contractId: string): Promis
   }
 }
 
+/**
+ * Builds a transaction for a wallet, and when that fails looks at the
+ * contract's code before saying why. A contract that was changed can make
+ * the build itself fail (a call it no longer has, a price no transaction can
+ * pay), and then there is no transaction for `heldToKnownCode` to refuse:
+ * the visitor is told about the code, which is the reason that matters.
+ */
+export async function builtOnKnownCode<T>(contractId: string, build: () => Promise<T>): Promise<T> {
+  try {
+    return await build();
+  } catch (error) {
+    let theirs: string | undefined;
+    let mine: Awaited<ReturnType<typeof ownCode>>;
+    try {
+      [mine, theirs] = await Promise.all([ownCode(), contractCodeHash(NETWORK, contractId)]);
+    } catch {
+      throw error;
+    }
+    if (!theirs || theirs === mine.berth) throw error;
+    verdicts.delete(contractId);
+    for (const watcher of watchers) watcher();
+    throw new Error(
+      `This would run contract code this site does not know (${theirs.slice(0, 8)}…): the contract or the token may have been changed since the page checked it. Nothing was signed and nothing was sent`,
+    );
+  }
+}
+
 /** The same for a page: undefined while it is being read, asked again when the read fails. */
 export function useRunsBerth(contractId: string): boolean | undefined {
   const [verdict, setVerdict] = useState<boolean | undefined>(() => verdicts.get(contractId));

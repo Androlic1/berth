@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>A sample shop page with the Berth button</title>
+    <style>
+      body {
+        margin: 0;
+        font:
+          16px/1.55 Georgia,
+          'Times New Roman',
+          serif;
+        color: #1d1d1f;
+        background: #faf7f2;
+      }
+      main {
+        max-width: 640px;
+        margin: 0 auto;
+        padding: 56px 24px;
+      }
+      h1 {
+        font-size: 30px;
+        margin: 0 0 8px;
+      }
+      .card {
+        margin: 28px 0;
+        padding: 24px;
+        border: 1px solid #e3ddd2;
+        border-radius: 14px;
+        background: #fff;
+      }
+      pre {
+        overflow: auto;
+        padding: 14px;
+        border-radius: 10px;
+        background: #f1ede6;
+        font:
+          13px/1.5 ui-monospace,
+          Menlo,
+          Consolas,
+          monospace;
+        white-space: pre-wrap;
+        word-break: break-all;
+      }
+      small {
+        color: #6b6258;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Harbour Tea Club</h1>
+      <p>
+        This is a stand-in for a merchant's own site: a plain page that has nothing to do with Berth, except
+        for one script tag. The button below is what that tag turns into.
+      </p>
+      <div class="card">
+        <strong id="plan-name">Monthly tea box</strong>
+        <p>A box of loose-leaf tea, charged once per period, up to the limit you sign and never more.</p>
+        <div id="slot"></div>
+      </div>
+      <p><small>The tag on this page:</small></p>
+      <pre id="tag"></pre>
+      <p>
+        <small
+          >The button is a link and nothing else. It holds no key and sends nothing; the page it opens reads
+          the plan from the link and the rest from the ledger. Testnet only.</small
+        >
+      </p>
+    </main>
+    <script>
+      // The plan comes from this page's address when the sandbox opens it, and
+      // is otherwise the merchant account of the reference deployment.
+      (function () {
+        var asked = new URLSearchParams(location.search);
+        var plan = {
+          to: asked.get('to') || 'WB375RUL2TJDECUFWPORQYXUPXYZKZ2URAAUCNBMP2VRNMSOWOKPOAAAAAAAAAAAAH4VE',
+          price: asked.get('price') || '5',
+          every: asked.get('every') || '2592000',
+          token: asked.get('token') || '',
+          name: asked.get('name') || 'Monthly tea box',
+        };
+        document.getElementById('plan-name').textContent = plan.name;
+        var tag = document.createElement('script');
+        tag.src = 'button.js';
+        tag.dataset.to = plan.to;
+        tag.dataset.price = plan.price;
+        tag.dataset.every = plan.every;
+        if (plan.token) tag.dataset.token = plan.token;
+        tag.dataset.name = plan.name;
+        document.getElementById('slot').appendChild(tag);
+        var text =
+          '<script src="' +
+          new URL('button.js', location.href).href +
+          '"\n        data-to="' +
+          plan.to +
+          '"\n        data-price="' +
+          plan.price +
+          '"\n        data-every="' +
+          plan.every +
+          '"' +
+          (plan.token ? '\n        data-token="' + plan.token + '"' : '') +
+          '\n        data-name="' +
+          plan.name.replace(/"/g, '&quot;') +
+          '"></' +
+          'script>';
+        document.getElementById('tag').textContent = text;
+      })();
+    </script>
+  </body>
+</html>

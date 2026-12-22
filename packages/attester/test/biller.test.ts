@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { nativeToScVal } from '@stellar/stellar-sdk';
 import {
   BerthError,
+  FeeTooHighError,
   NotSentError,
   OutcomeUnknownError,
   billingOf,
@@ -496,6 +497,33 @@ test('one subscription that fails does not stop the others, and is tried again n
   assert.equal(round.failed, 1);
   round = await b.round(NOW + MONTH * 1000 + 2000);
   assert.equal(ledger.world.charges.length, 6);
+});
+
+test('a charge the network prices above the limit is not sent, and the period is charged once the price is down', async () => {
+  const ledger = ledgerWith();
+  ledger.subscribe(7n);
+  const { biller: b, log, shop } = biller(ledger);
+  // What `Berth.bill` throws when `maxFee` is set and the call would cost more.
+  ledger.world.failNext = new FeeTooHighError(73_925_399n, 500_000n);
+  let round = await b.round(NOW);
+  assert.equal(round.failed, 1);
+  assert.equal(round.charged, 0);
+  assert.equal(ledger.world.charges.length, 0, 'nothing was taken');
+  assert.deepEqual(shop.types(), [], 'and the merchant is told nothing yet');
+  assert.ok(
+    log.some((line) =>
+      /^not sent 7\/1: the network fee for this call is 7\.3925399 XLM, above the limit of 0\.05 XLM/.test(
+        line,
+      ),
+    ),
+    log.join('\n'),
+  );
+  // The next round, with the price back down, charges the same period.
+  round = await b.round(NOW + 60_000);
+  assert.equal(round.charged, 1);
+  assert.equal(round.failed, 0);
+  assert.equal(ledger.world.charges.length, 1);
+  assert.deepEqual(shop.types(), ['billing.paid']);
 });
 
 test('a notice the merchant does not take is kept and delivered later, and billing goes on meanwhile', async () => {

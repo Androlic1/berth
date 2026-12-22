@@ -61,11 +61,53 @@ try {
   );
   await shot(page, 'live-paid');
 
+  // A subscription on the live contract: agreed to once, charged by the shop, an overcharge refused, ended.
+  const card = page.locator('[data-live-subscribe]');
+  const subscribed = Date.now();
+  await page.getByTestId('live-subscribe').click();
+  check(
+    await page.getByTestId('live-pay').isDisabled(),
+    'no payment can be started while the subscription runs',
+  );
+  check(
+    await seen(/1 XLM moved from your account to the shop’s/, 240_000),
+    'the shop charged 1 XLM under the subscription, signed by the shop alone',
+  );
+  check(
+    await seen(/refused by the contract \(LimitExceeded\): nothing was sent and nothing moved/, 120_000),
+    'a second charge in the same day is refused by the contract',
+  );
+  check(
+    await seen(/nothing more can be charged under it/, 120_000),
+    `the visitor ended it, ${Math.round((Date.now() - subscribed) / 1000)} s after the click`,
+  );
+  check((await card.locator('.step-done').count()) === 5, 'five steps done');
+  check(
+    (await card.locator('.step a').count()) === 4,
+    'four transactions linked: the shop’s account, the agreement, the charge, the end',
+  );
+  check(await balance('9 XLM', 30_000), 'the visitor’s account holds 9 XLM: exactly one charge was taken');
+  await shot(page, 'live-subscribed');
+
+  await page.getByTestId('live-subscribe').click();
+  check(
+    await balance('8 XLM', 300_000),
+    'a second subscription is a new one and is charged once: 8 XLM left',
+  );
+  await card
+    .locator('.step-done')
+    .nth(4)
+    .waitFor({ timeout: 60_000 })
+    .catch(() => {});
+  const links = await card.locator('.step a').count();
+  check(links === 3, `the shop’s account was not opened a second time: ${links} transactions linked`);
+
   await page.reload();
-  check(await balance('10 XLM', 30_000), 'after a reload the account and its balance are shown');
+  check(await balance('8 XLM', 30_000), 'after a reload the account and its balance are shown');
   const account = await page.getByRole('link', { name: 'Open its page' }).getAttribute('href');
   await page.goto(url + account);
-  check(await seen(/10 XLM/, 60_000), 'the public page of that account shows 10 XLM');
+  check(await seen(/8 XLM/, 60_000), 'the public page of that account shows 8 XLM');
+  check(await seen(/ended/i, 30_000), 'and its two subscriptions as ended');
 
   await page.goto(url);
   const audit = await page.getByRole('link', { name: 'Audit it yourself' }).getAttribute('href');

@@ -30,7 +30,7 @@ import {
   useCountdown,
   useTokenNames,
 } from '../ui';
-import { SignerSending } from '../signer';
+import { FeeNote, SignerSending } from '../signer';
 import { useRunsBerth } from '../trust';
 import { UNREADABLE, leftToPay, whyNot, type Due } from '../due';
 import { payingAlone, payingElsewhere, usePayingElsewhere, type Paying } from '../paying';
@@ -1009,6 +1009,7 @@ function AnswerClock({ name }: { name: string }) {
         : left > 0
           ? `${name} has ${clock(left)} left to answer this request. An answer after that is not sent: nothing is paid and you can start again.`
           : `The request to ${name} has expired. Nothing was paid.`}
+      {left > 0 && <FeeNote />}
     </span>
   );
 }

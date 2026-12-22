@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { billingOf, toUnits } from '@berth/sdk';
 import type { ViewProps } from '../App';
+import { buttonDemoLink, buttonTag, type ButtonPlan } from '../button';
 import { planLink } from '../plan';
 import { MERCHANT_ACCOUNT, XLM, type BillingSetup, type Sandbox, type Snapshot } from '../sandbox';
 import {
@@ -330,6 +331,17 @@ function Billing({ sandbox, snap }: { sandbox: Sandbox; snap: Snapshot }) {
           here charges them from then on.
         </p>
       )}
+      {price !== undefined && price > 0n && (
+        <PlanButton
+          plan={{
+            address: sandbox.berth.addressOf(MERCHANT_ACCOUNT),
+            price: setup.price.trim(),
+            period: setup.period,
+            token: setup.token,
+            name: 'Sandbox plan',
+          }}
+        />
+      )}
       {rows.length === 0 ? (
         <p className="hint">Nobody has subscribed to the merchant yet.</p>
       ) : (
@@ -494,5 +506,35 @@ function SubscriptionCard({ sandbox, snap, row }: ViewProps & { row: Row }) {
         </div>
       )}
     </Panel>
+  );
+}
+
+/** The script tag that puts a subscribe button for the plan on a page of the merchant's own. */
+function PlanButton({ plan }: { plan: ButtonPlan }) {
+  const site = new URL('.', location.href.split('#')[0]).href;
+  const tag = buttonTag(site, plan);
+  return (
+    <details className="plan-button" data-plan-button>
+      <summary>A subscribe button for your own site: one script tag</summary>
+      <p className="hint">
+        Paste this into any page. It becomes a button that opens the subscribe page for this plan. The button
+        is a link and nothing more: it holds no key, sends nothing and reads nothing from your page.
+      </p>
+      <pre className="plan-button-tag mono" data-button-tag>
+        {tag}
+      </pre>
+      <p className="hint">
+        <Copy text={tag} label="copy the tag" />{' '}
+        <a
+          className="link"
+          data-action="button-demo"
+          href={buttonDemoLink(site, plan)}
+          target="_blank"
+          rel="noreferrer"
+        >
+          see it on a sample shop page ↗
+        </a>
+      </p>
+    </details>
   );
 }

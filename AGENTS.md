@@ -99,6 +99,10 @@ npm run berth -- pay <the drop address> 3 --as demo-customer
 npm run berth -- collect 1 --as demo-partner    # any key may collect; the money goes to account 1
 ```
 
+Any command that sends takes `--max-fee <XLM>` (or `BERTH_MAX_FEE`): when the network would charge more than that
+for the call, nothing is sent and the command says what the fee was. Testnet's price for storage can be many
+times its usual; `npm run berth -- account open --as demo-partner --max-fee 0.01` shows the refusal.
+
 `notify` posts to whatever listens at that address; with nothing there it reports the notices as failed and keeps
 them for the next run.
 
@@ -126,7 +130,7 @@ makes its own keys and deploys its own contract.
 
 To check it without a person, `npm run web:e2e` drives the pages in a browser with Playwright, which is not a
 dependency of this repository (the first lines of `scripts/web-lib.mjs` have the command that installs it). It
-builds the site, then runs six scripts, each of which can be run alone once the site is built and prints
+builds the site, then runs seven scripts, each of which can be run alone once the site is built and prints
 `PASSED`:
 
 - `scripts/web-walkthrough.mjs`: the sandbox through the whole flow, in XLM and in its test USDC
@@ -136,8 +140,10 @@ builds the site, then runs six scripts, each of which can be run alone once the 
 - `scripts/web-billing.mjs`: a biller left running in the page across a period and a reload
 - `scripts/web-guardian.mjs`: the guardian key in the sandbox: a takeover refused, an upgrade with both
   signatures, a recovery through its delay
-- `scripts/web-live.mjs`: the landing page reading the reference deployment, and a payment into it with no
-  sandbox
+- `scripts/web-button.mjs`: the script tag the sandbox gives for its plan, on the sample shop page
+  (`button-demo.html`), through the button to a finished subscription; a broken tag and a hostile plan name
+- `scripts/web-live.mjs`: the landing page reading the reference deployment, a payment into it with no
+  sandbox, and a subscription on it that is charged once, refused a second charge and ended
 
 Four pages work without the sandbox, for any Berth contract on testnet: `#/audit/<contract id>`,
 `#/pay/<W address>`, `#/subscribe/<merchant W address>?price=..&every=..` and `#/account/<W address>`. For
@@ -149,7 +155,7 @@ example http://localhost:5173/#/audit/ followed by the contract id from the READ
 ## Tests
 
 ```
-npm test             # SDK, attester, audit, biller, command line, plan links: 215 tests, no network
+npm test             # SDK, attester, audit, biller, command line, plan links, button tag: 224 tests, no network
 cargo test           # contract: 92 tests, about a minute
 ```
 

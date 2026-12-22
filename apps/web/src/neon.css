@@ -1056,10 +1056,10 @@ td,
   }
 }
 
-/* Ten features: five to a row on a wide screen, so no row is left half empty. */
+/* Twelve features: four to a row on a wide screen, so no row is left half empty. */
 @media (min-width: 1100px) {
   .features {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
 .flow-address small {
@@ -1172,6 +1172,10 @@ td,
 .answer-clock-late {
   color: var(--wait);
 }
+/* What the request pays the network, said while the wallet is asked. */
+.fee-note-high {
+  color: var(--wait);
+}
 
 /* ---- the live contract on the landing page ---- */
 .live-now {
@@ -1179,6 +1183,10 @@ td,
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
   margin: 0 0 30px;
+}
+/* The subscription runs under the two cards, across the row. */
+.live-subscribe {
+  grid-column: 1 / -1;
 }
 .live-card {
   padding: 20px 22px;
@@ -1252,4 +1260,23 @@ td,
   margin-top: 4px;
   color: var(--ok, #3dffa2);
   font: 12.5px var(--mono);
+}
+
+/* ---- the subscribe button a merchant embeds ---- */
+.plan-button {
+  margin: 0.6rem 0 1rem;
+}
+.plan-button > summary {
+  cursor: pointer;
+  color: var(--ink-2, inherit);
+}
+.plan-button-tag {
+  margin: 0.5rem 0;
+  padding: 0.75rem 0.9rem;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(0, 0, 0, 0.28);
+  font-size: 0.8rem;
+  white-space: pre-wrap;
+  word-break: break-all;
 }

@@ -11,11 +11,12 @@ import {
   buildCall,
   buildCollect,
   buildPayment,
+  feeOf,
   submitSigned,
   type Network,
   type OwnerCall,
 } from '@berth/sdk';
-import { heldToKnownCode } from './trust';
+import { builtOnKnownCode, heldToKnownCode } from './trust';
 
 /**
  * A wallet the payment page can ask to sign. The page builds the transaction
@@ -336,6 +337,23 @@ async function inTime<T>(expired: string, ask: (giveUp: AbortSignal) => Promise<
   }
 }
 
+// What the transaction a wallet is being asked to sign right now pays the
+// network at most, in stroops. The page shows it while it waits: the
+// network's price for storage moves, and the same call can cost many times
+// what it cost a day earlier.
+let askedFee: bigint | undefined;
+const feeListeners = new Set<() => void>();
+function tellFee(fee: bigint | undefined): void {
+  askedFee = fee;
+  for (const listener of feeListeners) listener();
+}
+/** The network fee of the request a wallet is being asked to sign, while one is. */
+export const feeBeingAsked = (): bigint | undefined => askedFee;
+export function onFeeBeingAsked(listener: () => void): () => void {
+  feeListeners.add(listener);
+  return () => feeListeners.delete(listener);
+}
+
 /**
  * Asks the wallet to sign and waits for as long as the page gave it. When
  * the time is up the page stops waiting, so the buttons come back and a new
@@ -345,10 +363,22 @@ async function inTime<T>(expired: string, ask: (giveUp: AbortSignal) => Promise<
 async function signInTime(from: Connected, network: Network, xdr: string): Promise<string> {
   const asked = Date.now();
   const name = from.wallet.name;
-  const signed = await inTime(
-    `${name} did not answer in the five minutes the request was good for, so nothing was sent and nothing was paid. Press the button again to start a new request.`,
-    (giveUp) => from.wallet.sign(network, from.address, xdr, giveUp),
-  );
+  let fee: bigint | undefined;
+  try {
+    fee = feeOf(xdr, network);
+  } catch {
+    // Shown for information only; the wallet shows the fee as well.
+  }
+  tellFee(fee);
+  let signed: string;
+  try {
+    signed = await inTime(
+      `${name} did not answer in the five minutes the request was good for, so nothing was sent and nothing was paid. Press the button again to start a new request.`,
+      (giveUp) => from.wallet.sign(network, from.address, xdr, giveUp),
+    );
+  } finally {
+    tellFee(undefined);
+  }
   // A browser slows the timers of a page it does not show, so the clock is read as well.
   if (Date.now() - asked > ANSWER_TIME * 1000) {
     throw new Error(
@@ -374,7 +404,9 @@ export async function payWithWallet(
   answered?: () => void,
 ): Promise<string> {
   const validFor = ANSWER_TIME + SEND_RESERVE;
-  const xdr = await buildPayment({ ...options, from: from.address, validFor });
+  const xdr = await builtOnKnownCode(options.contractId, () =>
+    buildPayment({ ...options, from: from.address, validFor }),
+  );
   // A token that is a contract of its own would run its code under the signature.
   await heldToKnownCode(xdr, options.contractId);
   const signed = await signInTime(from, options.network, xdr);
@@ -397,7 +429,9 @@ export async function collectWithWallet(
   answered?: () => void,
 ): Promise<string> {
   const validFor = ANSWER_TIME + SEND_RESERVE;
-  const xdr = await buildCollect({ ...options, from: from.address, validFor });
+  const xdr = await builtOnKnownCode(options.contractId, () =>
+    buildCollect({ ...options, from: from.address, validFor }),
+  );
   await heldToKnownCode(xdr, options.contractId);
   const signed = await signInTime(from, options.network, xdr);
   answered?.();
@@ -420,7 +454,9 @@ export async function callWithWallet(
   answered?: () => void,
 ): Promise<string> {
   const validFor = ANSWER_TIME + SEND_RESERVE;
-  const xdr = await buildCall({ ...options, from: from.address, validFor }, call);
+  const xdr = await builtOnKnownCode(options.contractId, () =>
+    buildCall({ ...options, from: from.address, validFor }, call),
+  );
   // The contract is named by a link and can be upgraded by its operator at
   // any moment; what is signed is held to the code this site knows.
   await heldToKnownCode(xdr, options.contractId);

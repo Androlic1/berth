@@ -1,6 +1,7 @@
 export {
   Berth,
   payToAddress,
+  feeOf,
   buildPayment,
   buildCollect,
   networkRefusal,
@@ -114,6 +115,7 @@ export {
   UnexpectedCodeError,
   TransactionFailedError,
   NotSentError,
+  FeeTooHighError,
   OutcomeUnknownError,
   errorName,
   errorText,

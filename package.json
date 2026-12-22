@@ -22,7 +22,7 @@
     "berth": "node packages/cli/dist/main.js",
     "web": "npm run build && npm run dev -w @berth/web",
     "web:build": "npm run build && npm run build -w @berth/web",
-    "web:e2e": "npm run web:build && node scripts/web-walkthrough.mjs && node scripts/web-shop.mjs && node scripts/web-subscribe.mjs && node scripts/web-billing.mjs && node scripts/web-guardian.mjs && node scripts/web-live.mjs",
+    "web:e2e": "npm run web:build && node scripts/web-walkthrough.mjs && node scripts/web-shop.mjs && node scripts/web-subscribe.mjs && node scripts/web-billing.mjs && node scripts/web-guardian.mjs && node scripts/web-button.mjs && node scripts/web-live.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "bindings": "stellar contract build && stellar contract bindings typescript --wasm target/wasm32v1-none/release/berth.wasm --output-dir target/bindings --overwrite && node scripts/vendor-bindings.mjs"

@@ -93,7 +93,21 @@ export class Context {
 
   /** The deployment, signing with the key chosen by --as or BERTH_SECRET. */
   get signing(): Berth {
-    return this.berth.as(this.signer());
+    return this.berth.as(this.signer()).withMaxFee(this.maxFee);
+  }
+
+  /** The most one call may pay the network, in stroops, from --max-fee or BERTH_MAX_FEE. */
+  get maxFee(): bigint | undefined {
+    const given = str(this.flags['max-fee']) ?? this.env.BERTH_MAX_FEE;
+    if (given === undefined || given === '') return undefined;
+    let stroops: bigint;
+    try {
+      stroops = toUnits(given, 7);
+    } catch {
+      throw new UsageError(`--max-fee: not an amount of XLM: ${given}`);
+    }
+    if (stroops <= 0n) throw new UsageError('--max-fee must be more than zero');
+    return stroops;
   }
 
   saveConfig(contract: string): void {

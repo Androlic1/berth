@@ -121,3 +121,11 @@ writeFileSync(
 console.log(
   `reference: ${record.contract}, ${record.transactions.length} transactions. Run prettier, then npm run verify.`,
 );
+
+// The sample merchant page names the reference merchant's account (account 1) by its address.
+const { depositAddress } = await import('../packages/sdk/dist/index.js');
+const demo = at('apps/web/public/button-demo.html');
+writeFileSync(
+  demo,
+  readFileSync(demo, 'utf8').replace(/'W[A-Z2-7]{68}'/, `'${depositAddress(record.contract, 1n)}'`),
+);

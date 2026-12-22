@@ -15,6 +15,29 @@ What Berth does not do, where it needs trust, and what was measured. The README 
   collected, not when it was sent: collected after the invoice closed, it is held as a late payment for the
   merchant to refund or accept. Money at the drop of an id that names nothing goes to the house account, as it
   does for a `W...` address.
+- The fee limit (`maxFee`, `--max-fee`, `BERTH_MAX_FEE`) is checked against the fee the network asked for when
+  the call was simulated, before anything is signed or sent. It covers every call the SDK sends for a contract
+  and `payToAddress`; it does not cover `berth deploy`. It is a refusal, not a queue: a biller looks at the
+  subscription again in its next round, and a period that passed while the price stayed above the limit is not
+  charged afterwards, as with any period that passed unpaid.
+- The landing page's payment and subscription run on testnet with keys the faucet funds with 10,000 XLM, and
+  take up to eight calls. Each call is limited to 1,200 XLM. At midday on 22 December 2026 opening an account
+  cost about 25 XLM, more than a hundred times the evening before, and 49 XLM two hours later; the price rises
+  with the network's stored data, for every contract on testnet alike (calls by 48 other accounts read in the
+  same minute paid 16 to 163 XLM where they created an entry). A transaction cannot offer more than about 429
+  XLM, so a call priced above that cannot be sent by anyone; the SDK and the pages say so in those words. Should it rise about fifty times more, those two buttons stop at a step with a sentence
+  that says so; reading, the audit and `npm run verify` cost nothing and keep working. The shop in that
+  subscription is a second key of the same browser: the run shows what the contract enforces between two keys,
+  not an independent merchant.
+- A contract pays for the lifetime of its code. Berth extends it by itself, to 30 days whenever less than 15
+  are left, inside an ordinary call; at testnet's price on 22 December that extension would have cost about
+  12,900 XLM, more than one transaction can pay, and every call would have failed from then on. Anyone can
+  extend an entry in smaller steps, so the reference deployment's code was extended that day to 50 days, in 80
+  transactions paid with faucet money. On a network whose price is normal the contract's own extension costs
+  a fraction of an XLM and none of this is needed.
+- The subscribe button is a link to the subscribe page of the site its script is loaded from. A merchant who
+  embeds it trusts that site to keep serving the same script, as with any script tag; a merchant who would rather not can write the same link by hand, which is all the
+  button is. The button was driven in Chromium only.
 - The attester and the audit read events from an RPC that keeps about seven days. An attester must not be offline
   longer than that, or it needs an archive source of events. The audit of older history has the same limit. A
   receipt for a deposit that should be among the events and is not is a problem. A receipt whose transaction

@@ -1,9 +1,19 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { TransactionBuilder } from '@stellar/stellar-sdk';
 import { buildCall, submitSigned, type OwnerCall } from '@berth/sdk';
 import { NETWORK, Sandbox } from './sandbox';
+import { UNUSUAL_FEE, feeText } from './fees';
 import { explain } from './ui';
-import { ANSWER_TIME, WALLETS, callWithWallet, connectWallet, usableWallets, type Wallet } from './wallet';
+import {
+  ANSWER_TIME,
+  WALLETS,
+  callWithWallet,
+  connectWallet,
+  feeBeingAsked,
+  onFeeBeingAsked,
+  usableWallets,
+  type Wallet,
+} from './wallet';
 
 /**
  * Whoever signs for the owner of an account on a public page: a wallet the
@@ -199,6 +209,7 @@ export function SignerClock({ name }: { name: string }) {
       {left > 0
         ? `Waiting for ${name} to answer. The request is good for ${minutes}:${seconds} more; after that nothing is sent and you can start again.`
         : `The request to ${name} has expired. Nothing was sent.`}
+      {left > 0 && <FeeNote />}
     </span>
   );
 }
@@ -209,6 +220,26 @@ export function SignerSending({ name }: { name: string }) {
     <span className="hint answer-clock">
       Signed by {name}. It is being sent and the page is waiting for the ledger; this takes a few seconds. Do
       not sign it a second time.
+    </span>
+  );
+}
+
+/**
+ * What the request a wallet is being asked to sign pays the network, while
+ * one is being asked. The network's price for storage moves, so the same
+ * call can cost many times what it cost a day earlier; the wallet shows the
+ * same figure before it signs.
+ */
+export function FeeNote() {
+  const fee = useSyncExternalStore(onFeeBeingAsked, feeBeingAsked);
+  if (fee === undefined) return null;
+  return (
+    <span className={fee > UNUSUAL_FEE ? 'fee-note fee-note-high' : 'fee-note'} data-fee={fee.toString()}>
+      {' '}
+      The network fee is at most {feeText(fee)} XLM
+      {fee > UNUSUAL_FEE
+        ? ', far more than usual: this network’s price for storage is high right now. Your wallet shows the same fee before you confirm.'
+        : '.'}
     </span>
   );
 }

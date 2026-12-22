@@ -177,6 +177,7 @@ Common flags
   --json              machine-readable output
   --dir <path>        where keys and settings are kept, default .berth (or BERTH_DIR)
   --rpc-url <url>     another RPC server (or BERTH_RPC_URL)
+  --max-fee <XLM>     the most one call may pay the network; above it nothing is sent (or BERTH_MAX_FEE)
   --state <file>      where attest, notify and bill keep their place
   --from-ledger <n>   attest, notify, bill: start reading here
   --rescan-every <n>  attest run: read everything again every n rounds, default 120
@@ -226,6 +227,7 @@ const VALUED = new Set([
   'ledgers',
   'limit',
   'maturity',
+  'max-fee',
   'max-total',
   'memo',
   'merchant',
@@ -822,6 +824,7 @@ const COMMANDS: Record<string, Handler> = {
       token,
       to: c.destination(to),
       amount,
+      maxFee: c.maxFee,
     });
     c.print({ hash }, [`paid ${c.show(amount, token)} to ${to}`, c.tx(hash)]);
   },

@@ -1,7 +1,8 @@
 # Berth
 
-Payments for a business on Stellar, in one contract: an address of its own for every customer and every invoice,
-and subscriptions that bill themselves inside a limit the customer signed.
+Subscriptions and payments for a business on Stellar, in one contract. A customer signs one limit, "at most this
+much per period", and is billed inside it with no further signature; the contract refuses anything above it.
+Every customer and every invoice has an address of its own, so a plain transfer from any wallet is enough.
 
 ![The Berth sandbox: an invoice with a deposit address of its own, on Stellar testnet](docs/img/sandbox.webp)
 
@@ -12,13 +13,14 @@ payment it has four jobs to do, and each of them is usually done with a server t
 
 | The job                                   | How it is usually done                                                             | With Berth                                                                                                                                                                 |
 | ----------------------------------------- | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Charge a plan every month                 | The customer signs every time, or the merchant is given a key or an open allowance | The customer signs one limit: at most this much per period. A biller charges each period exactly once and keeps no database; the contract refuses anything above the limit |
 | Know which customer or order a payment is | One shared address and a memo the payer must not forget; a server matches them     | Every customer and every invoice has an address of its own. The id is inside the address, so a plain transfer from any wallet or exchange is enough                        |
 | Credit the payment                        | The merchant's server watches the chain and keeps the books                        | Several attesters must agree and can never credit more than the contract holds. Or nobody is involved at all: a drop address is credited by the contract itself            |
-| Charge a plan every month                 | The customer signs every time, or the merchant is given a key or an open allowance | The customer signs one limit: at most this much per period. A biller charges each period exactly once and keeps no database; the contract refuses anything above the limit |
 | Show that the books are right             | The operator says so                                                               | Anyone audits them against the ledger, from a web page or with one command, with no key                                                                                    |
 
 An example. A service sells a plan for 5 USDC a month. It sends its customer one link. The customer opens it,
-connects a wallet and signs "at most 5 USDC every 30 days". From then on `berth bill run` charges the plan once
+connects a wallet and signs "at most 5 USDC every 30 days". Or it puts one script tag on its own site, which
+becomes a subscribe button that opens the same page. From then on `berth bill run` charges the plan once
 per period and tells the service's server `billing.paid`, or `billing.past_due` when the account is short. The
 customer has a page of their own that shows what was charged, ends the subscription and takes their money out.
 
@@ -128,10 +130,14 @@ npm run web
 Open the address it prints (http://localhost:5173). The first page reads the reference deployment the moment it
 opens: how many accounts it has, what it holds and what it owes. Three things to do there:
 
-- **Pay into the live contract, about 25 seconds.** One button makes a test key in the browser, opens an account
-  of your own on the reference deployment and pays 5 test XLM into it through a drop address: the faucet funds
-  the key, then three transactions follow, each with a link to the explorer, no wallet and no sandbox. The account's public page and the public audit of
-  the contract then show the payment.
+- **Pay into the live contract, then subscribe on it, under a minute.** One button makes a test key
+  in the browser, opens an account of your own on the reference deployment and pays 5 test XLM into it through a
+  drop address: the faucet funds the key, then three transactions follow, each with a link to the explorer, no
+  wallet and no sandbox. A second button runs a subscription on that same contract: your account agrees to pay a
+  shop (a second test key of the browser) at most 1 XLM a day, the shop charges 1 XLM with no signature of
+  yours, tries to take a second XLM the same day and is refused by the contract, and you end it. The shop's key
+  and account are made ready while the payment runs, so the subscription itself takes about 15 seconds. The account's
+  public page and the public audit of the contract then show all of it.
 
 - **Buy something in the demo shop.** Three products, a button, and about half a minute while the page makes
   its own keys and deploys its own copy of the contract. Every order is an exact invoice with an address of its
@@ -140,7 +146,8 @@ opens: how many accounts it has, what it holds and what it owes. Three things to
   be paid from Varial, xBull or Albedo, or by scanning a QR code.
 - **Start the sandbox** and play merchant, customer, partner, attester and operator. A list of things to try is
   on the right. Under Subscriptions the merchant sets a plan and runs the biller, and the panel gives the link a
-  customer with a wallet of their own would open.
+  customer with a wallet of their own would open, and the script tag that puts a subscribe button for the plan on
+  any other site, with a sample shop page that carries it.
 
 | The demo shop                                                           | Subscribing with a wallet                                                         |
 | ----------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
@@ -186,17 +193,19 @@ npm run berth -- audit
 
 Everything in this table runs on testnet today. The middle column is the command that shows it.
 
-| What                                                                                                          | Confirm it with                                                 | Takes      |
-| ------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- | ---------- |
-| The contract on testnet is the code in this repository, and the transactions below happened                   | `npm run verify`                                                | 30 seconds |
-| The whole flow works on a fresh deployment, from the first key to the audit                                   | `npm run demo`                                                  | 4 minutes  |
-| The contract's rules, among them that the books always balance                                                | `cargo test`                                                    | 1 minute   |
-| The SDK, the attester, the audit, the notifier, the biller and the command line                               | `npm test`                                                      | 1 minute   |
-| A period is charged once, even by six billers at the same instant; short accounts, notices                    | `npm run billing:test`                                          | 5 minutes  |
-| Nothing is lost or doubled when many pay, report and collect at once                                          | `npm run load`                                                  | 10 minutes |
-| A shop that is paid by `W...` and by drop address and confirms orders by signed notice                        | `node examples/shop/e2e.mjs`                                    | 2 minutes  |
-| The browser app: sandbox, shop, a subscribe link, the account page, billing, the guardian key, a live payment | `npm run web:e2e` (needs Playwright, see `scripts/web-lib.mjs`) | 35 minutes |
-| A stolen admin key cannot replace the code, and a lost one is replaced by the guardian key                    | `npm run demo`, its last step but one; `cargo test guardian`    | 4 minutes  |
+| What                                                                                                                                                 | Confirm it with                                                                        | Takes      |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ---------- |
+| The contract on testnet is the code in this repository, and the transactions below happened                                                          | `npm run verify`                                                                       | 30 seconds |
+| The whole flow works on a fresh deployment, from the first key to the audit                                                                          | `npm run demo`                                                                         | 4 minutes  |
+| The contract's rules, among them that the books always balance                                                                                       | `cargo test`                                                                           | 1 minute   |
+| The SDK, the attester, the audit, the notifier, the biller and the command line                                                                      | `npm test`                                                                             | 1 minute   |
+| A period is charged once, even by six billers at the same instant; short accounts, notices                                                           | `npm run billing:test`                                                                 | 5 minutes  |
+| Nothing is lost or doubled when many pay, report and collect at once                                                                                 | `npm run load`                                                                         | 10 minutes |
+| A shop that is paid by `W...` and by drop address and confirms orders by signed notice                                                               | `node examples/shop/e2e.mjs`                                                           | 2 minutes  |
+| The browser app: sandbox, shop, a subscribe link, the account page, billing, the guardian key, the subscribe button, a live payment and subscription | `npm run web:e2e` (needs Playwright, see `scripts/web-lib.mjs`)                        | 40 minutes |
+| A subscription on the live contract: charged once by the shop, a second charge refused, ended by the payer                                           | the second button on the first page of `npm run web`                                   | 1 minute   |
+| A call that would cost more than a limit is not sent                                                                                                 | `npm run berth -- account open --as demo-partner --max-fee 0.01`, after `npm run demo` | 5 seconds  |
+| A stolen admin key cannot replace the code, and a lost one is replaced by the guardian key                                                           | `npm run demo`, its last step but one; `cargo test guardian`                           | 4 minutes  |
 
 Not finished, and not claimed: the contract has not been audited and is not on mainnet; attesters are a program
 anyone can run, not a network that exists today; on the subscribe and account pages two wallets (Varial and Albedo) have
@@ -354,6 +363,32 @@ is the customer's own page: balances, every subscription with what was charged a
 one, and a way to take the money out.
 
 ![The customer's own page: balances, a subscription with what was charged, ending it, taking money out](docs/img/account.webp)
+
+**A button for the merchant's own site.** One script tag, on any page:
+
+```html
+<script
+  src="https://<the site>/button.js"
+  data-to="<the merchant's W address>"
+  data-price="5"
+  data-every="2592000"
+  data-name="Pro"
+></script>
+```
+
+It becomes a button, "Subscribe · 5 XLM every 30 days", that opens the page above (`data-token` names another
+token, `data-label` other words, `data-kind="pay"` with an invoice's address makes a pay button). The button is a
+link and nothing else: about 90 lines with no dependency, no cookie and no request, it holds no key and reads nothing
+from the page it sits on, and a tag that is wrong says so in place of the button. `button-demo.html` on the same
+site is a sample shop page that carries one; the sandbox makes the tag for its own plan.
+
+**A limit on what a charge may cost.** The network's fee for a call is mostly its price for storage, and that
+price is not fixed: it rose more than a hundredfold on testnet within a day while this was being built (see
+[What it costs](#what-it-costs)). A biller pays for every charge on its own, so it can be given a limit:
+`berth bill run ... --max-fee 0.05`, or `maxFee` in the SDK. A call that would cost more is not sent, the
+subscription is looked at again in the next round, and nothing is lost: an unpaid period is still due when the
+price has come down. Every command that sends takes `--max-fee` (or `BERTH_MAX_FEE`); `berth deploy` does not. The pages show the fee of a request
+while the visitor's wallet is asked to sign it, and say so when it is far above the usual.
 
 **Why a period is charged once.** The ledger is the only record. Whether the current period is paid is read from
 the subscription itself, so a biller can be stopped, started again from nothing, or run on two machines. Two
@@ -687,13 +722,14 @@ scripts             bindings generation, load test, billing test, browser tests,
 
 ```
 cargo test          92 contract tests, including a randomised solvency invariant
-npm test            215 tests of the SDK, the attester, the audit, the notifier, the biller, the command line and plan links
+npm test            224 tests of the SDK, the attester, the audit, the notifier, the biller, the command line, plan links and the button's tag
 npm run demo        the whole flow against testnet
 npm run verify      what this README says about the reference deployment, against the network
 npm run billing:test  billing against testnet: the race for a period, short accounts, notices; five minutes
 npm run load        a load test against testnet, about ten minutes (see below)
-npm run web:e2e     the sandbox, the shop, a subscribe link, billing, the guardian key and a payment into the
-                    live contract, driven in a browser by Playwright; about 35 minutes (scripts/web-lib.mjs says what to install first)
+npm run web:e2e     the sandbox, the shop, a subscribe link, billing, the guardian key, the subscribe button and a
+                    payment and a subscription on the live contract, driven in a browser by Playwright; about 40 minutes
+                    (scripts/web-lib.mjs says what to install first)
 ```
 
 `cargo test -- --ignored` runs the randomised invariant from forty more starting points, 28,000 steps in all. It

@@ -48,6 +48,7 @@ import {
   isServerAnswer,
   rethrow,
   tokenRefusal,
+  FeeTooHighError,
 } from './errors.js';
 import { depositAddress, dropAddress, invoiceId, isInvoiceId } from './ids.js';
 import { allowsHttp, isNetworkError, rpcServer, type Network } from './networks.js';
@@ -59,6 +60,12 @@ export interface BerthOptions {
   network: Network;
   /** Signs and pays for transactions. Not needed for reading. */
   signer?: Keypair;
+  /**
+   * The most one call may pay the network, in stroops (ten-millionths of an
+   * XLM). A call that would cost more is not sent and fails with
+   * `FeeTooHighError`. Omit for no limit.
+   */
+  maxFee?: bigint;
 }
 
 /** The outcome of a transaction that changed the contract. */
@@ -133,12 +140,17 @@ export class Berth {
   readonly contractId: string;
   readonly network: Network;
   readonly signer?: Keypair;
+  readonly maxFee?: bigint;
   private readonly client: Client;
 
   constructor(options: BerthOptions) {
     this.contractId = options.contractId;
     this.network = options.network;
     this.signer = options.signer;
+    if (options.maxFee !== undefined && options.maxFee <= 0n) {
+      throw new Error('maxFee must be more than zero');
+    }
+    this.maxFee = options.maxFee;
     this.client = new Client({
       contractId: options.contractId,
       rpcUrl: options.network.rpcUrl,
@@ -157,7 +169,12 @@ export class Berth {
 
   /** The same deployment, signing with another key. */
   as(signer: Keypair): Berth {
-    return new Berth({ contractId: this.contractId, network: this.network, signer });
+    return new Berth({ contractId: this.contractId, network: this.network, signer, maxFee: this.maxFee });
+  }
+
+  /** The same deployment and key, with a limit on what one call may pay the network. See `maxFee`. */
+  withMaxFee(maxFee: bigint | undefined): Berth {
+    return new Berth({ contractId: this.contractId, network: this.network, signer: this.signer, maxFee });
   }
 
   /** The deposit address of an account or invoice. */
@@ -804,6 +821,12 @@ export class Berth {
     for (let attempt = 1; ; attempt += 1) {
       try {
         const assembled = await make();
+        if (this.maxFee !== undefined) {
+          // What the transaction offers to pay: the network's charge for what
+          // the call reads, writes and keeps, as the simulation priced it.
+          const fee = BigInt((assembled as { built?: { fee?: string } }).built?.fee ?? '0');
+          if (fee > this.maxFee) throw new FeeTooHighError(fee, this.maxFee);
+        }
         const watch = dropWatcher(this.network, assembled);
         let sent: Awaited<ReturnType<typeof assembled.signAndSend>>;
         try {
@@ -846,6 +869,7 @@ export class Berth {
         }
         return { value: unwrap(sent.result), hash };
       } catch (error) {
+        if (error instanceof FeeTooHighError) throw error;
         if (error instanceof TransactionFailedError && attempt < WRITE_ATTEMPTS) continue;
         if (error instanceof Dropped) {
           // Proven never to be applied, so sending the call again cannot do it twice.
@@ -1574,6 +1598,19 @@ export async function submitSigned(
 }
 
 /**
+ * What a prepared transaction offers to pay the network at most, in stroops
+ * (ten-millionths of an XLM): what `buildPayment`, `buildCollect` and
+ * `buildCall` return, before or after it is signed. The ledger charges this
+ * or a little less. Show it to whoever is about to sign: on a network that
+ * holds more than its target of contract data the same call can cost many
+ * times what it cost the day before.
+ */
+export function feeOf(xdr: string, network: Network): bigint {
+  const tx = TransactionBuilder.fromXDR(xdr, network.networkPassphrase);
+  return BigInt(tx.fee);
+}
+
+/**
  * Pays a deposit address with a key held here: `buildPayment`, sign,
  * `submitSigned`. Returns the transaction hash.
  */
@@ -1589,9 +1626,15 @@ export async function payToAddress(options: {
    * handed to the network. Until then nothing can be on its way.
    */
   sending?: () => void;
+  /** The most the payment may pay the network, in stroops. More than that and nothing is sent. */
+  maxFee?: bigint;
 }): Promise<string> {
-  const { network, signer, sending, ...payment } = options;
+  const { network, signer, sending, maxFee, ...payment } = options;
   const built = await buildPayment({ ...payment, network, from: signer.publicKey() });
+  if (maxFee !== undefined) {
+    const fee = feeOf(built, network);
+    if (fee > maxFee) throw new FeeTooHighError(fee, maxFee);
+  }
   const tx = TransactionBuilder.fromXDR(built, network.networkPassphrase);
   tx.sign(signer);
   sending?.();

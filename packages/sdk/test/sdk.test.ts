@@ -18,6 +18,7 @@ import {
   INVOICE_FLAG,
   TESTNET,
   TransactionFailedError,
+  FeeTooHighError,
   NotSentError,
   OutcomeUnknownError,
   SEND_MARGIN,
@@ -1084,4 +1085,52 @@ test('a server on this machine may be reached over plain http, a public one is n
   const { allowsHttp } = await import('../src/networks.js');
   assert.equal(allowsHttp(TESTNET), false);
   assert.equal(allowsHttp({ ...TESTNET, rpcUrl: 'http://127.0.0.1:8000/rpc' }), true);
+});
+
+test('a fee limit: the error says both amounts, and a prepared transaction can be asked its fee', async () => {
+  const { Account, Keypair, Operation, TransactionBuilder } = await import('@stellar/stellar-sdk');
+  const { Berth, FeeTooHighError, NotSentError, TESTNET, feeOf } = await import('../src/index.js');
+  const key = Keypair.random();
+  const tx = new TransactionBuilder(new Account(key.publicKey(), '7'), {
+    fee: '73925399',
+    networkPassphrase: TESTNET.networkPassphrase,
+  })
+    .addOperation(Operation.bumpSequence({ bumpTo: '9' }))
+    .setTimeout(60)
+    .build();
+  assert.equal(feeOf(tx.toXDR(), TESTNET), 73925399n);
+  tx.sign(key);
+  assert.equal(feeOf(tx.toXDR(), TESTNET), 73925399n);
+
+  const error = new FeeTooHighError(73925399n, 5_000_000n);
+  assert.ok(error instanceof NotSentError, 'nothing was sent, so it can be handled as such');
+  assert.equal(
+    error.message,
+    'the network fee for this call is 7.3925399 XLM, above the limit of 0.5 XLM set for it. Nothing was sent',
+  );
+  assert.equal(
+    new FeeTooHighError(20_000_000n, 10_000_000n).message.includes('is 2 XLM, above the limit of 1 XLM'),
+    true,
+  );
+
+  const contractId = 'CB375RUL2TJDECUFWPORQYXUPXYZKZ2URAAUCNBMP2VRNMSOWOKPPM4A';
+  assert.throws(() => new Berth({ contractId, network: TESTNET, maxFee: 0n }), /more than zero/);
+  const limited = new Berth({ contractId, network: TESTNET, maxFee: 5n }).as(key);
+  assert.equal(limited.maxFee, 5n, 'the limit goes with the deployment to another key');
+  assert.equal(limited.withMaxFee(undefined).maxFee, undefined);
+});
+
+test('a call the network prices above what any transaction can pay is said as that, not as an overflow', () => {
+  const raw = new Error(
+    'Total fee (baseFee * operations + resourceFee) exceeds the maximum uint32 value (4294967295). Got 174257076581.',
+  );
+  assert.throws(
+    () => rethrow(raw),
+    (error: unknown) =>
+      error instanceof FeeTooHighError &&
+      error instanceof NotSentError &&
+      error.fee === 174_257_076_581n &&
+      error.message ===
+        'the network asks 17425.7076581 XLM for this call, more than one transaction can pay at all (429.4967295 XLM). Nothing was sent',
+  );
 });

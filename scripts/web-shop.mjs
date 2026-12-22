@@ -52,7 +52,8 @@ try {
   check((await page.locator('.shop-product').count()) === 3, 'the shop opens with three products');
   const start = await waitWallet((w) => w.xlm > 0);
   const startLedger = await ledgerNow();
-  check(start.usdc === 1000 && start.xlm > 9990, `the demo wallet: ${start.shown}`);
+  // The faucet gave 10,000; setting the wallet up for USDC cost a network fee, which moves with the network's prices.
+  check(start.usdc === 1000 && start.xlm > 9000 && start.xlm < 10_000, `the demo wallet: ${start.shown}`);
 
   // 1. An order in XLM, paid from the demo wallet through the drop address.
   await page.locator('[data-action="buy-tide"]').click();

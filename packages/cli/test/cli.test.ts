@@ -528,3 +528,17 @@ test('a guardian key is made, kept and signs with no network', async () => {
   await assert.rejects(run(['guardian', 'dance'], c), /usage: berth guardian/);
   await assert.rejects(run(['recover', 'dance'], c), /usage: berth recover/);
 });
+
+test('a fee limit is read in XLM from the flag or the environment, and a wrong one is refused', () => {
+  assert.equal(context().c.maxFee, undefined, 'none unless asked for');
+  assert.equal(context({ 'max-fee': '0.05' }).c.maxFee, 500_000n);
+  const dir = mkdtempSync(join(tmpdir(), 'berth-cli-'));
+  const fromEnv = new Context({ dir, contract: CONTRACT }, { BERTH_MAX_FEE: '2' }, () => {});
+  assert.equal(fromEnv.maxFee, 20_000_000n);
+  const both = new Context({ dir, contract: CONTRACT, 'max-fee': '1' }, { BERTH_MAX_FEE: '2' }, () => {});
+  assert.equal(both.maxFee, 10_000_000n, 'the flag wins');
+  assert.throws(() => context({ 'max-fee': 'abc' }).c.maxFee, UsageError);
+  assert.throws(() => context({ 'max-fee': '0' }).c.maxFee, /more than zero/);
+  assert.throws(() => context({ 'max-fee': '-1' }).c.maxFee, UsageError);
+  assert.ok(KNOWN_FLAGS.has('max-fee'));
+});

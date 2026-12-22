@@ -56,6 +56,11 @@ const FEATURES = [
     text: 'Paid, credited, charged: each event is posted with an HMAC signature and repeated with growing pauses until your server answers.',
   },
   {
+    mark: '▸',
+    title: 'A subscribe button for any site',
+    text: 'One script tag on the merchant’s own page becomes a button that opens the plan. It is a link and nothing else: no key, no cookie, no request from the page it sits on.',
+  },
+  {
     mark: '{ }',
     title: 'SDK, CLI, shop and paid-API examples',
     text: 'Typed client, attester, auditor and notifier as libraries, a command for every action, a web shop with a pay button and an API that bills per call.',
@@ -108,9 +113,9 @@ export function Welcome(props: { steps: SetupStep[] | null; error: string | null
             One contract. <em>A deposit address</em> for every customer.
           </h1>
           <p className="lead">
-            Berth is payments infrastructure in a single Soroban contract: pooled balances, invoices,
-            subscriptions that bill themselves and revenue sharing, credited by attesters that must agree and
-            checked by an audit anyone can run.
+            Berth is payments infrastructure in a single Soroban contract: subscriptions that bill themselves
+            inside a limit the customer signed, an address of its own for every customer and invoice, pooled
+            balances and revenue sharing, checked by an audit anyone can run.
           </p>
           {!steps ? (
             <>
