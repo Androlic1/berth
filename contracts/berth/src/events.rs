@@ -222,6 +222,20 @@ pub struct AdminChanged {
     pub admin: Address,
 }
 
+/// The admin named the next admin; nothing changes until that address accepts.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AdminProposed {
+    pub new_admin: Address,
+}
+
+/// Drop addresses were turned on: the code every drop runs.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DropCodeSet {
+    pub wasm_hash: BytesN<32>,
+}
+
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PausedChanged {

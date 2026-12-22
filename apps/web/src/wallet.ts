@@ -1,4 +1,10 @@
-import { getNetworkDetails, isConnected, requestAccess, signTransaction } from '@stellar/varial-sdk';
+import {
+  getAddress,
+  getNetworkDetails,
+  isConnected,
+  requestAccess,
+  signTransaction,
+} from '@stellar/varial-sdk';
 import albedo from '@albedo-link/intent';
 import { xBullWalletConnect } from '@creit.tech/xbull-wallet-connect';
 import {
@@ -115,6 +121,11 @@ async function inItsWindow<T>(name: string, work: () => Promise<T>, giveUp?: Abo
   }
 }
 
+/** What `work` gives, or nothing when it takes longer than `ms`. */
+function soon<T>(work: Promise<T>, ms: number): Promise<T | undefined> {
+  return Promise.race([work, new Promise<undefined>((done) => setTimeout(() => done(undefined), ms))]);
+}
+
 const closedText = (name: string) =>
   `${name}'s window was closed before it answered, so nothing was done. Press the button again to retry.`;
 
@@ -145,9 +156,36 @@ const freighter: Wallet = {
     return access.address;
   },
   async sign(network, address, xdr) {
+    // The wallet may have been switched to another account or network since it was connected.
+    // It is asked again, briefly: an extension that does not answer this is simply asked to sign.
+    const now = await soon(
+      Promise.all([getAddress(), getNetworkDetails()]).catch(() => undefined),
+      3_000,
+    );
+    if (now) {
+      const [active, details] = now;
+      if (
+        !details.error &&
+        details.networkPassphrase &&
+        details.networkPassphrase !== network.networkPassphrase
+      ) {
+        throw new Error(`Freighter is on ${details.network}. Switch it to ${network.name} and try again.`);
+      }
+      if (!active.error && active.address && active.address !== address) {
+        throw new Error(
+          `Freighter's active account is now ${active.address.slice(0, 5)}…${active.address.slice(-4)}, not the one connected here. Switch back in the wallet, or connect again to use the other account.`,
+        );
+      }
+    }
     const signed = await signTransaction(xdr, { networkPassphrase: network.networkPassphrase, address });
     if (signed.error || !signed.signedTxXdr) {
-      throw new Error(signed.error?.message ?? 'Freighter did not sign the transaction.');
+      const said = signed.error?.message ?? '';
+      if (/reject|declin|denied|cancel/i.test(said)) {
+        throw new Error(
+          'You declined the request in Freighter, so nothing was signed or sent. Press the button to try again.',
+        );
+      }
+      throw new Error(said || 'Freighter did not sign the transaction.');
     }
     return signed.signedTxXdr;
   },

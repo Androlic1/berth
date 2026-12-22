@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -495,6 +495,9 @@ async function guardianSignature(
   if (!state) return undefined;
   const given = str(c.flags.proof);
   if (given !== undefined) {
+    if (existsSync(given) && !statSync(given).isFile()) {
+      throw new UsageError(`--proof: ${given} is not a file`);
+    }
     const text = existsSync(given) ? readFileSync(given, 'utf8') : given;
     let proof: GuardianProof;
     try {
@@ -1425,18 +1428,25 @@ const COMMANDS: Record<string, Handler> = {
   async upgrade(c) {
     const admin = c.signer();
     let wasmHash = str(c.flags['wasm-hash']);
+    let wasm: Buffer | undefined;
     if (!wasmHash) {
       const file =
         str(c.flags.wasm) ?? join(dirname(fileURLToPath(import.meta.url)), '..', 'wasm', 'berth.wasm');
-      const wasm = readFileSync(file);
+      wasm = readFileSync(file);
       wasmHash = codeHashOf(wasm);
-      if (!(await codeExists(c.network, wasmHash))) {
-        await uploadWasm({ network: c.network, deployer: admin, wasm });
-        if (!c.json) c.out(`code uploaded, hash ${wasmHash}`);
-      }
     }
+    // The guardian's word first: without it the call is refused, and code uploaded for it would be paid for nothing.
     const payload = hexArg(() => upgradePayload(wasmHash));
     const signature = await guardianSignature(c, GuardianAction.Upgrade, payload, 'replace the code');
+    if (!(await codeExists(c.network, wasmHash))) {
+      if (!wasm) {
+        throw new UsageError(
+          `no code with hash ${wasmHash} is uploaded on ${c.network.name}; pass --wasm <file> to upload it`,
+        );
+      }
+      await uploadWasm({ network: c.network, deployer: admin, wasm });
+      if (!c.json) c.out(`code uploaded, hash ${wasmHash}`);
+    }
     const sent = await c.signing.upgrade(wasmHash, signature);
     c.print({ wasmHash, guardian: signature !== undefined, hash: sent.hash }, [
       `the contract now runs code ${wasmHash}`,
@@ -1537,8 +1547,25 @@ const COMMANDS: Record<string, Handler> = {
         );
       }
       // With the number given, nothing is asked of the network: the key can sign on a machine that is never online.
-      const nonce =
-        str(c.flags.nonce) !== undefined ? c.number('nonce') : ((await c.berth.guardian())?.nonce ?? 0);
+      let nonce: number;
+      if (str(c.flags.nonce) !== undefined) {
+        nonce = c.number('nonce');
+      } else {
+        try {
+          nonce = (await c.berth.guardian())?.nonce ?? 0;
+        } catch (error) {
+          if (
+            /fetch failed|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|network/i.test(
+              String((error as Error)?.message ?? error),
+            )
+          ) {
+            throw new UsageError(
+              'the network could not be reached to read the number the signature has to carry; to sign offline, pass --nonce <n> (the number "berth guardian show" prints) with --contract',
+            );
+          }
+          throw error;
+        }
+      }
       const message = guardianMessage({
         networkPassphrase: c.network.networkPassphrase,
         contractId: c.contractId,
@@ -1568,6 +1595,9 @@ const COMMANDS: Record<string, Handler> = {
     if (action === 'start') {
       if (!address) throw new UsageError('usage: berth recover start <new-admin> --guardian <name>');
       const newAdmin = c.address(address);
+      if (newAdmin === c.contractId) {
+        throw new UsageError('the contract cannot be its own admin: it has no key to sign with');
+      }
       c.signer();
       const state = await c.berth.guardian();
       if (!state)

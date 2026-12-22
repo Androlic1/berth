@@ -60,8 +60,8 @@ const feeOf = (what) => {
   if (!found) throw new Error(`the record has no transaction called "${what}"`);
   return fees.get(found.hash);
 };
-// A deployment's first call of a kind also pays to keep the contract's code
-// on the ledger for longer, so the tables use the second one of each.
+// The first call of a kind on a deployment, and the first payment to an
+// address, cost more than the ones after: the table on fees shows both.
 const CUSTOMERS = 10_000;
 const count = (n) => n.toLocaleString('en-US');
 const opening = feeOf('The partner opens an account');
@@ -73,17 +73,21 @@ const costs = [
   `| Keys to keep safe | ${count(CUSTOMERS)} | none: an address is the contract and the id |`,
   '| Sweeping the money together | a transaction from each account | none: one contract holds it, and each balance is a number in it |',
 ].join('\n');
+const both = (first, later) => `${xlm(feeOf(first))} | ${xlm(feeOf(later))}`;
+const once = (what) => `${xlm(feeOf(what))} | |`.replace('| |', '| not measured apart');
 const perUse = [
-  '| What happens | Who pays the network | Fee, XLM |',
-  '| --- | --- | --- |',
-  `| A customer pays a deposit address | the customer | ${xlm(feeOf('Part of the invoice is paid'))} |`,
-  `| An attester reports a deposit | the attester | ${xlm(feeOf('A false report by one attester'))} |`,
-  `| A payment to a drop address is collected, no attester | whoever collects | ${xlm(feeOf('Its collection by a bystander'))} |`,
-  `| A merchant creates an invoice | the merchant | ${xlm(feeOf('An exact invoice is created'))} |`,
-  `| A customer signs a subscription limit, once | the customer | ${xlm(feeOf('The customer signs up for a plan'))} |`,
-  `| A period of a subscription is charged | the merchant | ${xlm(feeOf('Billing, next period'))} |`,
-  `| A merchant withdraws | the merchant | ${xlm(feeOf('Withdrawal'))} |`,
-  `| A guardian key is set, once | the operator | ${xlm(feeOf('The guardian key is set'))} |`,
+  '| What happens | Who pays the network | The first time, XLM | Every time after, XLM |',
+  '| --- | --- | --- | --- |',
+  `| An account is opened (the first on a new deployment, then each one after) | its owner | ${both('An account is opened', 'The partner opens an account')} |`,
+  `| A merchant creates an invoice (the same) | the merchant | ${both('An invoice is created', 'An exact invoice is created')} |`,
+  `| A customer signs a subscription limit (the same) | the customer | ${both('The customer signs a limit', 'The customer signs up for a plan')} |`,
+  `| A customer pays a W deposit address (the first payment a deployment ever gets, then each one after) | the customer | ${both('Payment to a W address', 'Part of the invoice is paid')} |`,
+  `| A customer pays a drop address (the first payment to that address, then later ones to it) | the customer | ${both("First payment to an account's drop address", 'A later payment to the same drop address')} |`,
+  `| A payment to a drop address is collected, no attester (the first collection from that address, then later ones) | whoever collects | ${both('Its first collection', 'A later collection from it')} |`,
+  `| A period of a subscription is charged | the merchant | ${both('Billing, first period', 'Billing, next period')} |`,
+  `| An attester reports a deposit | the attester | ${once('A false report by one attester')} |`,
+  `| A merchant withdraws | the merchant | ${once('Withdrawal')} |`,
+  `| A guardian key is set | the operator | ${once('The guardian key is set')} |`,
 ].join('\n');
 
 const START = '<!-- reference:start -->';

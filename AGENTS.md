@@ -150,7 +150,7 @@ example http://localhost:5173/#/audit/ followed by the contract id from the READ
 
 ```
 npm test             # SDK, attester, audit, biller, command line, plan links: 215 tests, no network
-cargo test           # contract: 90 tests, about a minute
+cargo test           # contract: 92 tests, about a minute
 ```
 
 ## If something fails

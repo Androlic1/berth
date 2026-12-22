@@ -16,6 +16,7 @@ import {
   BerthError,
   GuardianAction,
   guardianKey,
+  guardianKeyHash,
   recoverPayload,
   setGuardianPayload,
   guardianProof,
@@ -570,6 +571,12 @@ export class Sandbox {
    */
   takeover(): Promise<string> {
     return this.queue('admin', async () => {
+      // With no guardian set the contract would not refuse: the operator key alone is then
+      // enough, and this call would replace the sandbox's code for real. Asked of the ledger
+      // right before sending, since the page may show a key that was removed a moment ago.
+      if ((await this.berth.guardian()) === undefined) {
+        throw new Error('no guardian key is set any more, so there is nothing for the contract to refuse');
+      }
       const other = (await this.berth.dropCode()) ?? '00'.repeat(32);
       try {
         await this.as('admin').upgrade(other);
@@ -611,9 +618,18 @@ export class Sandbox {
   }
 
   /** True when this browser holds the guardian key the contract names. */
-  holdsGuardian(): boolean {
-    return this.guardianSeed() !== undefined;
+  holdsGuardian(keyHash?: string): boolean {
+    const seed = this.guardianSeed();
+    if (seed === undefined) return false;
+    if (keyHash === undefined) return true;
+    // Making the key from its seed takes a moment, so its hash is worked out once per seed.
+    const tag = Buffer.from(seed).toString('hex');
+    if (this.heldHash?.seed !== tag) {
+      this.heldHash = { seed: tag, hash: guardianKeyHash(guardianKey(seed).publicKey) };
+    }
+    return this.heldHash.hash === keyHash;
   }
+  private heldHash?: { seed: string; hash: string };
 
   async snapshot(): Promise<Snapshot> {
     const w = this.berth;

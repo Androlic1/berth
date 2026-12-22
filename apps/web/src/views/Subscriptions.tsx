@@ -22,6 +22,7 @@ import { who } from './Feed';
 type Row = Snapshot['subscriptions'][number];
 
 const PERIODS = [
+  { label: 'every 30 seconds', seconds: 30 },
   { label: 'every 2 minutes', seconds: 120 },
   { label: 'every hour', seconds: 3600 },
   { label: 'every day', seconds: 86_400 },

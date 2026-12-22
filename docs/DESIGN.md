@@ -328,8 +328,9 @@ again from the oldest ledger it has and the gap is logged, since nothing can rec
 
 | Key                                 | Kind       | Lifetime                                           |
 | ----------------------------------- | ---------- | -------------------------------------------------- |
-| Admin, PendingAdmin, Paused, Config | instance   | extended to 30 days on every call                  |
+| Admin, PendingAdmin, Paused, Config | instance   | extended to 30 days by every call that changes it  |
 | Attesters, NextAccount              | instance   | same                                               |
+| Guardian, GuardianNonce, Recovery   | instance   | same; they live and expire with the rest of it     |
 | Account(id)                         | persistent | extended to 60 days when read or written           |
 | InvoiceCount(account)               | persistent | same                                               |
 | Balance(id, token)                  | persistent | same                                               |
@@ -344,6 +345,8 @@ again from the oldest ledger it has and the gap is logged, since nothing can rec
 | Since, DropCode                     | instance   | written once: the deployment ledger, the drop code |
 | Drop(id)                            | persistent | same; set when the drop of an id is deployed       |
 | Approvals(claim hash)               | temporary  | one day; a claim that stalls is reported anew      |
+
+The instance is one entry, extended by every call that changes state, the admin's and the guardian's included, and by the `admin` view. A contract nobody calls for 30 days has its instance archived like any other entry; anyone can restore it, and nothing in it is lost, a recovery under way included.
 
 Persistent entries that expire are archived, not deleted, and can be restored. An operator of a long-lived
 deployment should extend receipts of old events, or accept that a restore is needed before such an event could be
@@ -402,7 +405,7 @@ Every state change publishes a typed event; the first topic is its name in snake
 `transferred`, `approved`, `invoice_created`, `invoice_payment`, `invoice_paid`, `invoice_closed`,
 `invoice_refunded`, `invoice_swept`, `invoice_returned`, `rule_set`, `rule_cleared`, `forwarded`,
 `forward_failed`, `subscribed`, `subscription_charged`, `subscription_cancelled`, `config_changed`, `attesters_changed`, `admin_changed`, `paused_changed`,
-`upgraded`, `guardian_changed`, `recovery_started`.
+`upgraded`, `guardian_changed`, `recovery_started`, `admin_proposed`, `drop_code_set`.
 
 ## The guardian key
 
@@ -429,7 +432,7 @@ What is stored. `Guardian { key_hash, delay_ledgers }` in instance storage, 36 b
 pending `Recovery { new_admin, ready_ledger }` beside it. The first version stored the 1,952-byte key in an
 entry of its own, and setting it cost 1.6 XLM on testnet, nearly all of it rent. Now a call that needs the
 guardian carries `GuardianProof { key, signature }`, the contract compares the SHA-256 of the key with the hash
-it keeps (`WrongGuardianKey` if they differ) and only then verifies. Setting a guardian costs about 0.012 XLM,
+it keeps (`WrongGuardianKey` if they differ) and only then verifies. Setting a guardian costs a few hundredths of an XLM (the README's cost table has the measured fee),
 nothing has a lifetime of its own to extend, and the key is not on the ledger until its first use. All zeros is
 how "no key" is written in the message and in the `guardian_changed` event, so it is refused as a hash.
 

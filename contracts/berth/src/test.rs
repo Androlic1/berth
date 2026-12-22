@@ -3095,3 +3095,25 @@ fn the_guardian_message_is_laid_out_as_documented() {
     assert_eq!(bytes, expected);
     assert_eq!(bytes.len(), 126);
 }
+
+#[test]
+fn a_recovery_cannot_name_the_contract_itself() {
+    let (f, guardian) = Fixture::with_guardian(0);
+    let itself = f.berth.address.clone();
+    assert_eq!(
+        f.berth
+            .try_start_recovery(&itself, &guardian.for_recovery(&f, &itself)),
+        Err(Ok(Error::InvalidConfig))
+    );
+    assert_eq!(f.berth.recovery(), None);
+    // The refused call did not use up the guardian's number.
+    assert_eq!(f.berth.guardian().unwrap().nonce, 0);
+}
+
+#[test]
+fn naming_the_next_admin_is_published() {
+    let f = Fixture::new(config(1), 1);
+    let proposed = Address::generate(&f.env);
+    f.berth.propose_admin(&proposed);
+    assert!(std::format!("{:?}", f.env.events().all()).contains("admin_proposed"));
+}

@@ -41,28 +41,34 @@ transactions is in the list under [On testnet](#on-testnet) with a link to the e
 
 | For 10,000 customers        | A Stellar account for each                                                                             | Berth                                                                                                           |
 | --------------------------- | ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
-| To have the addresses       | 10,000 XLM set aside, 1 XLM minimum balance each, returned only when an account is closed with its key | 1,755 XLM paid once, 0.1755456 for each account opened, most of it the network's charge for storing a new entry |
+| To have the addresses       | 10,000 XLM set aside, 1 XLM minimum balance each, returned only when an account is closed with its key | 1,791 XLM paid once, 0.1790986 for each account opened, most of it the network's charge for storing a new entry |
 | To hold USDC as well        | 5,000 XLM more, 0.5 XLM for each trustline                                                             | nothing more: the contract holds the token, an account is a number                                              |
 | Keys to keep safe           | 10,000                                                                                                 | none: an address is the contract and the id                                                                     |
 | Sweeping the money together | a transaction from each account                                                                        | none: one contract holds it, and each balance is a number in it                                                 |
 
-| What happens                                          | Who pays the network | Fee, XLM  |
-| ----------------------------------------------------- | -------------------- | --------- |
-| A customer pays a deposit address                     | the customer         | 0.0006496 |
-| An attester reports a deposit                         | the attester         | 0.0019504 |
-| A payment to a drop address is collected, no attester | whoever collects     | 0.1418701 |
-| A merchant creates an invoice                         | the merchant         | 0.3474144 |
-| A customer signs a subscription limit, once           | the customer         | 0.442623  |
-| A period of a subscription is charged                 | the merchant         | 0.0012935 |
-| A merchant withdraws                                  | the merchant         | 0.0010815 |
-| A guardian key is set, once                           | the operator         | 0.0494952 |
+| What happens                                                                                                    | Who pays the network | The first time, XLM | Every time after, XLM |
+| --------------------------------------------------------------------------------------------------------------- | -------------------- | ------------------- | --------------------- |
+| An account is opened (the first on a new deployment, then each one after)                                       | its owner            | 0.1963132           | 0.1790986             |
+| A merchant creates an invoice (the same)                                                                        | the merchant         | 0.4422239           | 0.3544582             |
+| A customer signs a subscription limit (the same)                                                                | the customer         | 0.5424948           | 0.451599              |
+| A customer pays a W deposit address (the first payment a deployment ever gets, then each one after)             | the customer         | 0.0884162           | 0.0006496             |
+| A customer pays a drop address (the first payment to that address, then later ones to it)                       | the customer         | 0.0883977           | 0.0006311             |
+| A payment to a drop address is collected, no attester (the first collection from that address, then later ones) | whoever collects     | 0.1442594           | 0.0013101             |
+| A period of a subscription is charged                                                                           | the merchant         | 0.0012935           | 0.0012935             |
+| An attester reports a deposit                                                                                   | the attester         | 0.0019743           | not measured apart    |
+| A merchant withdraws                                                                                            | the merchant         | 0.0010815           | not measured apart    |
+| A guardian key is set                                                                                           | the operator         | 0.0504926           | not measured apart    |
 
 <!-- costs:end -->
 
-Three things to read with them. The fees are testnet's on the day they were measured; mainnet charges by the same
-rules at rates its validators set, so take them as the size of the thing and not as a quote. A charge, a
-withdrawal or a report costs a hundredth of what creating something does, because nothing new is stored. And
-the dearest lines are paid once: an account is opened once, a limit is signed once. What that buys is storage
+Four things to read with them. The fees are testnet's on the day they were measured; mainnet charges by the same
+rules at rates its validators set, so take them as the size of the thing and not as a quote. The first time
+costs more than every time after, and both are shown: the first call of a kind on a new deployment, the first
+payment to an address and the first collection from a drop address each set something up on the ledger. That
+matters most for drop addresses: every invoice has a drop address of its own, so a payer who uses it meets the
+first-time fee, while a payer who uses the `W...` address of the same invoice does not. A first collection costs more again when the account has never held that token, because its balance is then a new entry too; the payment on the landing page is such a case, and its links show what it paid. A charge, a withdrawal
+or a report costs a hundredth of what creating something does, because nothing new is stored. And the dearest
+lines are paid once: an account is opened once, a limit is signed once. What that buys is storage
 ahead of time: the contract keeps every entry it writes alive for the next 30 to 60 days and extends it whenever
 it is used, and the network charges for that time when the entry is written.
 
@@ -115,8 +121,8 @@ Open the address it prints (http://localhost:5173). The first page reads the ref
 opens: how many accounts it has, what it holds and what it owes. Three things to do there:
 
 - **Pay into the live contract, about 25 seconds.** One button makes a test key in the browser, opens an account
-  of your own on the reference deployment and pays 5 test XLM into it through a drop address: four transactions,
-  each with a link to the explorer, no wallet and no sandbox. The account's public page and the public audit of
+  of your own on the reference deployment and pays 5 test XLM into it through a drop address: the faucet funds
+  the key, then three transactions follow, each with a link to the explorer, no wallet and no sandbox. The account's public page and the public audit of
   the contract then show the payment.
 
 - **Buy something in the demo shop.** Three products, a button, and about half a minute while the page makes
@@ -195,33 +201,37 @@ to the explorer:
 
 <!-- reference:start -->
 
-| What                             | Value                                                                                                                                                                             | Fee paid, XLM |
-| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
-| Contract                         | [`CBGPIUOT6RNBVLXU7PQJP7GMBGYQZNQUX44744AM6LMIV6YKQGWTRDSD`](https://stellar.expert/explorer/testnet/contract/CBGPIUOT6RNBVLXU7PQJP7GMBGYQZNQUX44744AM6LMIV6YKQGWTRDSD)           |               |
-| Code hash                        | `6017b636f9482db8f24a28926107be6c02e72ca74bacd5e4747aed68a823a373`                                                                                                                |               |
-| Code hash of a drop              | `38b3ffc7d9364e9c2874f56ee33b83ee3c42794e9967d75c821a1c733e22f1bc`                                                                                                                |               |
-| Deployment                       | [`a58ee3c4af8a03b574544cf2091a039a8b5789aa47aa1cebdf0af15c8cba0b8c`](https://stellar.expert/explorer/testnet/tx/a58ee3c4af8a03b574544cf2091a039a8b5789aa47aa1cebdf0af15c8cba0b8c) | 0.0489706     |
-| An account is opened             | [`32cface85e59db297d32a466b2bb87cce3e5b81193605ed862cd7f960568a584`](https://stellar.expert/explorer/testnet/tx/32cface85e59db297d32a466b2bb87cce3e5b81193605ed862cd7f960568a584) | 0.3712886     |
-| Payment to a W address           | [`1f79c133852c4e55df2acf7fa8b140e7b75c78ab823d3c885febeacddc7f5f20`](https://stellar.expert/explorer/testnet/tx/1f79c133852c4e55df2acf7fa8b140e7b75c78ab823d3c885febeacddc7f5f20) | 0.0866709     |
-| An invoice is created            | [`55e8db80a189d0e1099eb8d439e657a078079ed8f0c894274e9a2b41e5d5d037`](https://stellar.expert/explorer/testnet/tx/55e8db80a189d0e1099eb8d439e657a078079ed8f0c894274e9a2b41e5d5d037) | 0.4334349     |
-| Part of the invoice is paid      | [`e7b49d96e7b1ea6e307fe98dfafaa1d6dc6489215ded9820b1c385042803568c`](https://stellar.expert/explorer/testnet/tx/e7b49d96e7b1ea6e307fe98dfafaa1d6dc6489215ded9820b1c385042803568c) | 0.0006496     |
-| Refund from an invoice           | [`434172dc2613c6df1de870f8fc97d3a633e342493b0fe2127bf1e52c718e7108`](https://stellar.expert/explorer/testnet/tx/434172dc2613c6df1de870f8fc97d3a633e342493b0fe2127bf1e52c718e7108) | 0.0010661     |
-| The partner opens an account     | [`434ca508ab2e3bd0aeb3351c9cfd12027dc53c862871aaa52d566986219a81e8`](https://stellar.expert/explorer/testnet/tx/434ca508ab2e3bd0aeb3351c9cfd12027dc53c862871aaa52d566986219a81e8) | 0.1755456     |
-| Income rule set                  | [`d997776e41abc228c7856e99a7cbe5119300a178e224989ed019d0a3f11606a9`](https://stellar.expert/explorer/testnet/tx/d997776e41abc228c7856e99a7cbe5119300a178e224989ed019d0a3f11606a9) | 0.1601142     |
-| An exact invoice is created      | [`03345c3498d2d93fec535774fe3b88ce446424c749464a67e2c7e33dde16aec0`](https://stellar.expert/explorer/testnet/tx/03345c3498d2d93fec535774fe3b88ce446424c749464a67e2c7e33dde16aec0) | 0.3474144     |
-| The customer signs a limit       | [`9b018ab990d40ed4e89fae972ddd754e4e1733d3eb9c0886ecb4f5bd27f78d8b`](https://stellar.expert/explorer/testnet/tx/9b018ab990d40ed4e89fae972ddd754e4e1733d3eb9c0886ecb4f5bd27f78d8b) | 0.5317112     |
-| Subscription charge              | [`e93b8f86a5459695b53d67f133c223f75aacd1c0ee190afc247ae0f443b04a97`](https://stellar.expert/explorer/testnet/tx/e93b8f86a5459695b53d67f133c223f75aacd1c0ee190afc247ae0f443b04a97) | 0.0012935     |
-| The customer signs up for a plan | [`22fb95166d2bae3047c550579e06f5798019eed449996cf073154fd3466f1ad4`](https://stellar.expert/explorer/testnet/tx/22fb95166d2bae3047c550579e06f5798019eed449996cf073154fd3466f1ad4) | 0.442623      |
-| Billing, first period            | [`f9fdc8cd220e0d41041c74f50b97836212557771f39f493e1764d4d168d078da`](https://stellar.expert/explorer/testnet/tx/f9fdc8cd220e0d41041c74f50b97836212557771f39f493e1764d4d168d078da) | 0.0012935     |
-| Billing, next period             | [`2e79d29433d56e481d16115f584859d980b8ecbe867ff2caf7f610abf7234a19`](https://stellar.expert/explorer/testnet/tx/2e79d29433d56e481d16115f584859d980b8ecbe867ff2caf7f610abf7234a19) | 0.0012935     |
-| Payment to a drop address        | [`8391fbc30af08c1897d51148900d283d077a31156737c42630eef0d11e8500c7`](https://stellar.expert/explorer/testnet/tx/8391fbc30af08c1897d51148900d283d077a31156737c42630eef0d11e8500c7) | 0.0866524     |
-| Its collection by a bystander    | [`6c74e7b4ea30778597873c7608966e9ca826db20706ab0bb0bcdeb4679101b20`](https://stellar.expert/explorer/testnet/tx/6c74e7b4ea30778597873c7608966e9ca826db20706ab0bb0bcdeb4679101b20) | 0.1418701     |
-| A false report by one attester   | [`889c3da1494805b5347b262bc1b7aca4ffc3860f6815005e80d1debaabc5f541`](https://stellar.expert/explorer/testnet/tx/889c3da1494805b5347b262bc1b7aca4ffc3860f6815005e80d1debaabc5f541) | 0.0019504     |
-| Withdrawal                       | [`ab94153753b67508dd60e68c745559caa8e656107510c65a7b6a04f83a9a1d2c`](https://stellar.expert/explorer/testnet/tx/ab94153753b67508dd60e68c745559caa8e656107510c65a7b6a04f83a9a1d2c) | 0.0010815     |
-| The guardian key is set          | [`0c44f233a00a75dcbee23bd07a9669e6215f5aa3534fae5c1f0c9b6d6bae64f2`](https://stellar.expert/explorer/testnet/tx/0c44f233a00a75dcbee23bd07a9669e6215f5aa3534fae5c1f0c9b6d6bae64f2) | 0.0494952     |
-| The guardian starts a recovery   | [`123bba9dc6938a6dbde0b06f8657115f3a53fc4b961d79d2dd2b528a3491a0f3`](https://stellar.expert/explorer/testnet/tx/123bba9dc6938a6dbde0b06f8657115f3a53fc4b961d79d2dd2b528a3491a0f3) | 0.0691345     |
-| The recovery is finished         | [`ce68547efa78502267643b253d85862c7f51c8278e794cea74603f2b6e641ec5`](https://stellar.expert/explorer/testnet/tx/ce68547efa78502267643b253d85862c7f51c8278e794cea74603f2b6e641ec5) | 0.0003748     |
-| Charge by the paid-API server    | [`385bfce46d38d3465a6ff56bd993069f1ff568babd53b39dae07a64c443c8400`](https://stellar.expert/explorer/testnet/tx/385bfce46d38d3465a6ff56bd993069f1ff568babd53b39dae07a64c443c8400) | 0.0012941     |
+| What                                       | Value                                                                                                                                                                             | Fee paid, XLM |
+| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
+| Contract                                   | [`CB375RUL2TJDECUFWPORQYXUPXYZKZ2URAAUCNBMP2VRNMSOWOKPPM4A`](https://stellar.expert/explorer/testnet/contract/CB375RUL2TJDECUFWPORQYXUPXYZKZ2URAAUCNBMP2VRNMSOWOKPPM4A)           |               |
+| Code hash                                  | `db501e376ce270b41b94589ad4e9aebad9dbd755e024b570bf51666bc67096c4`                                                                                                                |               |
+| Code hash of a drop                        | `38b3ffc7d9364e9c2874f56ee33b83ee3c42794e9967d75c821a1c733e22f1bc`                                                                                                                |               |
+| Deployment                                 | [`0e37d7d787e2200768e25b61cfb9178eb40f312464e72204579ce2a33a7f136a`](https://stellar.expert/explorer/testnet/tx/0e37d7d787e2200768e25b61cfb9178eb40f312464e72204579ce2a33a7f136a) | 0.0499523     |
+| An account is opened                       | [`ea47950c89cd68ee9e93a4730ed2cce2d78889c3e1ced3d7ca1001d5a391239b`](https://stellar.expert/explorer/testnet/tx/ea47950c89cd68ee9e93a4730ed2cce2d78889c3e1ced3d7ca1001d5a391239b) | 0.1963132     |
+| Payment to a W address                     | [`5971998293723fd3c67df445e982c1b705716e9f3e98b167240025185b1d5607`](https://stellar.expert/explorer/testnet/tx/5971998293723fd3c67df445e982c1b705716e9f3e98b167240025185b1d5607) | 0.0884162     |
+| An invoice is created                      | [`efdbb0a9724dd795466f8c35780ea5487655a838f8d75b735147ef35b303a522`](https://stellar.expert/explorer/testnet/tx/efdbb0a9724dd795466f8c35780ea5487655a838f8d75b735147ef35b303a522) | 0.4422239     |
+| Part of the invoice is paid                | [`d92f8335a731ee9e539c09c0ae2873cd25780015c02224e4d243c7d4a4bee043`](https://stellar.expert/explorer/testnet/tx/d92f8335a731ee9e539c09c0ae2873cd25780015c02224e4d243c7d4a4bee043) | 0.0006496     |
+| Refund from an invoice                     | [`f8fa43914e4931e3234b4ef75587a5c50c3df3735b05640f3bc02943e6c2aa32`](https://stellar.expert/explorer/testnet/tx/f8fa43914e4931e3234b4ef75587a5c50c3df3735b05640f3bc02943e6c2aa32) | 0.0010661     |
+| The partner opens an account               | [`233eaf1fbf12066bf0170cfe7a61ac9729ef99f01733f6cdaaa9bcc946d80cf4`](https://stellar.expert/explorer/testnet/tx/233eaf1fbf12066bf0170cfe7a61ac9729ef99f01733f6cdaaa9bcc946d80cf4) | 0.1790986     |
+| Income rule set                            | [`449ff809b63607bba412444651dd3fd744042d7ebed97f757301a88c21819835`](https://stellar.expert/explorer/testnet/tx/449ff809b63607bba412444651dd3fd744042d7ebed97f757301a88c21819835) | 0.1633555     |
+| An exact invoice is created                | [`cd3b5cd6b154e655ce49cbe7e562d6969251d2e3dc38c08b704c4297388dc64d`](https://stellar.expert/explorer/testnet/tx/cd3b5cd6b154e655ce49cbe7e562d6969251d2e3dc38c08b704c4297388dc64d) | 0.3544582     |
+| The customer signs a limit                 | [`fc7c78f549b0b0f22f44ccb6783903566f74daa30fd3d82f95f4059fb523003d`](https://stellar.expert/explorer/testnet/tx/fc7c78f549b0b0f22f44ccb6783903566f74daa30fd3d82f95f4059fb523003d) | 0.5424948     |
+| Subscription charge                        | [`3a5ad18600d3f9b8401fb8ba6258ed8d4155cbb2606416ddc6f40c1f2dd4ff22`](https://stellar.expert/explorer/testnet/tx/3a5ad18600d3f9b8401fb8ba6258ed8d4155cbb2606416ddc6f40c1f2dd4ff22) | 0.0012935     |
+| The customer signs up for a plan           | [`abfdb2e4783ec9696db8fcf111ff89c708485220dae216fbe36668a647006b67`](https://stellar.expert/explorer/testnet/tx/abfdb2e4783ec9696db8fcf111ff89c708485220dae216fbe36668a647006b67) | 0.451599      |
+| Billing, first period                      | [`cce3e2625f1ac4ea2cc402d7039d02e591b1e0588071cf859b69c202788dbc2e`](https://stellar.expert/explorer/testnet/tx/cce3e2625f1ac4ea2cc402d7039d02e591b1e0588071cf859b69c202788dbc2e) | 0.0012935     |
+| Billing, next period                       | [`8279c26fb7d543ab4b2ac0c1c9aa1be975d5af61ff3b106533b7c2a41e38dbbf`](https://stellar.expert/explorer/testnet/tx/8279c26fb7d543ab4b2ac0c1c9aa1be975d5af61ff3b106533b7c2a41e38dbbf) | 0.0012935     |
+| Payment to a drop address                  | [`9565b89b6b3500ad287e88630b43862d6459bdcb5f6c0819d0cc23168981bd8c`](https://stellar.expert/explorer/testnet/tx/9565b89b6b3500ad287e88630b43862d6459bdcb5f6c0819d0cc23168981bd8c) | 0.0883977     |
+| Its collection by a bystander              | [`426ece79552cc17d94233ad30832a2555f01f028eaa61b3b66a2349864af1adb`](https://stellar.expert/explorer/testnet/tx/426ece79552cc17d94233ad30832a2555f01f028eaa61b3b66a2349864af1adb) | 0.1447063     |
+| First payment to an account's drop address | [`582fc0d3ef5c325858fbf84d8958c44bcb293e7cfd2ce6a28b6d756d7a3eb8a6`](https://stellar.expert/explorer/testnet/tx/582fc0d3ef5c325858fbf84d8958c44bcb293e7cfd2ce6a28b6d756d7a3eb8a6) | 0.0883977     |
+| Its first collection                       | [`db957814bb4472e6cc18d34c329554b9cfbea2b75d18fd799a0a8a709c729bca`](https://stellar.expert/explorer/testnet/tx/db957814bb4472e6cc18d34c329554b9cfbea2b75d18fd799a0a8a709c729bca) | 0.1442594     |
+| A later payment to the same drop address   | [`3e0d2d8e9ad0b34b1208b290194a9d6c839bb9579efce18436b5c7c404dae0a3`](https://stellar.expert/explorer/testnet/tx/3e0d2d8e9ad0b34b1208b290194a9d6c839bb9579efce18436b5c7c404dae0a3) | 0.0006311     |
+| A later collection from it                 | [`1e5e2f05e1ee72a2cc565cc08ddd7e6082fa15260c8fddb906f57606b88416bc`](https://stellar.expert/explorer/testnet/tx/1e5e2f05e1ee72a2cc565cc08ddd7e6082fa15260c8fddb906f57606b88416bc) | 0.0013101     |
+| A false report by one attester             | [`3581e3b55679b2e808dc52972e34b0f69c08c745b68067adde1505e8aff87e2c`](https://stellar.expert/explorer/testnet/tx/3581e3b55679b2e808dc52972e34b0f69c08c745b68067adde1505e8aff87e2c) | 0.0019743     |
+| Withdrawal                                 | [`08757bbff731291023b6db394f7624f0d40f80a979889e1707614d34943605ea`](https://stellar.expert/explorer/testnet/tx/08757bbff731291023b6db394f7624f0d40f80a979889e1707614d34943605ea) | 0.0010815     |
+| The guardian key is set                    | [`542d87f59f0ba7608464f0c925b3ef31bc06279e69e74e6dc335d7c4a333432b`](https://stellar.expert/explorer/testnet/tx/542d87f59f0ba7608464f0c925b3ef31bc06279e69e74e6dc335d7c4a333432b) | 0.0504926     |
+| The guardian starts a recovery             | [`392d9ad1cd8ff8dc06feb2bb71a4bbbf18daef492b19d9eca2177391e55e2333`](https://stellar.expert/explorer/testnet/tx/392d9ad1cd8ff8dc06feb2bb71a4bbbf18daef492b19d9eca2177391e55e2333) | 0.0705059     |
+| The recovery is finished                   | [`d13b74ef0a4e06252f4ed49b86ed366c10eed7608c765409548f713cf93d602c`](https://stellar.expert/explorer/testnet/tx/d13b74ef0a4e06252f4ed49b86ed366c10eed7608c765409548f713cf93d602c) | 0.0003756     |
+| Charge by the paid-API server              | [`31181a145426139931c5e3977dc5e41b22103aef4e8d1545c6221743592d2fa6`](https://stellar.expert/explorer/testnet/tx/31181a145426139931c5e3977dc5e41b22103aef4e8d1545c6221743592d2fa6) | 0.0012941     |
 
 <!-- reference:end -->
 
@@ -231,8 +241,8 @@ demo left behind and that the contract holds what it owes. The list it checks is
 
 ```
 npm run build
-BERTH_CONTRACT=CBGPIUOT6RNBVLXU7PQJP7GMBGYQZNQUX44744AM6LMIV6YKQGWTRDSD npm run berth -- info
-BERTH_CONTRACT=CBGPIUOT6RNBVLXU7PQJP7GMBGYQZNQUX44744AM6LMIV6YKQGWTRDSD npm run berth -- audit
+BERTH_CONTRACT=CB375RUL2TJDECUFWPORQYXUPXYZKZ2URAAUCNBMP2VRNMSOWOKPPM4A npm run berth -- info
+BERTH_CONTRACT=CB375RUL2TJDECUFWPORQYXUPXYZKZ2URAAUCNBMP2VRNMSOWOKPPM4A npm run berth -- audit
 ```
 
 The code on the ledger is the code in this repository. `berth deploy` uploads the built contract kept in
@@ -240,7 +250,7 @@ The code on the ledger is the code in this repository. `berth deploy` uploads th
 
 ```
 sha256sum packages/cli/wasm/berth.wasm packages/cli/wasm/berth_drop.wasm
-stellar contract fetch --id CBGPIUOT6RNBVLXU7PQJP7GMBGYQZNQUX44744AM6LMIV6YKQGWTRDSD --network testnet --out-file onchain.wasm
+stellar contract fetch --id CB375RUL2TJDECUFWPORQYXUPXYZKZ2URAAUCNBMP2VRNMSOWOKPPM4A --network testnet --out-file onchain.wasm
 sha256sum onchain.wasm
 ```
 
@@ -411,7 +421,7 @@ be breakable that way. Berth uses it for a second key over the contract.
 ```
 npm run berth -- guardian new vault                      # a key in .berth/keys; it needs no account and no XLM
 npm run berth -- guardian set vault --delay 17280 --as admin
-npm run berth -- upgrade --as admin                      # refused: GuardianSignatureNeeded
+npm run berth -- upgrade --as admin                      # refused before anything is sent: it needs --guardian
 npm run berth -- upgrade --as admin --guardian vault     # goes through, signed by both
 ```
 
@@ -433,8 +443,12 @@ Three choices in how it is built:
   it with `--proof`. The message names the network, the contract, the action and a number that is used once, so
   a signature fits one action on one contract, once.
 - The contract keeps 32 bytes, the SHA-256 of the key, not the 1,952 bytes of the key. The key comes with each
-  signature and is checked against the hash. Setting a guardian this way costs about a hundredth of what storing
-  the key did when that was measured (0.012 XLM against 1.6), and the key is not published until it is first used.
+  signature and is checked against the hash. Setting a guardian this way costs a few hundredths of an XLM
+  (the measured fee is in the table under "What it costs") where storing the key cost 1.6, and the key is not
+  published until it is first used.
+- A signature by the guardian has no date on it. It stays good until the guardian's next signature is used on
+  that contract, whatever that one is for; an owner who signed for something and thought better of it uses the
+  number up with any other signed action.
 - Everything else about the contract is untouched by it: with no guardian set, `upgrade` works as before.
 
 What it does not do is in [docs/LIMITS.md](docs/LIMITS.md): the admin's other powers stay with the admin key,
@@ -664,7 +678,7 @@ scripts             bindings generation, load test, billing test, browser tests,
 ## Tests
 
 ```
-cargo test          90 contract tests, including a randomised solvency invariant
+cargo test          92 contract tests, including a randomised solvency invariant
 npm test            215 tests of the SDK, the attester, the audit, the notifier, the biller, the command line and plan links
 npm run demo        the whole flow against testnet
 npm run verify      what this README says about the reference deployment, against the network

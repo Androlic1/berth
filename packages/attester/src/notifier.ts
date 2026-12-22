@@ -103,6 +103,8 @@ export const EVENT_TYPES = [
   'subscription_cancelled',
   'guardian_changed',
   'recovery_started',
+  'admin_proposed',
+  'drop_code_set',
 ];
 
 export const DEFAULT_TYPES = [

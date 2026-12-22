@@ -153,6 +153,9 @@ function Owned({ address, contractId, id }: { address: string; contractId: strin
   useTokenNames(tokens);
   const token = tokens.includes(chosen) ? chosen : XLM;
   const balance = state?.balances[token] ?? 0n;
+  // What was said about one wallet's action is not left on screen for another wallet.
+  const signerAddress = signer?.address;
+  useEffect(() => setNote(null), [signerAddress]);
   const isOwner = signer !== null && state?.account.owner === signer.address;
   const with_ = signer?.asks ? ` with ${signer.name}` : '';
 

@@ -253,7 +253,7 @@ function Guardian({ sandbox, snap }: ViewProps) {
               {guardian.delayLedgers} ledgers, signatures used so far: {guardian.nonce}
             </span>
           </div>
-          {!sandbox.holdsGuardian() && (
+          {!sandbox.holdsGuardian(guardian.keyHash) && (
             <p className="hint">This browser does not hold that key, so it can only watch.</p>
           )}
           <div className="rule">
@@ -294,7 +294,7 @@ function Guardian({ sandbox, snap }: ViewProps) {
               small
               action="guardian-upgrade"
               lock="guardian"
-              disabled={!sandbox.holdsGuardian()}
+              disabled={!sandbox.holdsGuardian(guardian.keyHash)}
               onClick={() =>
                 run(
                   'guardian-upgrade',
@@ -334,7 +334,7 @@ function Guardian({ sandbox, snap }: ViewProps) {
                 small
                 action="guardian-recover"
                 lock="guardian"
-                disabled={!sandbox.holdsGuardian()}
+                disabled={!sandbox.holdsGuardian(guardian.keyHash)}
                 onClick={() =>
                   run(
                     'guardian-recover',
@@ -354,7 +354,7 @@ function Guardian({ sandbox, snap }: ViewProps) {
               small
               action="guardian-remove"
               lock="guardian"
-              disabled={!sandbox.holdsGuardian()}
+              disabled={!sandbox.holdsGuardian(guardian.keyHash)}
               onClick={() =>
                 run('guardian-remove', 'Guardian key removed', () => sandbox.removeGuardian(), 'guardian')
               }

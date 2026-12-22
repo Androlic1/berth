@@ -318,6 +318,31 @@ export async function demo(c: Context): Promise<void> {
     `invoice ${InvoiceStatus[(await berth.invoice(proven.id))!.status]}, and the bystander got nothing for it`,
   );
 
+  // The same again to the merchant's own drop address, twice: the first payment to an address and
+  // its first collection set the address up on the ledger; the ones after it do not.
+  const own = berth.dropAddress(account);
+  const pays = () =>
+    payToAddress({ network, signer: keys.customer, token: xlm, to: own, amount: toUnits('1') });
+  shown("First payment to an account's drop address", await pays(), {
+    kind: 'pay',
+    id: account.toString(),
+    via: 'drop',
+  });
+  shown('Its first collection', (await berth.as(keys.partner).collect(account, xlm)).hash, {
+    kind: 'call',
+    fn: 'collect',
+  });
+  shown('A later payment to the same drop address', await pays(), {
+    kind: 'pay',
+    id: account.toString(),
+    via: 'drop',
+  });
+  shown('A later collection from it', (await berth.as(keys.partner).collect(account, xlm)).hash, {
+    kind: 'call',
+    fn: 'collect',
+  });
+  say(`the merchant's own drop address was paid and collected twice more, 1 XLM each time`);
+
   step('One attester lies: it reports 1,000 XLM that never arrived');
   const scan = await scanDeposits({
     rpcUrl: network.rpcUrl,

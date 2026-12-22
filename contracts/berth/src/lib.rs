@@ -852,6 +852,7 @@ impl Berth {
 
     /// Replaces the configuration. Signed by the admin.
     pub fn set_config(env: Env, config: Config) -> Result<(), Error> {
+        storage::bump_instance(&env);
         storage::admin(&env).require_auth();
         check_config(&env, &config, storage::attesters(&env).len())?;
         storage::set_config(&env, &config);
@@ -869,6 +870,7 @@ impl Berth {
     /// Replaces the attester list and the threshold together, so the two
     /// can never disagree. Signed by the admin.
     pub fn set_attesters(env: Env, attesters: Vec<Address>, threshold: u32) -> Result<(), Error> {
+        storage::bump_instance(&env);
         storage::admin(&env).require_auth();
         check_attesters(&attesters)?;
         let mut config = storage::config(&env);
@@ -887,11 +889,13 @@ impl Berth {
     /// hash of the uploaded `berth-drop` contract. Signed by the admin.
     /// It can be set once; drops already paid into must keep working.
     pub fn set_drop_code(env: Env, wasm_hash: BytesN<32>) -> Result<(), Error> {
+        storage::bump_instance(&env);
         storage::admin(&env).require_auth();
         if storage::drop_code(&env).is_some() {
             return Err(Error::DropsAlreadyEnabled);
         }
         storage::set_drop_code(&env, &wasm_hash);
+        DropCodeSet { wasm_hash }.publish(&env);
         Ok(())
     }
 
@@ -903,6 +907,7 @@ impl Berth {
     /// Stops or resumes everything except administration. Signed by the
     /// admin.
     pub fn set_paused(env: Env, paused: bool) {
+        storage::bump_instance(&env);
         storage::admin(&env).require_auth();
         storage::set_paused(&env, paused);
         PausedChanged { paused }.publish(&env);
@@ -911,12 +916,15 @@ impl Berth {
     /// Names the next admin. Signed by the admin. Nothing changes until
     /// the named address calls `accept_admin`.
     pub fn propose_admin(env: Env, new_admin: Address) {
+        storage::bump_instance(&env);
         storage::admin(&env).require_auth();
         storage::set_pending_admin(&env, Some(&new_admin));
+        AdminProposed { new_admin }.publish(&env);
     }
 
     /// Completes an admin handover. Signed by the proposed admin.
     pub fn accept_admin(env: Env) -> Result<(), Error> {
+        storage::bump_instance(&env);
         let pending = storage::pending_admin(&env).ok_or(Error::NoPendingAdmin)?;
         pending.require_auth();
         storage::set_admin(&env, &pending);
@@ -933,6 +941,7 @@ impl Berth {
         wasm_hash: BytesN<32>,
         proof: Option<GuardianProof>,
     ) -> Result<(), Error> {
+        storage::bump_instance(&env);
         storage::admin(&env).require_auth();
         if let Some(guardian) = storage::guardian(&env) {
             let payload = Bytes::from_array(&env, &wasm_hash.to_array());
@@ -959,6 +968,7 @@ impl Berth {
         delay_ledgers: u32,
         proof: Option<GuardianProof>,
     ) -> Result<(), Error> {
+        storage::bump_instance(&env);
         storage::admin(&env).require_auth();
         if delay_ledgers > MAX_RECOVERY_DELAY {
             return Err(Error::InvalidConfig);
@@ -1013,7 +1023,13 @@ impl Berth {
         new_admin: Address,
         proof: GuardianProof,
     ) -> Result<u32, Error> {
+        storage::bump_instance(&env);
         let guardian = storage::guardian(&env).ok_or(Error::GuardianNotSet)?;
+        // The contract cannot sign for itself, so as its own admin it would
+        // have none.
+        if new_admin == env.current_contract_address() {
+            return Err(Error::InvalidConfig);
+        }
         let payload = new_admin.clone().to_xdr(&env);
         guardian_signed(
             &env,
@@ -1043,6 +1059,7 @@ impl Berth {
 
     /// Completes a recovery whose delay has passed. Anyone may send it.
     pub fn finish_recovery(env: Env) -> Result<(), Error> {
+        storage::bump_instance(&env);
         let recovery = storage::recovery(&env).ok_or(Error::NoRecovery)?;
         if env.ledger().sequence() < recovery.ready_ledger {
             return Err(Error::RecoveryNotReady);

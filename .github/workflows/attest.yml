@@ -13,6 +13,13 @@
 # demo-attester-a.secret and demo-attester-b.secret. They are testnet keys.
 # Never put a key in this file.
 #
+# Both keys in one repository means whoever controls the repository controls
+# both attesters: fine for a demo, while attesters that are meant to check
+# each other belong in separate repositories or on separate machines.
+#
+# GitHub turns scheduled workflows off after 60 days without activity in the
+# repository, and says so by email; "Enable workflow" turns them on again.
+#
 # GitHub starts scheduled workflows late when it is busy, so a credit can
 # take ten minutes or more. An attester that has to be prompt runs as
 # `berth attest run` on a machine of its own.
@@ -37,22 +44,33 @@ jobs:
     timeout-minutes: 10
     env:
       BERTH_CONTRACT: ${{ vars.BERTH_CONTRACT }}
-      ATTESTER_A_SECRET: ${{ secrets.ATTESTER_A_SECRET }}
-      ATTESTER_B_SECRET: ${{ secrets.ATTESTER_B_SECRET }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      # Pinned to commits, not tags: a tag can be moved to other code.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
+      # No key is in the environment while dependencies are installed and built.
       - run: npm ci
       - run: npm run build
+      # Only whether each key is set is passed on, never the key.
+      - name: Which attesters are set
+        id: have
+        run: |
+          echo "a=${{ secrets.ATTESTER_A_SECRET != '' }}" >> "$GITHUB_OUTPUT"
+          echo "b=${{ secrets.ATTESTER_B_SECRET != '' }}" >> "$GITHUB_OUTPUT"
       # Each attester reads the ledger for itself and reports what it finds.
       # A run starts with no memory of the last one, so it reads everything
-      # the RPC still keeps; what is already reported is skipped.
+      # the RPC still keeps; what is already reported is skipped. One that
+      # fails does not keep the other from reporting.
       - name: First attester
-        if: ${{ env.ATTESTER_A_SECRET != '' }}
-        run: BERTH_SECRET="$ATTESTER_A_SECRET" npm run berth -- attest once --rescan --state "$RUNNER_TEMP/a.json"
+        if: ${{ !cancelled() && steps.have.outputs.a == 'true' }}
+        env:
+          BERTH_SECRET: ${{ secrets.ATTESTER_A_SECRET }}
+        run: npm run berth -- attest once --rescan --state "$RUNNER_TEMP/a.json"
       - name: Second attester
-        if: ${{ env.ATTESTER_B_SECRET != '' }}
-        run: BERTH_SECRET="$ATTESTER_B_SECRET" npm run berth -- attest once --rescan --state "$RUNNER_TEMP/b.json"
+        if: ${{ !cancelled() && steps.have.outputs.b == 'true' }}
+        env:
+          BERTH_SECRET: ${{ secrets.ATTESTER_B_SECRET }}
+        run: npm run berth -- attest once --rescan --state "$RUNNER_TEMP/b.json"

@@ -149,6 +149,7 @@ export function SignerPick(props: {
             >
               {connecting === choice.id && <span className="spinner" aria-hidden />}
               {choice.name}
+              {!here && <small className="wallet-missing"> · not installed in this browser</small>}
             </button>
           );
         })}

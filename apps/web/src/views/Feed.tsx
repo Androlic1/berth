@@ -170,6 +170,13 @@ function describe(
       return { text: `Attester set changed, ${d.count} attester(s)`, tone: 'mute' };
     case 'paused_changed':
       return { text: d.paused ? 'Contract paused' : 'Contract resumed', tone: d.paused ? 'bad' : 'ok' };
+    case 'admin_proposed':
+      return {
+        text: `${who(sandbox, (e.data as { new_admin: string }).new_admin)} was named as the next operator; nothing changes until that key accepts`,
+        tone: 'wait',
+      };
+    case 'drop_code_set':
+      return { text: 'Drop addresses turned on', tone: 'mute' };
     case 'guardian_changed': {
       const hash = (e.data as { key_hash?: Uint8Array } | null)?.key_hash;
       const set = hash !== undefined && hash.some((byte) => byte !== 0);

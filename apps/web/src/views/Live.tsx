@@ -3,6 +3,7 @@ import { Keypair } from '@stellar/stellar-sdk';
 import {
   Berth,
   depositAddress,
+  OutcomeUnknownError,
   fundWithFriendbot,
   latestLedger,
   payToAddress,
@@ -66,22 +67,36 @@ interface Visitor {
 // Not among the sandbox's own entries: starting or resetting a sandbox leaves the visitor's account alone.
 const STORE = 'berth.visitor.v1';
 
-/** The visitor as last saved; what the page goes by when the browser keeps nothing. */
+/** The visitor as last saved here; what the page goes by when the browser keeps nothing. */
 let remembered: Visitor | undefined;
 
-function loadVisitor(): Visitor | undefined {
-  if (remembered?.contract === REFERENCE_CONTRACT) return remembered;
+function usable(found: Visitor | null | undefined): Visitor | undefined {
+  if (!found || found.contract !== REFERENCE_CONTRACT || typeof found.secret !== 'string') return undefined;
   try {
-    const found = JSON.parse(localStorage.getItem(STORE) ?? 'null') as Visitor | null;
-    if (found && found.contract === REFERENCE_CONTRACT && typeof found.secret === 'string') {
-      Keypair.fromSecret(found.secret);
-      remembered = found;
-      return found;
+    Keypair.fromSecret(found.secret);
+  } catch {
+    return undefined;
+  }
+  // An id that is not a number is dropped; the account is then looked up on the ledger.
+  const id = typeof found.id === 'string' && /^\d{1,19}$/.test(found.id) ? found.id : undefined;
+  return { contract: found.contract, secret: found.secret, funded: found.funded === true, id };
+}
+
+/**
+ * What the browser keeps comes first, so that another tab's key and account
+ * are seen here too; the copy in memory serves a browser that keeps nothing.
+ */
+function loadVisitor(): Visitor | undefined {
+  try {
+    const stored = usable(JSON.parse(localStorage.getItem(STORE) ?? 'null') as Visitor | null);
+    if (stored) {
+      remembered = stored;
+      return stored;
     }
   } catch {
-    // Unreadable, or not a key: start again.
+    // Unreadable: go by what this tab remembers.
   }
-  return undefined;
+  return usable(remembered);
 }
 
 function saveVisitor(visitor: Visitor): void {
@@ -93,14 +108,21 @@ function saveVisitor(visitor: Visitor): void {
   }
 }
 
+/** Runs one thing at a time across the tabs of this browser, where the browser can do that. */
+function oneTabAtATime<T>(name: string, work: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
+  return locks ? (locks.request(name, work) as Promise<T>) : work();
+}
+
 /**
  * The visitor's key, made and funded by the faucet. The page starts this
  * when it opens, so that the faucet's few seconds are over by the time the
- * button is pressed; it sends nothing to the contract by itself.
+ * button is pressed; it sends nothing to the contract by itself. Two tabs
+ * opened together make one key between them.
  */
 let funding: Promise<void> | undefined;
 function fundedVisitor(): Promise<void> {
-  funding ??= (async () => {
+  funding ??= oneTabAtATime('berth.visitor.key', async () => {
     let visitor = loadVisitor() ?? { contract: REFERENCE_CONTRACT, secret: Keypair.random().secret() };
     saveVisitor(visitor);
     if (!visitor.funded) {
@@ -109,13 +131,13 @@ function fundedVisitor(): Promise<void> {
       visitor = { ...(loadVisitor() ?? visitor), funded: true };
       saveVisitor(visitor);
     }
-  })();
+  });
   // A failed attempt is not kept: the next call asks the faucet again.
   funding.catch(() => (funding = undefined));
   return funding;
 }
 
-type StepState = 'todo' | 'running' | 'done';
+type StepState = 'todo' | 'running' | 'done' | 'failed';
 interface Step {
   title: string;
   state: StepState;
@@ -133,6 +155,135 @@ const PLAN = [
 ];
 
 /**
+ * The payment under way. It is kept outside the component: a visitor who
+ * leaves the page and comes back finds the same payment still running, not
+ * a button that would start a second one.
+ */
+interface Payment {
+  steps: Step[] | null;
+  busy: boolean;
+  problem: string | null;
+  /** The visitor's account as the payment last left it. */
+  credited?: { id: bigint; balance: bigint };
+}
+let payment: Payment = { steps: null, busy: false, problem: null };
+const watchers = new Set<() => void>();
+function show(next: Partial<Payment>): void {
+  payment = { ...payment, ...next };
+  for (const tell of watchers) tell();
+}
+
+const ELSEWHERE =
+  'A payment is already under way in another tab of this browser. Wait for it to finish there.';
+
+async function pay(): Promise<void> {
+  if (payment.busy) return;
+  const list: Step[] = PLAN.map((title) => ({ title, state: 'todo' }));
+  const draw = () => show({ steps: list.map((step) => ({ ...step })) });
+  show({ busy: true, problem: null });
+  const run = async (index: number, work: () => Promise<Partial<Step> | void>) => {
+    list[index]!.state = 'running';
+    draw();
+    try {
+      Object.assign(list[index]!, (await work()) ?? {});
+    } catch (error) {
+      list[index]!.state = 'failed';
+      draw();
+      throw error;
+    }
+    list[index]!.state = 'done';
+    draw();
+  };
+  const all = async () => {
+    draw();
+    let visitor: Visitor = { contract: REFERENCE_CONTRACT, secret: '' };
+    await run(0, async () => {
+      await fundedVisitor();
+      // Read after the wait: an earlier payment, here or in another tab, may have opened the account meanwhile.
+      visitor = loadVisitor()!;
+      return { detail: short(Keypair.fromSecret(visitor.secret).publicKey(), 8, 8) };
+    });
+    const key = Keypair.fromSecret(visitor.secret);
+    const berth = new Berth({ contractId: REFERENCE_CONTRACT, network: NETWORK, signer: key });
+
+    let id = visitor.id ? BigInt(visitor.id) : undefined;
+    await run(1, async () => {
+      let hash: string | undefined;
+      if (id === undefined) {
+        // The ledger is asked first: an account opened just before a reload, or one whose
+        // outcome was never read, is found here and not opened a second time.
+        const mine = await berth.accountsOf(key.publicKey());
+        if (mine.length > 0) {
+          id = mine.reduce((a, b) => (a > b ? a : b));
+        } else {
+          const opened = await berth.openAccount();
+          id = opened.value;
+          hash = opened.hash;
+        }
+        visitor = { ...(loadVisitor() ?? visitor), id: id.toString() };
+        saveVisitor(visitor);
+      }
+      return {
+        detail: `account ${id}, address ${short(depositAddress(REFERENCE_CONTRACT, id), 8, 8)}`,
+        hash,
+      };
+    });
+
+    const drop = berth.dropAddress(id!);
+    await run(2, async () => {
+      // Money that already waits there (a transfer whose outcome was not read, or a collect that
+      // failed) is not sent again.
+      const waiting = await tokenBalance(NETWORK, XLM, drop).catch(() => 0n);
+      if (waiting >= AMOUNT) {
+        return {
+          detail: `${money(waiting, XLM)} already waits at ${short(drop, 8, 8)}; nothing more is sent`,
+        };
+      }
+      const hash = await payToAddress({
+        network: NETWORK,
+        signer: key,
+        token: XLM,
+        to: drop,
+        amount: AMOUNT,
+      });
+      return { detail: `to ${short(drop, 8, 8)}`, hash };
+    });
+
+    await run(3, async () => {
+      const collected = await berth.collect(id!, XLM);
+      show({ credited: { id: id!, balance: await berth.balance(id!, XLM) } });
+      return {
+        detail: `no attester, no trust: ${money(collected.value, XLM)} credited`,
+        hash: collected.hash,
+      };
+    });
+  };
+  try {
+    const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
+    if (locks) {
+      await locks.request('berth.visitor.pay', { ifAvailable: true }, async (lock) => {
+        if (!lock) {
+          show({ steps: null, problem: ELSEWHERE });
+          return;
+        }
+        await all();
+      });
+    } else {
+      await all();
+    }
+  } catch (error) {
+    show({
+      problem:
+        error instanceof OutcomeUnknownError
+          ? 'The network did not report the outcome of the last step in time.'
+          : explain(error),
+    });
+  } finally {
+    show({ busy: false });
+  }
+}
+
+/**
  * The live contract on the landing page: what it holds right now, and a
  * payment into it that the visitor makes on the spot. There is no server of
  * ours behind either; the page talks to the public RPC and the faucet.
@@ -140,9 +291,7 @@ const PLAN = [
 export function Live() {
   const [facts, setFacts] = useState<Facts | null>(null);
   const [unread, setUnread] = useState(false);
-  const [steps, setSteps] = useState<Step[] | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [{ steps, busy, problem }, setPayment] = useState(payment);
   const [mine, setMine] = useState<{ id: bigint; balance: bigint } | null>(null);
   const alive = useRef(true);
 
@@ -175,80 +324,26 @@ export function Live() {
     void refresh();
     fundedVisitor().catch(() => undefined);
     const timer = setInterval(() => void refresh(), 10_000);
+    let wasBusy = payment.busy;
+    const tell = () => {
+      setPayment(payment);
+      if (payment.credited) {
+        // Shown once: a later read of the ledger is newer than this.
+        setMine(payment.credited);
+        payment = { ...payment, credited: undefined };
+      }
+      // A payment that just ended changed the figures.
+      if (wasBusy && !payment.busy) void refresh();
+      wasBusy = payment.busy;
+    };
+    watchers.add(tell);
+    tell();
     return () => {
       alive.current = false;
       clearInterval(timer);
+      watchers.delete(tell);
     };
   }, [refresh]);
-
-  const pay = async () => {
-    if (busy) return;
-    setBusy(true);
-    setProblem(null);
-    const list: Step[] = PLAN.map((title) => ({ title, state: 'todo' }));
-    const show = () => alive.current && setSteps(list.map((step) => ({ ...step })));
-    const run = async (index: number, work: () => Promise<Partial<Step> | void>) => {
-      list[index]!.state = 'running';
-      show();
-      Object.assign(list[index]!, (await work()) ?? {});
-      list[index]!.state = 'done';
-      show();
-    };
-    try {
-      let visitor: Visitor = { contract: REFERENCE_CONTRACT, secret: '' };
-      await run(0, async () => {
-        await fundedVisitor();
-        // Read after the wait: an earlier payment may have opened the account meanwhile.
-        visitor = loadVisitor()!;
-        return { detail: short(Keypair.fromSecret(visitor.secret).publicKey(), 8, 8) };
-      });
-      const key = Keypair.fromSecret(visitor.secret);
-      const berth = new Berth({ contractId: REFERENCE_CONTRACT, network: NETWORK, signer: key });
-
-      let id = visitor.id ? BigInt(visitor.id) : undefined;
-      await run(1, async () => {
-        let hash: string | undefined;
-        if (id === undefined) {
-          const opened = await berth.openAccount();
-          id = opened.value;
-          hash = opened.hash;
-          visitor = { ...visitor, id: id.toString() };
-          saveVisitor(visitor);
-        }
-        return {
-          detail: `account ${id}, address ${short(depositAddress(REFERENCE_CONTRACT, id), 8, 8)}`,
-          hash,
-        };
-      });
-
-      const drop = berth.dropAddress(id!);
-      await run(2, async () => {
-        const hash = await payToAddress({
-          network: NETWORK,
-          signer: key,
-          token: XLM,
-          to: drop,
-          amount: AMOUNT,
-        });
-        return { detail: `to ${short(drop, 8, 8)}`, hash };
-      });
-
-      await run(3, async () => {
-        const collected = await berth.collect(id!, XLM);
-        const balance = await berth.balance(id!, XLM);
-        if (alive.current) setMine({ id: id!, balance });
-        return {
-          detail: `no attester, no trust: ${money(collected.value, XLM)} credited`,
-          hash: collected.hash,
-        };
-      });
-      void refresh();
-    } catch (error) {
-      if (alive.current) setProblem(explain(error));
-    } finally {
-      if (alive.current) setBusy(false);
-    }
-  };
 
   const address = mine ? depositAddress(REFERENCE_CONTRACT, mine.id) : undefined;
   const balanced = facts ? facts.held >= facts.owed : undefined;
@@ -320,8 +415,8 @@ export function Live() {
         {!steps && !mine && (
           <p>
             One click makes a test key in this browser, opens your own account on the contract above and pays
-            5 test XLM into it through a drop address. Four real transactions, each with a link to the
-            explorer. No wallet, no sign-up.
+            5 test XLM into it through a drop address. The faucet funds the key, then three real transactions
+            follow, each with a link to the explorer. No wallet, no sign-up.
           </p>
         )}
         {steps && (
@@ -329,7 +424,15 @@ export function Live() {
             {steps.map((step) => (
               <li key={step.title} className={`step step-${step.state}`}>
                 <span className="step-mark" aria-hidden>
-                  {step.state === 'done' ? '✓' : step.state === 'running' ? <span className="spinner" /> : ''}
+                  {step.state === 'done' ? (
+                    '✓'
+                  ) : step.state === 'running' ? (
+                    <span className="spinner" />
+                  ) : step.state === 'failed' ? (
+                    '!'
+                  ) : (
+                    ''
+                  )}
                 </span>
                 <span>
                   {step.title}
@@ -357,7 +460,16 @@ export function Live() {
             </a>
           </p>
         )}
-        {problem && <p className="error">That did not go through: {problem} Press the button to go on.</p>}
+        {problem === ELSEWHERE ? (
+          <p className="error">{problem}</p>
+        ) : (
+          problem && (
+            <p className="error">
+              That did not go through: {problem} Press the button to go on: the page first checks what already
+              arrived, so nothing is opened or sent twice.
+            </p>
+          )
+        )}
         <div className="hero-cta">
           <button
             type="button"
@@ -368,7 +480,7 @@ export function Live() {
             onClick={() => void pay()}
           >
             {busy && <span className="spinner" aria-hidden />}
-            {mine || steps ? 'Pay 5 XLM more' : 'Make a live payment'}
+            {problem && problem !== ELSEWHERE ? 'Go on' : mine ? 'Pay 5 XLM more' : 'Make a live payment'}
           </button>
         </div>
       </article>
