@@ -824,7 +824,13 @@ export class Berth {
         if (this.maxFee !== undefined) {
           // What the transaction offers to pay: the network's charge for what
           // the call reads, writes and keeps, as the simulation priced it.
-          const fee = BigInt((assembled as { built?: { fee?: string } }).built?.fee ?? '0');
+          const asked = (assembled as { built?: { fee?: string } }).built?.fee;
+          // A limit that cannot be checked is not passed: nothing is sent.
+          if (asked === undefined)
+            throw new NotSentError(
+              'the fee of this call could not be read, so its limit could not be checked. Nothing was sent',
+            );
+          const fee = BigInt(asked);
           if (fee > this.maxFee) throw new FeeTooHighError(fee, this.maxFee);
         }
         const watch = dropWatcher(this.network, assembled);

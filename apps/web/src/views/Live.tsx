@@ -13,6 +13,7 @@ import {
   tokenBalance,
 } from '@berth/sdk';
 import { REFERENCE_CONTRACT } from '../reference';
+import { SHARED_DEMO } from '../shared-demo';
 import { NETWORK, XLM } from '../sandbox';
 import { Chip, Tx, explain, money, short } from '../ui';
 
@@ -185,6 +186,8 @@ interface Payment {
   problem: string | null;
   /** The visitor's account as the payment last left it. */
   credited?: { id: bigint; balance: bigint };
+  /** It stopped because the network asked more for a step than the page lets one cost. */
+  tooDear?: boolean;
 }
 let payment: Payment = { steps: null, busy: false, problem: null };
 const watchers = new Set<() => void>();
@@ -197,11 +200,12 @@ const ELSEWHERE =
   'A payment is already under way in another tab of this browser. Wait for it to finish there.';
 
 /**
- * The most one step may pay the network: 1,200 XLM. A key gets 10,000 from
- * the faucet and the two flows take up to eight calls, so above this the key
- * would run dry half way; the step is not sent and the page says why.
+ * The most one step may pay the network: 300 XLM. No transaction can offer
+ * more than about 429, and a key gets 10,000 from the faucet for up to eight
+ * calls. Above this the step is not sent and the page says why, and offers
+ * the run on the shared demo accounts, which opens nothing.
  */
-const MOST_FEE = 12_000_000_000n;
+const MOST_FEE = 3_000_000_000n;
 
 type Run = (index: number, work: () => Promise<Partial<Step> | void>) => Promise<void>;
 
@@ -216,7 +220,7 @@ async function inSteps(
 ): Promise<void> {
   const list: Step[] = plan.map((title) => ({ title, state: 'todo' }));
   const draw = () => tell({ steps: list.map((step) => ({ ...step })) });
-  tell({ busy: true, problem: null });
+  tell({ busy: true, problem: null, tooDear: false });
   const run: Run = async (index, work) => {
     list[index]!.state = 'running';
     draw();
@@ -249,6 +253,7 @@ async function inSteps(
     }
   } catch (error) {
     tell({
+      tooDear: error instanceof FeeTooHighError,
       problem:
         error instanceof OutcomeUnknownError
           ? 'The network did not report the outcome of the last step in time.'
@@ -261,8 +266,36 @@ async function inSteps(
   }
 }
 
+/** Above this an account's opening is far from its usual price and the page says so: 10 XLM. */
+const DEAR = 100_000_000n;
+
+/**
+ * What a step says when the biller charged nothing. Only a period that is
+ * already paid is passed over; an ended subscription or an account that is
+ * short is a failure and is said as one.
+ */
+function alreadyCharged(state: string, paid: string): Partial<Step> {
+  if (state === 'paid') return { detail: paid };
+  if (state === 'ended') {
+    throw new Error(
+      'the subscription is no longer active, so nothing can be charged under it. On the shared demo accounts that means someone ended it with the public demo key',
+    );
+  }
+  throw new Error('the paying account holds less than the price, so nothing was charged');
+}
+
+/** A charge above the limit: only the contract's own refusal of it counts as the expected outcome. */
+function refusedOverLimit(error: unknown): Partial<Step> {
+  if (error instanceof BerthError && error.errorName === 'LimitExceeded') {
+    return { detail: 'refused by the contract (LimitExceeded): nothing was sent and nothing moved' };
+  }
+  throw error;
+}
+
+const anyBusy = () => payment.busy || subscribing.busy || sharing.busy;
+
 async function pay(): Promise<void> {
-  if (payment.busy || subscribing.busy) return;
+  if (anyBusy()) return;
   await inSteps(PLAN, show, async (run) => {
     let visitor: Visitor = { contract: REFERENCE_CONTRACT, secret: '' };
     await run(0, async () => {
@@ -311,7 +344,8 @@ async function pay(): Promise<void> {
     await run(2, async () => {
       // Money that already waits there (a transfer whose outcome was not read, or a collect that
       // failed) is not sent again.
-      const waiting = await tokenBalance(NETWORK, XLM, drop).catch(() => 0n);
+      // A read that fails is not an answer of nothing: the step stops, and Go on asks again.
+      const waiting = await tokenBalance(NETWORK, XLM, drop);
       if (waiting >= AMOUNT) {
         return {
           detail: `${money(waiting, XLM)} already waits at ${short(drop, 8, 8)}; nothing more is sent`,
@@ -323,6 +357,7 @@ async function pay(): Promise<void> {
         token: XLM,
         to: drop,
         amount: AMOUNT,
+        maxFee: MOST_FEE,
       });
       return { detail: `to ${short(drop, 8, 8)}`, hash };
     });
@@ -334,6 +369,134 @@ async function pay(): Promise<void> {
         detail: `no attester, no trust: ${money(collected.value, XLM)} credited`,
         hash: collected.hash,
       };
+    });
+  });
+}
+
+/** The shared demo accounts, when they belong to the contract this page shows. */
+const shared = SHARED_DEMO.contract === REFERENCE_CONTRACT ? SHARED_DEMO : undefined;
+
+const SHARED_PLAN = [
+  'A key made in this browser, funded by the testnet faucet',
+  '5 XLM sent to the drop address of the shared demo account: one plain transfer',
+  'Collected: the contract credits exactly what arrived',
+  'The demo shop charges 1 XLM under a standing subscription, with no signature of the payer',
+  'The shop tries to take 1 XLM more in the same minute',
+];
+
+/** The run on the shared accounts; kept outside the component like the payment. */
+let sharing: Payment = { steps: null, busy: false, problem: null };
+function showSharing(next: Partial<Payment>): void {
+  sharing = { ...sharing, ...next };
+  for (const tell of watchers) tell();
+}
+
+/**
+ * What the network asks right now for opening an account, which is the
+ * first thing a new visitor's payment does. It is read by preparing the
+ * call under a limit of nothing, so the call is priced and never sent.
+ */
+let openingCosts: bigint | undefined;
+let asking: Promise<void> | undefined;
+function askOpeningCost(): Promise<void> {
+  asking ??= (async () => {
+    await fundedVisitor();
+    const visitor = loadVisitor()!;
+    if (visitor.id) return;
+    const berth = new Berth({
+      contractId: REFERENCE_CONTRACT,
+      network: NETWORK,
+      signer: Keypair.fromSecret(visitor.secret),
+      maxFee: 1n,
+    });
+    try {
+      await berth.openAccount();
+    } catch (error) {
+      if (!(error instanceof FeeTooHighError)) throw error;
+      openingCosts = error.fee;
+      for (const tell of watchers) tell();
+    }
+  })();
+  asking.catch(() => (asking = undefined));
+  // The price moves by the hour, so an answer is good for a minute.
+  const mine = asking;
+  void mine.then(
+    () => setTimeout(() => asking === mine && (asking = undefined), 60_000),
+    () => undefined,
+  );
+  return asking;
+}
+
+/**
+ * The payment and the charge on accounts that already exist: the visitor's
+ * key pays 5 XLM into the shared demo account through its drop address, and
+ * the demo shop charges the standing subscription once and is refused a
+ * second time. Nothing is opened, so each step costs the network's floor.
+ */
+async function runShared(): Promise<void> {
+  if (anyBusy() || !shared) return;
+  await inSteps(SHARED_PLAN, showSharing, async (run) => {
+    let key = Keypair.random();
+    await run(0, async () => {
+      await fundedVisitor();
+      key = Keypair.fromSecret(loadVisitor()!.secret);
+      return { detail: short(key.publicKey(), 8, 8) };
+    });
+    const berth = new Berth({
+      contractId: REFERENCE_CONTRACT,
+      network: NETWORK,
+      signer: key,
+      maxFee: MOST_FEE,
+    });
+    const drop = berth.dropAddress(shared.payer);
+    await run(1, async () => {
+      const hash = await payToAddress({
+        network: NETWORK,
+        signer: key,
+        token: XLM,
+        to: drop,
+        amount: AMOUNT,
+        maxFee: MOST_FEE,
+      });
+      return { detail: `to ${short(drop, 8, 8)}, the drop address of account ${shared.payer}`, hash };
+    });
+    await run(2, async () => {
+      try {
+        const collected = await berth.collect(shared.payer, XLM);
+        return {
+          detail: `no attester, no trust: ${money(collected.value, XLM)} credited to account ${shared.payer}`,
+          hash: collected.hash,
+        };
+      } catch (error) {
+        // Anyone may collect, so another visitor's run can have brought this transfer in already.
+        // Only that is passed over; any other refusal stops the run.
+        if (error instanceof BerthError && error.errorName === 'NothingToCollect') {
+          return { detail: 'another visitor’s run collected it a moment ago' };
+        }
+        throw error;
+      }
+    });
+    const asShop = berth.as(Keypair.fromSecret(shared.shopSecret));
+    await run(3, async () => {
+      const billed = await asShop.bill(shared.payer, shared.subscription, PRICE);
+      return billed.charged > 0n
+        ? {
+            detail: `${money(billed.charged, XLM)} moved from account ${shared.payer} to the shop’s, account ${shared.shop}`,
+            hash: billed.hash,
+          }
+        : alreadyCharged(
+            billed.before.state,
+            'this minute was charged by another visitor’s run; nothing more was taken',
+          );
+    });
+    await run(4, async () => {
+      try {
+        const taken = await asShop.charge(shared.payer, shared.subscription, PRICE);
+        // A minute can end between the two charges; then this one is the next minute's.
+        return { detail: 'a new minute had begun, so this charge was inside the limit', hash: taken.hash };
+      } catch (error) {
+        return refusedOverLimit(error);
+      }
     });
   });
 }
@@ -427,7 +590,7 @@ function showSubscribing(next: Partial<Payment>): void {
  * reload or a second press goes on and does nothing twice.
  */
 async function subscribe(): Promise<void> {
-  if (payment.busy || subscribing.busy) return;
+  if (anyBusy()) return;
   await inSteps(SUBSCRIPTION_PLAN, showSubscribing, async (run) => {
     await fundedVisitor();
     const visitor = loadVisitor()!;
@@ -486,21 +649,17 @@ async function subscribe(): Promise<void> {
       const billed = await asShop.bill(id, number, PRICE);
       return billed.charged > 0n
         ? { detail: `${money(billed.charged, XLM)} moved from your account to the shop’s`, hash: billed.hash }
-        : { detail: 'today is already charged; nothing more was taken' };
+        : alreadyCharged(billed.before.state, 'today is already charged; nothing more was taken');
     });
 
     await run(3, async () => {
       try {
-        await asShop.charge(id, number, PRICE);
+        const taken = await asShop.charge(id, number, PRICE);
+        // Only a subscription kept from an earlier run can see a day end between the two charges.
+        return { detail: 'a new day had begun, so this charge was inside the limit', hash: taken.hash };
       } catch (error) {
-        if (error instanceof BerthError) {
-          return {
-            detail: `refused by the contract (${error.errorName}): nothing was sent and nothing moved`,
-          };
-        }
-        throw error;
+        return refusedOverLimit(error);
       }
-      throw new Error('the contract let a second charge through, which it should not have');
     });
 
     await run(4, async () => {
@@ -519,8 +678,11 @@ async function subscribe(): Promise<void> {
 export function Live() {
   const [facts, setFacts] = useState<Facts | null>(null);
   const [unread, setUnread] = useState(false);
-  const [{ steps, busy, problem }, setPayment] = useState(payment);
+  const [{ steps, busy, problem, tooDear }, setPayment] = useState(payment);
   const [sub, setSub] = useState(subscribing);
+  const [share, setShare] = useState(sharing);
+  const [cost, setCost] = useState(openingCosts);
+  const [wanted, setWanted] = useState(false);
   const [mine, setMine] = useState<{ id: bigint; balance: bigint } | null>(null);
   const alive = useRef(true);
 
@@ -552,18 +714,24 @@ export function Live() {
     alive.current = true;
     void refresh();
     fundedVisitor().catch(() => undefined);
-    const timer = setInterval(() => void refresh(), 10_000);
-    let wasBusy = payment.busy || subscribing.busy;
+    askOpeningCost().catch(() => undefined);
+    const timer = setInterval(() => {
+      void refresh();
+      askOpeningCost().catch(() => undefined);
+    }, 10_000);
+    let wasBusy = anyBusy();
     const tell = () => {
       setPayment(payment);
       setSub(subscribing);
+      setShare(sharing);
+      setCost(openingCosts);
       if (payment.credited) {
         // Shown once: a later read of the ledger is newer than this.
         setMine(payment.credited);
         payment = { ...payment, credited: undefined };
       }
       // A payment that just ended changed the figures.
-      const nowBusy = payment.busy || subscribing.busy;
+      const nowBusy = anyBusy();
       if (wasBusy && !nowBusy) void refresh();
       wasBusy = nowBusy;
     };
@@ -578,6 +746,15 @@ export function Live() {
 
   const address = mine ? depositAddress(REFERENCE_CONTRACT, mine.id) : undefined;
   const balanced = facts ? facts.held >= facts.owed : undefined;
+
+  // Offered when asked for, when a run is on the page, when a step was too dear, or when opening an
+  // account costs more than the page lets a step cost.
+  const showShared =
+    wanted ||
+    share.steps !== null ||
+    tooDear === true ||
+    sub.tooDear === true ||
+    (!mine && cost !== undefined && cost > MOST_FEE);
 
   return (
     <section className="live-now" aria-label="The live contract">
@@ -678,7 +855,7 @@ export function Live() {
           <button
             type="button"
             className="btn btn-primary"
-            disabled={busy || sub.busy}
+            disabled={busy || sub.busy || share.busy}
             aria-busy={busy}
             data-testid="live-pay"
             onClick={() => void pay()}
@@ -687,6 +864,27 @@ export function Live() {
             {problem && problem !== ELSEWHERE ? 'Go on' : mine ? 'Pay 5 XLM more' : 'Make a live payment'}
           </button>
         </div>
+        {shared && !mine && cost !== undefined && cost > DEAR && !busy && (
+          <p className={cost > MOST_FEE ? 'hint fee-note-high' : 'hint'} data-opening-cost={cost.toString()}>
+            Testnet asks {money(cost, XLM)} to open an account right now; it is a fraction of an XLM when the
+            network’s price for storage is normal.{' '}
+            {cost > MOST_FEE
+              ? 'That is more than this page lets one step cost, so the payment above would stop there. '
+              : 'The test key made here can pay it. '}
+          </p>
+        )}
+        {shared && !showShared && !busy && (
+          <p className="hint">
+            <button
+              type="button"
+              className="link"
+              data-action="live-use-shared"
+              onClick={() => setWanted(true)}
+            >
+              Or run a payment and a charge on the shared demo accounts, which opens nothing
+            </button>
+          </p>
+        )}
       </article>
 
       {(mine || sub.steps) && (
@@ -718,7 +916,7 @@ export function Live() {
             <button
               type="button"
               className="btn btn-primary"
-              disabled={busy || sub.busy || !mine || mine.balance < PRICE}
+              disabled={busy || sub.busy || share.busy || !mine || mine.balance < PRICE}
               aria-busy={sub.busy}
               data-testid="live-subscribe"
               onClick={() => void subscribe()}
@@ -733,6 +931,47 @@ export function Live() {
             {mine && mine.balance < PRICE && !sub.busy && (
               <span className="hint">Your account holds less than 1 XLM: make a payment first.</span>
             )}
+          </div>
+        </article>
+      )}
+
+      {shared && showShared && (
+        <article className="live-card live-try live-subscribe live-shared" data-live-shared>
+          <header>
+            <span className="eyebrow">On the shared demo accounts</span>
+            <Chip tone="info">about 20 seconds</Chip>
+          </header>
+          {!share.steps && (
+            <p>
+              Opening anything new on testnet is expensive right now, for every contract alike. This run opens
+              nothing: your test key pays 5 XLM into demo account {shared.payer.toString()}, which every
+              visitor shares, and the demo shop charges its standing subscription, at most 1 XLM a minute,
+              once, and is refused a second time. Each step is a transaction on the live contract and costs a
+              fraction of a cent.
+            </p>
+          )}
+          {share.steps && <StepList steps={share.steps} />}
+          {share.problem === ELSEWHERE ? (
+            <p className="error">{share.problem}</p>
+          ) : (
+            share.problem && (
+              <p className="error">
+                That did not go through: {share.problem} Press the button to run it again.
+              </p>
+            )
+          )}
+          <div className="hero-cta">
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={busy || sub.busy || share.busy}
+              aria-busy={share.busy}
+              data-testid="live-shared"
+              onClick={() => void runShared()}
+            >
+              {share.busy && <span className="spinner" aria-hidden />}
+              {share.steps && !share.busy ? 'Run it once more' : 'Pay and be charged on the shared accounts'}
+            </button>
           </div>
         </article>
       )}

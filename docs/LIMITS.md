@@ -16,12 +16,13 @@ What Berth does not do, where it needs trust, and what was measured. The README 
   merchant to refund or accept. Money at the drop of an id that names nothing goes to the house account, as it
   does for a `W...` address.
 - The fee limit (`maxFee`, `--max-fee`, `BERTH_MAX_FEE`) is checked against the fee the network asked for when
-  the call was simulated, before anything is signed or sent. It covers every call the SDK sends for a contract
-  and `payToAddress`; it does not cover `berth deploy`. It is a refusal, not a queue: a biller looks at the
+  the call was simulated, before anything is signed or sent. It covers every call the SDK sends to a contract,
+  and `payToAddress` when a limit is passed to it; it does not cover `berth deploy`, `berth drops on` (which
+  uploads code) or `berth demo`, nor the plain payments of classic assets. It is a refusal, not a queue: a biller looks at the
   subscription again in its next round, and a period that passed while the price stayed above the limit is not
   charged afterwards, as with any period that passed unpaid.
 - The landing page's payment and subscription run on testnet with keys the faucet funds with 10,000 XLM, and
-  take up to eight calls. Each call is limited to 1,200 XLM. At midday on 22 December 2026 opening an account
+  take up to eight calls. Each call is limited to 300 XLM. At midday on 22 December 2026 opening an account
   cost about 25 XLM, more than a hundred times the evening before, and 49 XLM two hours later; the price rises
   with the network's stored data, for every contract on testnet alike (calls by 48 other accounts read in the
   same minute paid 16 to 163 XLM where they created an entry). A transaction cannot offer more than about 429
@@ -35,6 +36,17 @@ What Berth does not do, where it needs trust, and what was measured. The README 
   extend an entry in smaller steps, so the reference deployment's code was extended that day to 50 days, in 80
   transactions paid with faucet money. On a network whose price is normal the contract's own extension costs
   a fraction of an XLM and none of this is needed.
+- The shared demo accounts of the landing page (`apps/web/src/shared-demo.ts`) are for showing the contract at
+  work when nothing new can be opened on testnet. The payer account belongs to no visitor: what a visitor pays
+  into it stays there and funds later charges. The shop's key is public. With it anyone can charge that one
+  subscription, inside its limit of 1 XLM a minute; they can also end the subscription or take the shop account
+  over, which stops the shared run for everybody until `scripts/shared-demo.mjs` makes a new pair. The page
+  then says that the subscription is no longer active; it does not show a charge that did not happen. Nobody's
+  money but the demo's own is within reach of that key. Two visitors in the same minute see one charge between
+  them, and the page says which of them it was. The run was measured at about 0.001 XLM per
+  transaction on 22 December, when opening an account cost 60 XLM. Entries on Stellar are paid for a period:
+  these are paid for 60 days from 22 December, and the first transaction after about 30 days pays the
+  extension at that day's price.
 - The subscribe button is a link to the subscribe page of the site its script is loaded from. A merchant who
   embeds it trusts that site to keep serving the same script, as with any script tag; a merchant who would rather not can write the same link by hand, which is all the
   button is. The button was driven in Chromium only.
@@ -190,7 +202,7 @@ What Berth does not do, where it needs trust, and what was measured. The README 
 - Wallets on the subscribe and account pages. The calls are ordinary contract calls with no `W...` address in
   them, so a wallet that signs contract calls can make them. Tried on testnet on 20 December 2026 with Albedo
   1.3.0: opening an account, a deposit, subscribing, ending the subscription and taking the money out, each
-  shown by the wallet with the function it calls. Tried again on 21 December 2026 with Varial 5.54.0: an account, a deposit and the limit (`c8caa4e372d8e8df1a8ef6c9e6408454edf0beec99efd0f5f80f4ef1b6fabb9d`), ending the subscription, and taking the money out (`6980a55e27c7fbf159fd6b9f8734f51aaec739db4a6988d971c8d24485aeef3f`). xBull was not tried on these two pages.
+  shown by the wallet with the function it calls. Tried again on 21 December 2026 with Varial 5.54.0: an account, a deposit and the limit (`c8caa4e372d8e8df1a8ef6c9e6408454edf0beec99efd0f5f80f4ef1b6fabb9d`), ending the subscription, and taking the money out (`6980a55e27c7fbf159fd6b9f8734f51aaec739db4a6988d971c8d24485aeef3f`). Tried on 22 December 2026 with xBull's web wallet 1.40.0: an account, a deposit, the limit, and ending the subscription from the account page; taking money out was not tried with it.
 - Cost. Creating something costs far more than using it, because the network charges rent for every new
   entry and the contract pays for 30 to 60 days of it at once: on testnet on 21 December 2026, about 0.18 XLM to
   open an account, 0.35 to create an invoice and 0.44 to sign a subscription limit, against about 0.001 for a

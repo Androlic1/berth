@@ -20,7 +20,8 @@
 (function () {
   'use strict';
   var script = document.currentScript;
-  if (!script) return;
+  // A tag with no src of its own (inline, or a module) has no site to link to.
+  if (!script || !script.src) return;
   var data = script.dataset;
   var site = new URL('.', script.src).href;
 

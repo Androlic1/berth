@@ -99,7 +99,7 @@ npm run berth -- pay <the drop address> 3 --as demo-customer
 npm run berth -- collect 1 --as demo-partner    # any key may collect; the money goes to account 1
 ```
 
-Any command that sends takes `--max-fee <XLM>` (or `BERTH_MAX_FEE`): when the network would charge more than that
+Any command that calls a contract takes `--max-fee <XLM>` (or `BERTH_MAX_FEE`; not `deploy`, `drops on` or `demo`): when the network would charge more than that
 for the call, nothing is sent and the command says what the fee was. Testnet's price for storage can be many
 times its usual; `npm run berth -- account open --as demo-partner --max-fee 0.01` shows the refusal.
 
@@ -180,4 +180,7 @@ cargo test           # contract: 92 tests, about a minute
 - To make a run of the demo the reference deployment: `node scripts/reference.mjs .berth/record.json`. It writes
   `packages/cli/reference.json`, the table in the README with the fee each transaction paid (read from Horizon),
   the two tables on cost and the contract the landing page reads.
+  Then `node scripts/shared-demo.mjs` opens the shared demo accounts of the landing page on that deployment and
+  writes `apps/web/src/shared-demo.ts`; the shop key in that file is a public testnet key on purpose, the one
+  exception to the next line.
 - Never commit anything under `.berth/` or any `*.secret` file.

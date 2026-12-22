@@ -139,6 +139,14 @@ opens: how many accounts it has, what it holds and what it owes. Three things to
   and account are made ready while the payment runs, so the subscription itself takes about 15 seconds. The account's
   public page and the public audit of the contract then show all of it.
 
+  ![The first page after both buttons: the payment and the subscription on the live contract, each step with its transaction](docs/img/live.webp)
+
+  When testnet's price for storage is high, opening an account there costs tens or hundreds of XLM (see
+  [What it costs](#what-it-costs)); the page shows the price before you press. For that case it offers a third
+  run on **shared demo accounts** that opens nothing: your test key pays 5 XLM into a demo account every
+  visitor shares, and a demo shop charges a standing subscription once and is refused a second time. The same
+  contract, real transactions, a fraction of a cent each.
+
 - **Buy something in the demo shop.** Three products, a button, and about half a minute while the page makes
   its own keys and deploys its own copy of the contract. Every order is an exact invoice with an address of its
   own; "Pay from the demo wallet" sends a plain transfer to the order's drop address and the contract credits it
@@ -204,12 +212,12 @@ Everything in this table runs on testnet today. The middle column is the command
 | A shop that is paid by `W...` and by drop address and confirms orders by signed notice                                                               | `node examples/shop/e2e.mjs`                                                           | 2 minutes  |
 | The browser app: sandbox, shop, a subscribe link, the account page, billing, the guardian key, the subscribe button, a live payment and subscription | `npm run web:e2e` (needs Playwright, see `scripts/web-lib.mjs`)                        | 40 minutes |
 | A subscription on the live contract: charged once by the shop, a second charge refused, ended by the payer                                           | the second button on the first page of `npm run web`                                   | 1 minute   |
+| The same on shared demo accounts when testnet prices new entries out of reach: nothing opened, fees of a fraction of a cent                          | the link under the first button on that page                                           | 20 seconds |
 | A call that would cost more than a limit is not sent                                                                                                 | `npm run berth -- account open --as demo-partner --max-fee 0.01`, after `npm run demo` | 5 seconds  |
 | A stolen admin key cannot replace the code, and a lost one is replaced by the guardian key                                                           | `npm run demo`, its last step but one; `cargo test guardian`                           | 4 minutes  |
 
 Not finished, and not claimed: the contract has not been audited and is not on mainnet; attesters are a program
-anyone can run, not a network that exists today; on the subscribe and account pages two wallets (Varial and Albedo) have
-been tried, and xBull has not. [docs/LIMITS.md](docs/LIMITS.md) lists every limit that is known.
+anyone can run, not a network that exists today; the xBull browser extension has not been tried, only its web wallet; the button has been run in Chromium only. [docs/LIMITS.md](docs/LIMITS.md) lists every limit that is known.
 
 ## On testnet
 
@@ -380,14 +388,17 @@ It becomes a button, "Subscribe · 5 XLM every 30 days", that opens the page abo
 token, `data-label` other words, `data-kind="pay"` with an invoice's address makes a pay button). The button is a
 link and nothing else: about 90 lines with no dependency, no cookie and no request, it holds no key and reads nothing
 from the page it sits on, and a tag that is wrong says so in place of the button. `button-demo.html` on the same
-site is a sample shop page that carries one; the sandbox makes the tag for its own plan.
+site is a sample shop page that carries one; the sandbox makes the tag for its own plan. [docs/INTEGRATE.md](docs/INTEGRATE.md)
+goes from the tag to a server that knows who has paid, in four steps.
+
+![A sample shop page with the subscribe button its script tag turned into](docs/img/button.webp)
 
 **A limit on what a charge may cost.** The network's fee for a call is mostly its price for storage, and that
 price is not fixed: it rose more than a hundredfold on testnet within a day while this was being built (see
 [What it costs](#what-it-costs)). A biller pays for every charge on its own, so it can be given a limit:
 `berth bill run ... --max-fee 0.05`, or `maxFee` in the SDK. A call that would cost more is not sent, the
 subscription is looked at again in the next round, and nothing is lost: an unpaid period is still due when the
-price has come down. Every command that sends takes `--max-fee` (or `BERTH_MAX_FEE`); `berth deploy` does not. The pages show the fee of a request
+price has come down. Every command that calls a contract takes `--max-fee` (or `BERTH_MAX_FEE`); `berth deploy`, `berth drops on` and `berth demo` do not. The pages show the fee of a request
 while the visitor's wallet is asked to sign it, and say so when it is far above the usual.
 
 **Why a period is charged once.** The ledger is the only record. Whether the current period is paid is read from

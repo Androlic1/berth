@@ -2,9 +2,10 @@
 // live figures it reads when it opens, and a payment a visitor makes into
 // that contract with no sandbox and no wallet. Then the visitor's account
 // page and the public audit. Setup is in web-lib.mjs. About two minutes.
+import { SorobanDataBuilder } from '@stellar/stellar-sdk';
 import { openSite } from './web-lib.mjs';
 
-const { url, page, errors, shot, check, text, finish } = await openSite();
+const { url, browser, page, errors, watch, shot, check, text, finish } = await openSite();
 const seen = (what, timeout = 120_000) =>
   page
     .getByText(what)
@@ -102,6 +103,55 @@ try {
   const links = await card.locator('.step a').count();
   check(links === 3, `the shop’s account was not opened a second time: ${links} transactions linked`);
 
+  // The run on accounts that exist already: nothing is opened, so it costs the network's floor.
+  await page.locator('[data-action="live-use-shared"]').click();
+  const sharedCard = page.locator('[data-live-shared]');
+  const sharedAt = Date.now();
+  await page.getByTestId('live-shared').click();
+  check(
+    await page.getByTestId('live-pay').isDisabled(),
+    'no payment can be started while the shared run goes',
+  );
+  await sharedCard
+    .locator('.step-done')
+    .nth(4)
+    .waitFor({ timeout: 180_000 })
+    .catch(() => {});
+  const sharedText = await text(sharedCard);
+  check(
+    (await sharedCard.locator('.step-done').count()) === 5,
+    `the run on the shared demo accounts finished in ${Math.round((Date.now() - sharedAt) / 1000)} s`,
+  );
+  check(
+    /5 XLM credited to account \d+|collected it a moment ago/.test(sharedText),
+    'the payment was credited to the shared account',
+  );
+  check(
+    /1 XLM moved from account \d+ to the shop’s|charged by another visitor’s run/.test(sharedText),
+    'the standing subscription was charged, or was already charged this minute',
+  );
+  check(
+    /refused by the contract \(LimitExceeded\)|a new minute had begun/.test(sharedText),
+    'a second charge in the same minute is refused',
+  );
+  const sharedFees = await page.evaluate(
+    async (hrefs) => {
+      const fees = [];
+      for (const href of hrefs) {
+        const hash = href.match(/[0-9a-f]{64}/)?.[0];
+        const tx = await (await fetch(`https://horizon-testnet.stellar.org/transactions/${hash}`)).json();
+        fees.push(Number(tx.fee_charged) / 1e7);
+      }
+      return fees;
+    },
+    await sharedCard.locator('.step a').evaluateAll((links) => links.map((link) => link.href)),
+  );
+  check(
+    sharedFees.length >= 2 && sharedFees.every((fee) => fee < 1),
+    `its ${sharedFees.length} transactions paid ${sharedFees.join(', ')} XLM in fees`,
+  );
+  await shot(page, 'live-shared');
+
   await page.reload();
   check(await balance('8 XLM', 30_000), 'after a reload the account and its balance are shown');
   const account = await page.getByRole('link', { name: 'Open its page' }).getAttribute('href');
@@ -117,6 +167,62 @@ try {
     'the public audit of the live contract passes',
   );
   check((await page.locator('.verdict-bad').count()) === 0, 'and shows no failed check');
+  // Testnet's price for storage out of reach: every simulation is answered as costing 500 XLM,
+  // more than a transaction can offer. The page must say so and offer the shared accounts.
+  const dear = await browser.newContext();
+  const visitor = watch(await dear.newPage());
+  const inflate = async (route) => {
+    const response = await route.fetch();
+    let body = await response.text();
+    if (/"minResourceFee"/.test(body)) {
+      // The price is in two places of the answer: the figure, and the data the transaction is built from.
+      const answer = JSON.parse(body);
+      answer.result.transactionData = new SorobanDataBuilder(answer.result.transactionData)
+        .setResourceFee('5000000000')
+        .build()
+        .toXDR('base64');
+      answer.result.minResourceFee = '5000000000';
+      body = JSON.stringify(answer);
+    }
+    await route.fulfill({ response, body });
+  };
+  await visitor.route(/soroban-testnet\.stellar\.org/, inflate);
+  await visitor.goto(url);
+  await visitor.locator('[data-opening-cost]').waitFor({ timeout: 60_000 });
+  const note = await text(visitor.locator('[data-opening-cost]'));
+  check(
+    /Testnet asks 500(\.\d+)? XLM to open an account right now/.test(note) &&
+      /more than this page lets one step cost/.test(note),
+    `priced out of reach, the page says what opening an account costs: ${note.slice(0, 90)}`,
+  );
+  check(
+    await visitor.locator('[data-live-shared]').isVisible(),
+    'and offers the shared demo accounts without being asked',
+  );
+  await visitor.getByTestId('live-pay').click();
+  const refusal = visitor.locator('.live-try .error').first();
+  await refusal.waitFor({ timeout: 120_000 });
+  const said = await text(refusal);
+  check(
+    /the network asks 500(\.\d+)? XLM for this call, more than one transaction can pay at all/i.test(said) &&
+      /Nothing was sent/.test(said) &&
+      /testnet’s price for storage/.test(said),
+    `a payment that cannot be afforded stops with a sentence: ${said.slice(0, 120)}`,
+  );
+  check(!/uint32|undefined|\[object/.test(said), 'in plain words, with no raw error');
+  await visitor.unrouteAll({ behavior: 'ignoreErrors' });
+  await visitor.getByTestId('live-shared').click();
+  await visitor
+    .locator('[data-live-shared] .step-done')
+    .nth(4)
+    .waitFor({ timeout: 180_000 })
+    .catch(() => {});
+  check(
+    (await visitor.locator('[data-live-shared] .step-done').count()) === 5,
+    'the run on the shared demo accounts still goes through for that visitor',
+  );
+  await shot(visitor, 'live-dear');
+  await dear.close();
   check(errors.length === 0, `no page errors ${errors.join(' | ')}`);
   await finish();
 } catch (error) {

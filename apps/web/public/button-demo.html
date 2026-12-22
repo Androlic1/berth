@@ -90,19 +90,23 @@
         if (plan.token) tag.dataset.token = plan.token;
         tag.dataset.name = plan.name;
         document.getElementById('slot').appendChild(tag);
+        // What is shown is to be copied, so every value is written as an attribute must be.
+        var plain = function (value) {
+          return String(value).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+        };
         var text =
           '<script src="' +
           new URL('button.js', location.href).href +
           '"\n        data-to="' +
-          plan.to +
+          plain(plan.to) +
           '"\n        data-price="' +
-          plan.price +
+          plain(plan.price) +
           '"\n        data-every="' +
-          plan.every +
+          plain(plan.every) +
           '"' +
-          (plan.token ? '\n        data-token="' + plan.token + '"' : '') +
+          (plan.token ? '\n        data-token="' + plain(plan.token) + '"' : '') +
           '\n        data-name="' +
-          plan.name.replace(/"/g, '&quot;') +
+          plain(plan.name) +
           '"></' +
           'script>';
         document.getElementById('tag').textContent = text;

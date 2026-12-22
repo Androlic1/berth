@@ -33,14 +33,17 @@ try {
   ]);
   watch(sample);
   await sample.locator('a.berth-button').waitFor({ timeout: 30_000 });
+  // Loaded once more with every request counted from the start: the page and the script are the only two.
+  const requests = [];
+  sample.on('request', (request) => requests.push(request.url()));
+  await sample.reload();
+  await sample.locator('a.berth-button').waitFor({ timeout: 30_000 });
   const label = await text(sample.locator('a.berth-button'));
   check(/^Subscribe · 3 XLM every /.test(label), `on the sample shop page the tag is a button: ${label}`);
   check(
     (await text(sample.locator('#tag'))).includes(`data-to="${merchant}"`),
     'the sample page shows the tag it carries',
   );
-  const requests = [];
-  sample.on('request', (request) => requests.push(request.url()));
   await shot(sample, 'button-sample');
 
   const [subscribe] = await Promise.all([
@@ -59,8 +62,8 @@ try {
     `the subscribe page shows the plan: ${head.slice(0, 80)}`,
   );
   check(
-    requests.length === 0,
-    `the button sent nothing from the page it sits on: ${requests.length} requests`,
+    requests.length === 2 && requests.every((asked) => /\/button(-demo\.html\?[^/]*|\.js)$/.test(asked)),
+    `the page with the button asked for itself and the script and nothing else: ${requests.length} requests`,
   );
 
   // The whole way through, with the sandbox's customer key in place of a wallet.
