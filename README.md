@@ -192,7 +192,7 @@ deployment's contract id and the attesters' keys as secrets; payments to its `W.
 with nobody's computer on.
 
 Two recordings, both of the real app with real transactions and only the waits shortened:
-[docs/demo.mp4](docs/demo.mp4), 84 seconds, is the public site: a payment and a subscription on the live
+[docs/demo.mp4](docs/demo.mp4), 84 seconds with narration, is the public site: a payment and a subscription on the live
 contract, the customer's page, the subscribe button, the audit, and the check of the mainnet deployment.
 [docs/walkthrough.mp4](docs/walkthrough.mp4), three minutes, goes through the sandbox: the shop, a subscription
 from link to charge to its end, a lying attester and the audit.
