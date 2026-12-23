@@ -31,6 +31,8 @@ export interface DemoRecord {
   /** SHA-256 of the contract code that was deployed, and of the drop contract. */
   codeHash: string;
   dropCodeHash: string;
+  /** The token contract the record's payments are made in; XLM when left out. */
+  token?: string;
   transactions: { what: string; hash: string; does?: Does }[];
   expect: Expectation[];
 }
@@ -45,7 +47,7 @@ export type Does =
   | { kind: 'deploy' }
   /** Calls this function of the contract. */
   | { kind: 'call'; fn: string }
-  /** Transfers XLM to the W address or the drop address of this id. */
+  /** Transfers the record's token (XLM unless it names another) to the W address or the drop address of this id. */
   | { kind: 'pay'; id: string; via: 'w' | 'drop' };
 
 /** Ids and amounts are decimal strings: JSON has no 64-bit integers. */
@@ -139,14 +141,20 @@ export function recordProblems(record: unknown): string[] {
   const any = () => true;
 
   if (
-    !fields('the record', record, {
-      network: oneOf('testnet', 'mainnet'),
-      contract,
-      codeHash: hex64,
-      dropCodeHash: hex64,
-      transactions: (v) => Array.isArray(v) || 'a list',
-      expect: (v) => Array.isArray(v) || 'a list',
-    })
+    !fields(
+      'the record',
+      record,
+      {
+        network: oneOf('testnet', 'mainnet'),
+        contract,
+        codeHash: hex64,
+        dropCodeHash: hex64,
+        token: contract,
+        transactions: (v) => Array.isArray(v) || 'a list',
+        expect: (v) => Array.isArray(v) || 'a list',
+      },
+      ['token'],
+    )
   ) {
     return problems;
   }
@@ -306,6 +314,9 @@ export async function verify(c: Context, file?: string): Promise<void> {
   const network = c.network;
   const berth = new Berth({ contractId: record.contract, network });
   const xlm = nativeToken(network);
+  /** What the record's payments are made in, and every token whose books are checked. */
+  const paidIn = record.token ?? xlm;
+  const tokens = paidIn === xlm ? [xlm] : [xlm, paidIn];
   const counts = { ok: 0, failed: 0, unknown: 0 };
   /** Words of the record shown beside a line: its name for a transaction, or its note about a state. */
   type Words = { listedAs: string } | { note: string };
@@ -418,18 +429,19 @@ export async function verify(c: Context, file?: string): Promise<void> {
     const to = does.via === 'w' ? depositAddress(record.contract, id) : berth.dropAddress(id);
     const paid = asked.find(
       (one) =>
-        one.does === 'call' && one.contract === xlm && one.fn === 'transfer' && hasAddress(one.args, to),
+        one.does === 'call' && one.contract === paidIn && one.fn === 'transfer' && hasAddress(one.args, to),
     );
     const where = does.via === 'w' ? 'the W address' : 'the drop address';
     const whose = `${where} this contract gives ${c.describeId(id)}`;
-    if (!paid || paid.does !== 'call') return { ok: false, text: `does not transfer XLM to ${whose}` };
+    if (!paid || paid.does !== 'call')
+      return { ok: false, text: `does not transfer ${c.tokenName(paidIn)} to ${whose}` };
     // The amount is read from the transfer itself, so the line says what was sent.
     const units = paid.args
       .map((arg) => (arg as { i128?: unknown } | null)?.i128)
       .find((value): value is string => typeof value === 'string' && /^\d+$/.test(value));
     return {
       ok: true,
-      text: `transfers ${units === undefined ? 'XLM' : c.show(BigInt(units), xlm)} to ${whose} (${to.slice(0, 6)}…)`,
+      text: `transfers ${units === undefined ? c.tokenName(paidIn) : c.show(BigInt(units), paidIn)} to ${whose} (${to.slice(0, 6)}…)`,
     };
   };
   // What the record calls a transaction is the record's wording. It is shown
@@ -584,17 +596,22 @@ export async function verify(c: Context, file?: string): Promise<void> {
 
   // What it holds against what it owes.
   await attempt('the books', async () => {
-    const [held, owed] = await Promise.all([
-      tokenBalance(network, xlm, record.contract),
-      berth.liabilities(xlm),
-    ]);
-    line(
-      held >= owed ? 'ok' : 'FAIL',
-      `the contract holds ${c.show(held, xlm)} and owes ${c.show(owed, xlm)}`,
+    const each = await Promise.all(
+      tokens.map(async (token) => ({
+        token,
+        held: await tokenBalance(network, token, record.contract),
+        owed: await berth.liabilities(token),
+      })),
     );
+    for (const { token, held, owed } of each) {
+      line(
+        held >= owed ? 'ok' : 'FAIL',
+        `the contract holds ${c.show(held, token)} and owes ${c.show(owed, token)}`,
+      );
+    }
   });
   await attempt('the audit', async () => {
-    const report = await audit({ berth, tokens: [xlm] });
+    const report = await audit({ berth, tokens });
     const credited = report.deposits.filter((d) => d.verdict === 'credited').length;
     line(
       report.ok ? 'ok' : 'FAIL',

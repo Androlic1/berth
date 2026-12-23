@@ -1,0 +1,90 @@
+{
+  "network": "testnet",
+  "contract": "CB375RUL2TJDECUFWPORQYXUPXYZKZ2URAAUCNBMP2VRNMSOWOKPPM4A",
+  "codeHash": "db501e376ce270b41b94589ad4e9aebad9dbd755e024b570bf51666bc67096c4",
+  "dropCodeHash": "38b3ffc7d9364e9c2874f56ee33b83ee3c42794e9967d75c821a1c733e22f1bc",
+  "token": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
+  "transactions": [
+    {
+      "what": "A customer opens an account",
+      "hash": "012d6c7624132ac5bd9879a11ea00c5a059eaa45bce8255fc8646a0450b56632",
+      "does": {
+        "kind": "call",
+        "fn": "open_account"
+      }
+    },
+    {
+      "what": "The merchant creates an invoice for 5 USDC",
+      "hash": "72ae3eb97d52e7b153c7b92337d90b842ea3f05021e5a5574a59ec8b3e80d4ef",
+      "does": {
+        "kind": "call",
+        "fn": "create_invoice"
+      }
+    },
+    {
+      "what": "The invoice is paid in USDC by a plain transfer to its W address",
+      "hash": "f887436f0614c2a35597186b41fb34610841cfb1e46edf21c41880e57b4d0977",
+      "does": {
+        "kind": "pay",
+        "id": "9223372041149743108",
+        "via": "w"
+      }
+    },
+    {
+      "what": "10 USDC are sent to the customer's drop address",
+      "hash": "270d1a3c4c237946658410c0197bca0ec87c825ef9ee05bd8d6686dd1564aae3",
+      "does": {
+        "kind": "pay",
+        "id": "246",
+        "via": "drop"
+      }
+    },
+    {
+      "what": "They are collected, with no attester's word",
+      "hash": "33eb0e44b148e3c335043ecd7a102a17e6c7546ea122f9fe2e1d25821ec68ad2",
+      "does": {
+        "kind": "call",
+        "fn": "collect"
+      }
+    },
+    {
+      "what": "The customer signs a limit: at most 5 USDC every 30 days",
+      "hash": "86ea1948ddf4a3a04fd04cb1dbacffb6020fe2b3aae39fc1a91a7d8cc46d6f95",
+      "does": {
+        "kind": "call",
+        "fn": "subscribe"
+      }
+    },
+    {
+      "what": "The merchant charges 5 USDC under it",
+      "hash": "daea47a880fa983b7cff80de9062dfafdb8797844ef78e2dc71b37aff20097d8",
+      "does": {
+        "kind": "call",
+        "fn": "charge"
+      }
+    }
+  ],
+  "expect": [
+    {
+      "check": "invoice",
+      "id": "9223372041149743108",
+      "label": "1-4",
+      "status": "Paid",
+      "says": "paid in USDC by a plain transfer to its W address; two attesters reported it"
+    },
+    {
+      "check": "drop",
+      "id": "246",
+      "address": "CASBNOLXASRRVESL3XSBH5J7CD6MJQYKULRAQOJ3VEFAYDMATTVXIEYH",
+      "says": "anyone can work it out from the contract id and the account id"
+    },
+    {
+      "check": "subscription",
+      "payer": "246",
+      "number": 1,
+      "active": true,
+      "chargedTotal": "50000000",
+      "says": "charged once inside the limit; a second charge in the same period was refused"
+    }
+  ]
+}

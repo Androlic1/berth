@@ -14,14 +14,14 @@ page pay into the deployed contract and take a subscription through it, with key
 
 **In one minute, with nothing installed:** open <https://androlic1.github.io/berth/> and press the two buttons on the first page. The first pays an invoice into the deployed contract; the second takes a subscription, charges it once, shows the second charge refused, and ends it.
 
-**In a minute, from a clone:** `npm install && npm run judge`. It reads only and needs no key. It compares the contract code in this repository with the code deployed on testnet and on mainnet, looks up every transaction listed under [On testnet](#on-testnet) and [On mainnet](#on-mainnet) and reads from each that it did what the list says, and sets what each contract holds against what it owes. It prints one line per claim.
+**In a minute, from a clone:** `npm install && npm run judge`. It reads only and needs no key. It compares the contract code in this repository with the code deployed on testnet and on mainnet, looks up every transaction listed under [On testnet](#on-testnet), [In USDC](#in-usdc) and [On mainnet](#on-mainnet) and reads from each that it did what the list says, and sets what each contract holds against what it owes. It prints one line per claim.
 
-| Criterion       | What to look at                                                                                                                                                                                                                          | Where                                                                                                     |
-| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| Working product | The live site on testnet; the same code on mainnet with an invoice, a drop payment, a subscription and a charge in real XLM; one read-only command that confirms both                                                                    | [Try it](#try-it), [On mainnet](#on-mainnet), [What is finished](#what-is-finished-and-how-to-confirm-it) |
-| Innovation      | Drop addresses: a payment the contract credits by itself, with no attester and no server. A signed spending limit the contract enforces, so a subscription needs no allowance and no merchant database. An audit anyone runs with no key | [What is new here](#what-exists-already-and-what-is-new-here)                                             |
-| Market fit      | Who has the problem, what they do today, and what each step costs on the network, measured                                                                                                                                               | [Who it is for](#who-it-is-for), [docs/COSTS.md](docs/COSTS.md)                                           |
-| Code quality    | 92 contract tests with a randomised solvency invariant, 225 tests of the SDK and services, a load test and a billing race test against testnet, CI, known limits written down                                                            | [Tests](#tests), [docs/LIMITS.md](docs/LIMITS.md), [SECURITY.md](SECURITY.md)                             |
+| Criterion       | What to look at                                                                                                                                                                                                                            | Where                                                                                                     |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------- |
+| Working product | The live site on testnet; an invoice, a drop payment and a subscription in Circle's test USDC; the same code on mainnet with an invoice, a drop payment, a subscription and a charge in real XLM; one read-only command that confirms both | [Try it](#try-it), [On mainnet](#on-mainnet), [What is finished](#what-is-finished-and-how-to-confirm-it) |
+| Innovation      | Drop addresses: a payment the contract credits by itself, with no attester and no server. A signed spending limit the contract enforces, so a subscription needs no allowance and no merchant database. An audit anyone runs with no key   | [What is new here](#what-exists-already-and-what-is-new-here)                                             |
+| Market fit      | Who has the problem, what they do today, and what each step costs on the network, measured                                                                                                                                                 | [Who it is for](#who-it-is-for), [docs/COSTS.md](docs/COSTS.md)                                           |
+| Code quality    | 92 contract tests with a randomised solvency invariant, 225 tests of the SDK and services, a load test and a billing race test against testnet, CI, known limits written down                                                              | [Tests](#tests), [docs/LIMITS.md](docs/LIMITS.md), [SECURITY.md](SECURITY.md)                             |
 
 ## What exists already, and what is new here
 
@@ -186,6 +186,7 @@ Everything in this table runs on testnet today; the first two rows are checked o
 | What                                                                                                                                                 | Confirm it with                                                                        | Takes         |
 | ---------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ------------- |
 | The contract on testnet is the code in this repository, and the transactions below happened                                                          | `npm run verify`                                                                       | 30 seconds    |
+| On testnet an invoice, a drop payment, a subscription and a charge happened in Circle's test USDC, and the contract holds the USDC it owes           | `npm run verify:usdc`                                                                  | 15 seconds    |
 | The same code is deployed on mainnet, and an invoice, a drop payment, a subscription and a charge happened there with real XLM                       | `npm run verify:mainnet`                                                               | half a minute |
 | The whole flow works on a fresh deployment, from the first key to the audit                                                                          | `npm run demo`                                                                         | 4 minutes     |
 | The contract's rules, among them that the books always balance                                                                                       | `cargo test`                                                                           | 1 minute      |
@@ -291,6 +292,22 @@ npm run build
 BERTH_CONTRACT=CB375RUL2TJDECUFWPORQYXUPXYZKZ2URAAUCNBMP2VRNMSOWOKPPM4A npm run berth -- info
 BERTH_CONTRACT=CB375RUL2TJDECUFWPORQYXUPXYZKZ2URAAUCNBMP2VRNMSOWOKPPM4A npm run berth -- audit
 ```
+
+### In USDC
+
+The same contract with a stablecoin: Circle's USDC on testnet, sent to it by ordinary transfers from an ordinary account. An invoice for 5 USDC, a payment to a drop address, and a subscription of "at most 5 USDC every 30 days" charged once:
+
+| Step                                                                                                     | Transaction                                                                                                                |
+| -------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| A customer opens an account                                                                              | [`012d6c76…`](https://stellar.expert/explorer/testnet/tx/012d6c7624132ac5bd9879a11ea00c5a059eaa45bce8255fc8646a0450b56632) |
+| The merchant creates an invoice for 5 USDC                                                               | [`72ae3eb9…`](https://stellar.expert/explorer/testnet/tx/72ae3eb97d52e7b153c7b92337d90b842ea3f05021e5a5574a59ec8b3e80d4ef) |
+| The invoice is paid in USDC by a plain transfer to its `W...` address; two attesters report it           | [`f887436f…`](https://stellar.expert/explorer/testnet/tx/f887436f0614c2a35597186b41fb34610841cfb1e46edf21c41880e57b4d0977) |
+| 10 USDC are sent to the customer's drop address                                                          | [`270d1a3c…`](https://stellar.expert/explorer/testnet/tx/270d1a3c4c237946658410c0197bca0ec87c825ef9ee05bd8d6686dd1564aae3) |
+| They are collected, with no attester's word                                                              | [`33eb0e44…`](https://stellar.expert/explorer/testnet/tx/33eb0e44b148e3c335043ecd7a102a17e6c7546ea122f9fe2e1d25821ec68ad2) |
+| The customer signs a limit: at most 5 USDC every 30 days                                                 | [`86ea1948…`](https://stellar.expert/explorer/testnet/tx/86ea1948ddf4a3a04fd04cb1dbacffb6020fe2b3aae39fc1a91a7d8cc46d6f95) |
+| The merchant charges 5 USDC under it; a second charge in the same period is refused with `LimitExceeded` | [`daea47a8…`](https://stellar.expert/explorer/testnet/tx/daea47a880fa983b7cff80de9062dfafdb8797844ef78e2dc71b37aff20097d8) |
+
+`npm run verify:usdc` reads each of these from the network, and that the contract holds exactly the USDC it owes. The list it checks is `packages/cli/usdc.json`.
 
 The code on the ledger is the code in this repository. `berth deploy` uploads the built contract kept in
 `packages/cli/wasm`, and its hash is the one in the table:

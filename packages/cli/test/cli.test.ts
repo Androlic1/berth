@@ -312,6 +312,10 @@ test('the reference record is one verify can check, and a misspelt or missing fi
   assert.match(changed((r) => delete r.expect[0].id)[0]!, /expect\[0\]\.id is missing/);
   assert.match(changed((r) => (r.contract = 'CABC'))[0]!, /contract is "CABC", expected a contract id/);
   assert.match(changed((r) => delete r.expect)[0]!, /expect is missing, expected a list/);
+  // A record may name the token its payments are made in; the USDC record does.
+  const usdc = () => JSON.parse(readFileSync(new URL('../usdc.json', import.meta.url), 'utf8'));
+  assert.deepEqual(recordProblems(usdc()), []);
+  assert.match(recordProblems({ ...usdc(), token: 'USDC' })[0]!, /token is "USDC", expected a contract id/);
   assert.match(recordProblems([])[0]!, /not an object/);
   assert.match(recordProblems(null)[0]!, /not an object/);
 });
