@@ -353,6 +353,8 @@ This run on testnet used a passkey made in software, the same way a device makes
 
 Account 259 is owned by `CDCJPI2PB5XSOTBFEUVVXWMO3PUBNWKCM3OHLNL2JA5AGDP4LAYKP7WZ`, which is that contract and not a wallet. `npm run verify:passkey` reads all of this from the network: that each transaction did what the table says, that the owner runs the passkey account code in this repository, and that it holds a P-256 key. `node scripts/passkey.mjs` runs the whole flow again on testnet with a new passkey, and also shows a stranger's passkey and a signature for another call refused. In a browser, the fourth card on the first page does it with a passkey of your own device; `node scripts/web-passkey.mjs` drives that card with Chromium's virtual authenticator.
 
+The same run was repeated in Circle's test USDC, which is what a customer coming from an exchange would hold: account 269 is owned by the passkey account `CAJXVO74TBGO47YKEOFZCGMSVGKMNA3CZWYEKJ5V27PP4ZWCTWBTLRNV`, received 3 USDC at its drop address, agreed to at most 1 USDC an hour, was [charged 0.4 USDC](https://stellar.expert/explorer/testnet/tx/1adbdcfaa19d9d0b7d61b8c3d904eaa47ca8bbf72e1be2348cc7f8ddd656e897) by the shop's key alone, and [took the remaining 2.6 USDC out](https://stellar.expert/explorer/testnet/tx/6b2340e793b774f8ba7e5eb7f5e5798ca10a1167f04cedef60833da3a42b5569). That record is [`packages/cli/passkey-usdc.json`](packages/cli/passkey-usdc.json), and `npm run judge` checks it with the rest.
+
 The device's prompt does not show what is being signed, as a wallet's does: the page tells the passkey what to sign. The limits of that are in [docs/LIMITS.md](docs/LIMITS.md).
 
 ## How it works

@@ -95,6 +95,20 @@ export function passkeyPublicKeyFromSpki(spki: Uint8Array): Uint8Array {
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** A public node under load refuses a simulation it would run a moment later; such a request is asked again. */
+async function whenFree<T>(ask: () => Promise<T>): Promise<T> {
+  for (let tries = 0; ; tries += 1) {
+    try {
+      return await ask();
+    } catch (error) {
+      const text = error instanceof Error ? error.message : JSON.stringify(error);
+      if (tries >= 4 || !/queue full|retry later|processing limit|rate limit|too many requests/i.test(text))
+        throw error;
+      await pause(1500 * 2 ** tries);
+    }
+  }
+}
+
 /** Simulates, signs with the fee payer, sends and waits. Returns the hash and what the call returned. */
 async function send(
   network: Network,
@@ -116,7 +130,7 @@ async function send(
       .build();
   const simulated = async (auth?: xdr.SorobanAuthorizationEntry[]) => {
     const tx = await build(auth);
-    const sim = await server.simulateTransaction(tx);
+    const sim = await whenFree(() => server.simulateTransaction(tx));
     if (rpc.Api.isSimulationError(sim)) throw new Error(sim.error);
     if (rpc.Api.isSimulationRestore(sim))
       throw new Error('an entry this call needs has expired and must be restored first');

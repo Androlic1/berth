@@ -17,6 +17,7 @@ import { Keypair, Operation, TransactionBuilder, rpc } from '@stellar/stellar-sd
 import {
   Berth,
   TESTNET,
+  assetToken,
   callAsPasskey,
   deployPasskeyAccount,
   fromUnits,
@@ -36,7 +37,18 @@ const contract =
   /REFERENCE_CONTRACT = '(C[A-Z2-7]{55})'/.exec(readFileSync(at('apps/web/src/reference.ts'), 'utf8'))?.[1];
 if (!contract) throw new Error('no reference contract in apps/web/src/reference.ts');
 const network = TESTNET;
-const xlm = nativeToken(network);
+// USDC=1 runs it in Circle's test USDC: PAYER_KEY_FILE owns account PAYER on the contract, which holds
+// some, and sends it to the passkey account's drop address. Amounts are a tenth of the ones in XLM.
+const inUsdc = process.env.USDC === '1';
+const coin = inUsdc ? 'USDC' : 'XLM';
+const token = inUsdc
+  ? assetToken(network, 'USDC', 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5')
+  : nativeToken(network);
+const amount = (inXlm) => (inUsdc ? toUnits(String(inXlm)) / 10n : toUnits(String(inXlm)));
+const said = (inXlm) => `${fromUnits(amount(inXlm))} ${coin}`;
+const holder = inUsdc
+  ? Keypair.fromSecret(readFileSync(process.env.PAYER_KEY_FILE, 'utf8').trim())
+  : undefined;
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest();
 
 let failed = 0;
@@ -111,6 +123,8 @@ const fees = Keypair.random();
 const shopKey = Keypair.random();
 const exchange = Keypair.random();
 await Promise.all([fees, shopKey, exchange].map((key) => fundWithFriendbot(network, key.publicKey())));
+/** Where the passkey sends what is left: the exchange's address, or the wallet the USDC came from. */
+const home = holder?.publicKey() ?? exchange.publicKey();
 
 const wasmHash = process.env.PASSKEY_WASM_HASH ?? (await upload(fees));
 console.log(`account code ${wasmHash}`);
@@ -154,11 +168,13 @@ check('Its owner is the passkey account, not a wallet', (await berth.account(id)
 
 // Money arrives the way a withdrawal from an exchange does: a plain payment to the account's own address.
 const drop = berth.dropAddress(id);
-const paid = await payToAddress({ network, signer: exchange, to: drop, token: xlm, amount: toUnits('30') });
-const collected = await berth.as(fees).collect(id, xlm);
+const paid = inUsdc
+  ? (await berth.as(holder).withdraw(BigInt(process.env.PAYER), token, drop, amount(30))).hash
+  : await payToAddress({ network, signer: exchange, to: drop, token, amount: amount(30) });
+const collected = await berth.as(fees).collect(id, token);
 check(
-  '30 XLM sent to the account’s address is credited to it',
-  (await berth.balance(id, xlm)) === toUnits('30'),
+  `${said(30)} sent to the account’s address is credited to it`,
+  (await berth.balance(id, token)) === amount(30),
   paid,
 );
 
@@ -167,25 +183,25 @@ const agreed = await as({
   call: 'subscribe',
   payer: id,
   merchant: shop.value,
-  token: xlm,
-  limit: toUnits('10'),
+  token,
+  limit: amount(10),
   periodSeconds: 3600,
 });
 check(
-  'The passkey agrees to at most 10 XLM an hour for the shop',
+  `The passkey agrees to at most ${said(10)} an hour for the shop`,
   typeof agreed.value === 'number',
   `subscription ${id}/${agreed.value}  ${agreed.hash}`,
 );
 
-const charged = await asShop.charge(id, agreed.value, toUnits('4'));
+const charged = await asShop.charge(id, agreed.value, amount(4));
 check(
-  'The shop charges 4 XLM with its own key alone',
-  (await berth.balance(id, xlm)) === toUnits('26'),
+  `The shop charges ${said(4)} with its own key alone`,
+  (await berth.balance(id, token)) === amount(26),
   charged.hash,
 );
 await refused(
   'A charge above the limit is refused',
-  () => asShop.charge(id, agreed.value, toUnits('7')),
+  () => asShop.charge(id, agreed.value, amount(7)),
   /LimitExceeded/,
 );
 
@@ -193,8 +209,7 @@ await refused(
 const stranger = softwarePasskey();
 await refused(
   'A stranger’s passkey cannot take the money out',
-  () =>
-    as({ call: 'withdraw', id, token: xlm, to: exchange.publicKey(), amount: toUnits('1') }, stranger.sign),
+  () => as({ call: 'withdraw', id, token, to: home, amount: amount(1) }, stranger.sign),
   /Auth/,
 );
 await refused(
@@ -203,41 +218,35 @@ await refused(
     // Have the passkey sign a withdrawal of 1 XLM, and offer that signature for one of 20.
     let kept;
     try {
-      await as(
-        { call: 'withdraw', id, token: xlm, to: exchange.publicKey(), amount: toUnits('1') },
-        async (challenge) => {
-          kept = await passkey.sign(challenge);
-          throw new Error('kept');
-        },
-      );
+      await as({ call: 'withdraw', id, token, to: home, amount: amount(1) }, async (challenge) => {
+        kept = await passkey.sign(challenge);
+        throw new Error('kept');
+      });
     } catch (error) {
       if (!kept) throw error;
     }
-    await as(
-      { call: 'withdraw', id, token: xlm, to: exchange.publicKey(), amount: toUnits('20') },
-      async () => kept,
-    );
+    await as({ call: 'withdraw', id, token, to: home, amount: amount(20) }, async () => kept);
   },
   /Auth/,
 );
-check('Nothing left the account in those attempts', (await berth.balance(id, xlm)) === toUnits('26'));
+check('Nothing left the account in those attempts', (await berth.balance(id, token)) === amount(26));
 
 const cancelled = await as({ call: 'cancel_subscription', payer: id, number: agreed.value });
 await refused(
   'After the passkey cancels, the shop can charge nothing',
-  () => asShop.charge(id, agreed.value, toUnits('1')),
+  () => asShop.charge(id, agreed.value, amount(1)),
   /SubscriptionEnded/,
 );
 
-const before = await tokenBalance(network, xlm, exchange.publicKey());
-const out = await as({ call: 'withdraw', id, token: xlm, to: exchange.publicKey(), amount: toUnits('26') });
-const after = await tokenBalance(network, xlm, exchange.publicKey());
+const before = await tokenBalance(network, token, home);
+const out = await as({ call: 'withdraw', id, token, to: home, amount: amount(26) });
+const after = await tokenBalance(network, token, home);
 check(
-  'The passkey takes the remaining 26 XLM out to an address it names',
-  after - before === toUnits('26') && (await berth.balance(id, xlm)) === 0n,
+  `The passkey takes the remaining ${said(26)} out to an address it names`,
+  after - before === amount(26) && (await berth.balance(id, token)) === 0n,
   out.hash,
 );
-console.log(`the shop holds ${fromUnits(await berth.balance(shop.value, xlm))} XLM`);
+console.log(`the shop holds ${fromUnits(await berth.balance(shop.value, token))} ${coin}`);
 
 if (process.env.OUT && !failed) {
   const codeOf = (name) => sha256(readFileSync(at(`packages/cli/wasm/${name}`))).toString('hex');
@@ -250,6 +259,7 @@ if (process.env.OUT && !failed) {
         contract,
         codeHash: codeOf('berth.wasm'),
         dropCodeHash: codeOf('berth_drop.wasm'),
+        ...(inUsdc ? { token } : {}),
         transactions: [
           { what: 'An account contract is made for a passkey', hash: made.hash },
           call(
@@ -257,16 +267,22 @@ if (process.env.OUT && !failed) {
             opened.hash,
             'open_account',
           ),
-          {
-            what: '30 XLM are sent to the account\u2019s drop address, as an exchange would send them',
-            hash: paid,
-            does: { kind: 'pay', id: String(id), via: 'drop' },
-          },
+          inUsdc
+            ? call(
+                `${said(30)} leave an account that holds USDC for the passkey account\u2019s drop address`,
+                paid,
+                'withdraw',
+              )
+            : {
+                what: `${said(30)} are sent to the account\u2019s drop address, as an exchange would send them`,
+                hash: paid,
+                does: { kind: 'pay', id: String(id), via: 'drop' },
+              },
           call('They are collected', collected.hash, 'collect'),
-          call('The passkey agrees to at most 10 XLM an hour', agreed.hash, 'subscribe'),
-          call('The shop charges 4 XLM under it', charged.hash, 'charge'),
+          call(`The passkey agrees to at most ${said(10)} an hour`, agreed.hash, 'subscribe'),
+          call(`The shop charges ${said(4)} under it`, charged.hash, 'charge'),
           call('The passkey cancels', cancelled.hash, 'cancel_subscription'),
-          call('The passkey takes the remaining 26 XLM out', out.hash, 'withdraw'),
+          call(`The passkey takes the remaining ${said(26)} out`, out.hash, 'withdraw'),
         ],
         expect: [
           {
@@ -280,7 +296,7 @@ if (process.env.OUT && !failed) {
             payer: String(id),
             number: agreed.value,
             active: false,
-            chargedTotal: String(toUnits('4')),
+            chargedTotal: String(amount(4)),
             says: 'charged once inside the limit, then cancelled by the passkey',
           },
         ],

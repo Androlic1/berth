@@ -1,0 +1,85 @@
+{
+  "network": "testnet",
+  "contract": "CB375RUL2TJDECUFWPORQYXUPXYZKZ2URAAUCNBMP2VRNMSOWOKPPM4A",
+  "codeHash": "db501e376ce270b41b94589ad4e9aebad9dbd755e024b570bf51666bc67096c4",
+  "dropCodeHash": "38b3ffc7d9364e9c2874f56ee33b83ee3c42794e9967d75c821a1c733e22f1bc",
+  "token": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
+  "transactions": [
+    {
+      "what": "An account contract is made for a passkey",
+      "hash": "1ce4bdca2f26a5b0361027c6466d35dfceba692dce802f00c200e548e8d7b173"
+    },
+    {
+      "what": "The passkey opens an account; a key that is not its own pays the fee",
+      "hash": "615599f6b43aeb586e1f4adb3f53fcb8eb878ffb0937e9b02c3dea1759299974",
+      "does": {
+        "kind": "call",
+        "fn": "open_account"
+      }
+    },
+    {
+      "what": "3 USDC leave an account that holds USDC for the passkey account’s drop address",
+      "hash": "ca1274c54a9a3266f85a25044634923e0df14ff51495ab3e7673b91b57b43c58",
+      "does": {
+        "kind": "call",
+        "fn": "withdraw"
+      }
+    },
+    {
+      "what": "They are collected",
+      "hash": "89b91a9f7069b09f9e300eece166bbbb7930aae94f04c8a34a47ff46c2671372",
+      "does": {
+        "kind": "call",
+        "fn": "collect"
+      }
+    },
+    {
+      "what": "The passkey agrees to at most 1 USDC an hour",
+      "hash": "66d5b3779c82d6ea25c3b9bed4a805a95073a5a1c91aeb87be5a14f74ecae310",
+      "does": {
+        "kind": "call",
+        "fn": "subscribe"
+      }
+    },
+    {
+      "what": "The shop charges 0.4 USDC under it",
+      "hash": "1adbdcfaa19d9d0b7d61b8c3d904eaa47ca8bbf72e1be2348cc7f8ddd656e897",
+      "does": {
+        "kind": "call",
+        "fn": "charge"
+      }
+    },
+    {
+      "what": "The passkey cancels",
+      "hash": "8a83407cd735179bb60732792a534b82afc3e04fe20c2bbda1116e3676f5362d",
+      "does": {
+        "kind": "call",
+        "fn": "cancel_subscription"
+      }
+    },
+    {
+      "what": "The passkey takes the remaining 2.6 USDC out",
+      "hash": "6b2340e793b774f8ba7e5eb7f5e5798ca10a1167f04cedef60833da3a42b5569",
+      "does": {
+        "kind": "call",
+        "fn": "withdraw"
+      }
+    }
+  ],
+  "expect": [
+    {
+      "check": "passkey",
+      "account": "269",
+      "owner": "CAJXVO74TBGO47YKEOFZCGMSVGKMNA3CZWYEKJ5V27PP4ZWCTWBTLRNV",
+      "says": "opened, subscribed, cancelled and emptied by a passkey; no wallet signed for it"
+    },
+    {
+      "check": "subscription",
+      "payer": "269",
+      "number": 1,
+      "active": false,
+      "chargedTotal": "4000000",
+      "says": "charged once inside the limit, then cancelled by the passkey"
+    }
+  ]
+}
