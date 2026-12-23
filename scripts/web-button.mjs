@@ -19,7 +19,7 @@ try {
   await box.locator('summary').click();
   const tag = await text(box.locator('[data-button-tag]'));
   check(
-    /^<script src="http:\/\/[^"]+\/button\.js"\s+data-to="W[A-Z2-7]{68}"\s+data-price="3"\s+data-every="\d+"\s+data-name="Sandbox plan"><\/script>$/.test(
+    /^<script src="https?:\/\/[^"]+\/button\.js"\s+data-to="W[A-Z2-7]{68}"\s+data-price="3"\s+data-every="\d+"\s+data-name="Sandbox plan"><\/script>$/.test(
       tag.replace(/\s+/g, ' '),
     ),
     `the tag for the sandbox's plan: ${tag.replace(/\s+/g, ' ').slice(0, 90)}…`,

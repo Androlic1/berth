@@ -3,6 +3,7 @@
 For a service that sells a plan and wants its server to know who has paid. Four steps; the first three are a
 command or a tag each, the fourth is about thirty lines of your own server. Everything here runs on testnet
 with the commands of this repository (`npm install` first; `npm run berth -- <command>` is the command line).
+"The Berth site" below is any copy of the web app; this repository's is `https://androlic1.github.io/berth/`.
 
 The example plan is "Pro", 5 XLM every 30 days. Any Stellar asset works the same way with `--token`.
 
@@ -21,7 +22,7 @@ button ever needs to know about you. To try this against a contract of your own,
 
 ```html
 <script
-  src="https://<the Berth site>/button.js"
+  src="https://androlic1.github.io/berth/button.js"
   data-to="<your W address>"
   data-price="5"
   data-every="2592000"
@@ -38,7 +39,7 @@ carries one.
 If you would rather send a link, by email for instance, this prints the same address the button opens:
 
 ```
-npm run berth -- plan-link --merchant <your account> --plan pro:5:30d --site https://<the Berth site>
+npm run berth -- plan-link --merchant <your account> --plan pro:5:30d --site https://androlic1.github.io/berth/
 ```
 
 ## 3. A biller

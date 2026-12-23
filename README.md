@@ -4,6 +4,9 @@ Subscriptions and payments for a business on Stellar, in one contract. A custome
 much per period", and is billed inside it with no further signature; the contract refuses anything above it.
 Every customer and every invoice has an address of its own, so a plain transfer from any wallet is enough.
 
+**Live on Stellar testnet: <https://androlic1.github.io/berth/>** — nothing to install. Two buttons on the first
+page pay into the deployed contract and take a subscription through it, with keys the page makes for you.
+
 ![The Berth sandbox: an invoice with a deposit address of its own, on Stellar testnet](docs/img/sandbox.webp)
 
 ## Who it is for
@@ -84,13 +87,15 @@ it is used, and the network charges for that time when the entry is written.
 
 ## Try it
 
-Three ways, from the quickest. None needs a key, an account or a secret: every demo makes its own keys and funds
-them from the testnet faucet.
+With nothing installed: open <https://androlic1.github.io/berth/> and press the two buttons on the first page.
+
+From a copy of this repository there are three ways, from the quickest. None needs a key, an account or a
+secret: every demo makes its own keys and funds them from the testnet faucet.
 
 **1. Check this README against the network, half a minute.** You need Node 22.12 or newer.
 
 ```
-git clone <this repository>
+git clone https://github.com/Androlic1/berth.git
 cd berth
 npm install
 npm run verify
@@ -179,7 +184,7 @@ that code again right before the wallet is asked; for anything else it says so a
 | ![Payment page with the drop address of an invoice](docs/img/pay.webp) | ![Public audit page with its verdict](docs/img/audit.webp) |
 
 The app is a static site: `npm run web:build` writes it to `apps/web/dist`, and any static host serves it. It
-needs no server and no key of its own. For GitHub Pages the repository carries a workflow, `pages`, that builds
+needs no server and no key of its own. This repository's copy is at <https://androlic1.github.io/berth/>: the workflow `pages` builds
 and publishes it when started by hand, once Pages is switched on with "GitHub Actions" as its source. A second
 workflow, `attest`, runs the attesters of one deployment on a schedule, once the repository is given that
 deployment's contract id and the attesters' keys as secrets; payments to its `W...` addresses are then credited
