@@ -152,6 +152,27 @@ try {
   );
   await shot(page, 'live-shared');
 
+  // A charge in Circle's test USDC under a standing limit: the visitor needs none and signs nothing.
+  const usdcCard = page.locator('[data-live-usdc]');
+  await page.getByTestId('live-usdc').click();
+  await usdcCard
+    .locator('.step-done')
+    .nth(2)
+    .waitFor({ timeout: 120_000 })
+    .catch(() => {});
+  const usdcText = await text(usdcCard);
+  check((await usdcCard.locator('.step-done').count()) === 3, 'the charge in USDC finished');
+  check(/holds [\d.,]+ USDC/.test(usdcText), 'the demo account’s USDC balance is read from the contract');
+  check(
+    /0\.01 USDC moved from account \d+/.test(usdcText) || /charged by another visitor/.test(usdcText),
+    '0.01 USDC is charged under the limit',
+  );
+  check(
+    /LimitExceeded/.test(usdcText) || /a new minute had begun/.test(usdcText),
+    'a charge above what the minute allows is refused by the contract',
+  );
+  await shot(page, 'live-usdc');
+
   await page.reload();
   check(await balance('8 XLM', 30_000), 'after a reload the account and its balance are shown');
   const account = await page.getByRole('link', { name: 'Open its page' }).getAttribute('href');

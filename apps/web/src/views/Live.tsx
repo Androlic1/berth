@@ -14,6 +14,8 @@ import {
 } from '@berth/sdk';
 import { REFERENCE_CONTRACT } from '../reference';
 import { SHARED_DEMO } from '../shared-demo';
+import { SHARED_USDC } from '../shared-usdc';
+import { labelToken } from '../tokens';
 import { NETWORK, XLM } from '../sandbox';
 import { Chip, Tx, explain, money, short } from '../ui';
 
@@ -292,7 +294,73 @@ function refusedOverLimit(error: unknown): Partial<Step> {
   throw error;
 }
 
-const anyBusy = () => payment.busy || subscribing.busy || sharing.busy;
+/** The shared subscription in Circle's test USDC, when it belongs to the contract this page shows. */
+const stable = SHARED_USDC.contract === REFERENCE_CONTRACT ? SHARED_USDC : undefined;
+if (stable) {
+  labelToken(stable.token, {
+    name: 'USDC',
+    issuer: 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5',
+  });
+}
+/** What one press takes, and what the second try asks for: the whole limit of a minute. */
+const USDC_PRICE = toUnits('0.01');
+const USDC_LIMIT = toUnits('0.05');
+const USDC_PLAN = [
+  'The demo account’s balance in Circle’s test USDC, read from the contract',
+  'The demo shop charges 0.01 USDC under a standing limit, with no signature of the payer',
+  'The shop tries to take 0.05 USDC more in the same minute',
+];
+/** The run in USDC; kept outside the component like the payment. */
+let stablecoin: Payment = { steps: null, busy: false, problem: null };
+function showStablecoin(next: Partial<Payment>): void {
+  stablecoin = { ...stablecoin, ...next };
+  for (const tell of watchers) tell();
+}
+
+const anyBusy = () => payment.busy || subscribing.busy || sharing.busy || stablecoin.busy;
+
+/**
+ * A charge in a stablecoin on the live contract: the demo shop takes 0.01
+ * USDC from an account that agreed to at most 0.05 USDC a minute, and is
+ * refused when it asks for more than the minute allows. The visitor needs
+ * no USDC and signs nothing; the shop's public demo key pays the fees.
+ */
+async function runStablecoin(): Promise<void> {
+  if (anyBusy() || !stable) return;
+  await inSteps(USDC_PLAN, showStablecoin, async (run) => {
+    const asShop = new Berth({
+      contractId: REFERENCE_CONTRACT,
+      network: NETWORK,
+      signer: Keypair.fromSecret(stable.shopSecret),
+      maxFee: MOST_FEE,
+    });
+    await run(0, async () => {
+      const held = await asShop.balance(stable.payer, stable.token);
+      return { detail: `account ${stable.payer} holds ${money(held, stable.token)}` };
+    });
+    await run(1, async () => {
+      const billed = await asShop.bill(stable.payer, stable.subscription, USDC_PRICE);
+      return billed.charged > 0n
+        ? {
+            detail: `${money(billed.charged, stable.token)} moved from account ${stable.payer} to the shop’s, account ${stable.shop}`,
+            hash: billed.hash,
+          }
+        : alreadyCharged(
+            billed.before.state,
+            'this minute was charged by another visitor’s run; nothing more was taken',
+          );
+    });
+    await run(2, async () => {
+      try {
+        const taken = await asShop.charge(stable.payer, stable.subscription, USDC_LIMIT);
+        // A minute can end between the two charges; then this one is the next minute's.
+        return { detail: 'a new minute had begun, so this charge was inside the limit', hash: taken.hash };
+      } catch (error) {
+        return refusedOverLimit(error);
+      }
+    });
+  });
+}
 
 async function pay(): Promise<void> {
   if (anyBusy()) return;
@@ -681,6 +749,7 @@ export function Live() {
   const [{ steps, busy, problem, tooDear }, setPayment] = useState(payment);
   const [sub, setSub] = useState(subscribing);
   const [share, setShare] = useState(sharing);
+  const [usdc, setUsdc] = useState(stablecoin);
   const [cost, setCost] = useState(openingCosts);
   const [wanted, setWanted] = useState(false);
   const [mine, setMine] = useState<{ id: bigint; balance: bigint } | null>(null);
@@ -724,6 +793,7 @@ export function Live() {
       setPayment(payment);
       setSub(subscribing);
       setShare(sharing);
+      setUsdc(stablecoin);
       setCost(openingCosts);
       if (payment.credited) {
         // Shown once: a later read of the ledger is newer than this.
@@ -855,7 +925,7 @@ export function Live() {
           <button
             type="button"
             className="btn btn-primary"
-            disabled={busy || sub.busy || share.busy}
+            disabled={busy || sub.busy || share.busy || usdc.busy}
             aria-busy={busy}
             data-testid="live-pay"
             onClick={() => void pay()}
@@ -916,7 +986,7 @@ export function Live() {
             <button
               type="button"
               className="btn btn-primary"
-              disabled={busy || sub.busy || share.busy || !mine || mine.balance < PRICE}
+              disabled={busy || sub.busy || share.busy || usdc.busy || !mine || mine.balance < PRICE}
               aria-busy={sub.busy}
               data-testid="live-subscribe"
               onClick={() => void subscribe()}
@@ -964,13 +1034,52 @@ export function Live() {
             <button
               type="button"
               className="btn btn-primary"
-              disabled={busy || sub.busy || share.busy}
+              disabled={busy || sub.busy || share.busy || usdc.busy}
               aria-busy={share.busy}
               data-testid="live-shared"
               onClick={() => void runShared()}
             >
               {share.busy && <span className="spinner" aria-hidden />}
               {share.steps && !share.busy ? 'Run it once more' : 'Pay and be charged on the shared accounts'}
+            </button>
+          </div>
+        </article>
+      )}
+      {stable && (
+        <article className="live-card live-try live-subscribe live-shared" data-live-usdc>
+          <header>
+            <span className="eyebrow">In a stablecoin</span>
+            <Chip tone="info">about 10 seconds</Chip>
+          </header>
+          {!usdc.steps && (
+            <p>
+              The same contract with Circle’s test USDC. Account {stable.payer.toString()} holds USDC in it
+              and agreed that the demo shop takes at most 0.05 USDC a minute. Press, and the shop charges 0.01
+              USDC with no signature of the payer, then asks for more than the minute allows and is refused by
+              the contract. You need no USDC and sign nothing.
+            </p>
+          )}
+          {usdc.steps && <StepList steps={usdc.steps} />}
+          {usdc.problem === ELSEWHERE ? (
+            <p className="error">{usdc.problem}</p>
+          ) : (
+            usdc.problem && (
+              <p className="error">
+                That did not go through: {usdc.problem} Press the button to run it again.
+              </p>
+            )
+          )}
+          <div className="hero-cta">
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={busy || sub.busy || share.busy || usdc.busy}
+              aria-busy={usdc.busy}
+              data-testid="live-usdc"
+              onClick={() => void runStablecoin()}
+            >
+              {usdc.busy && <span className="spinner" aria-hidden />}
+              {usdc.steps && !usdc.busy ? 'Charge it once more' : 'Charge a subscription in USDC'}
             </button>
           </div>
         </article>
