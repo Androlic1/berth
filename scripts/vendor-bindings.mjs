@@ -23,3 +23,7 @@ for (const to of ['contracts/drop/wasm/berth_drop.wasm', 'packages/cli/wasm/bert
   copyFileSync('target/wasm32v1-none/release/berth_drop.wasm', to);
   console.log(`${to} updated`);
 }
+
+// The account a passkey signs for; the page and the checker name it by this copy's hash.
+copyFileSync('target/wasm32v1-none/release/berth_passkey.wasm', 'packages/cli/wasm/berth_passkey.wasm');
+console.log('packages/cli/wasm/berth_passkey.wasm updated');

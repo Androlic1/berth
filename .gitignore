@@ -9,4 +9,5 @@ dist/
 .env.*
 # Snapshots the contract tests write on every run.
 contracts/berth/test_snapshots/
+contracts/passkey/test_snapshots/
 .DS_Store

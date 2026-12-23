@@ -98,21 +98,35 @@ export async function readEvents(options: {
   cursor?: string;
   pageSize?: number;
   fetch?: typeof fetch;
+  /** The first pause before a request the RPC was too busy for is asked again; it doubles each time. 1.5 s unless given. */
+  busyPauseMs?: number;
 }): Promise<EventPage> {
   const doFetch = options.fetch ?? fetch;
   const { filters } = options;
-  const call = async (params: Record<string, unknown>) => {
+  type Reply = { result?: EventPage; error?: { code: number; message: string } };
+  const once = async (params: Record<string, unknown>): Promise<Reply & { busy?: string }> => {
     const response = await doFetch(options.rpcUrl, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getEvents', params }),
       signal: AbortSignal.timeout(RPC_TIMEOUT_MS),
     });
+    if ([429, 502, 503, 504].includes(response.status)) return { busy: `RPC answered ${response.status}` };
     if (!response.ok) throw new Error(`RPC answered ${response.status}`);
-    return (await response.json()) as {
-      result?: EventPage;
-      error?: { code: number; message: string };
-    };
+    const reply = (await response.json()) as Reply;
+    // A public node under load refuses a request it would serve a moment later.
+    return reply.error && /processing limit|rate limit|too many requests/i.test(reply.error.message)
+      ? { ...reply, busy: `getEvents failed: [${reply.error.code}] ${reply.error.message}` }
+      : reply;
+  };
+  /** A request the RPC was too busy for is asked again, four times at growing pauses, before it counts as failed. */
+  const call = async (params: Record<string, unknown>): Promise<Reply> => {
+    for (let tries = 0; ; tries += 1) {
+      const reply = await once(params);
+      if (!reply.busy) return reply;
+      if (tries >= 4) throw new Error(reply.busy);
+      await new Promise((resolve) => setTimeout(resolve, (options.busyPauseMs ?? 1500) * 2 ** tries));
+    }
   };
 
   const limit = options.pageSize ?? 1000;

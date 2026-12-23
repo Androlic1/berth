@@ -1,0 +1,85 @@
+{
+  "network": "testnet",
+  "contract": "CB375RUL2TJDECUFWPORQYXUPXYZKZ2URAAUCNBMP2VRNMSOWOKPPM4A",
+  "codeHash": "db501e376ce270b41b94589ad4e9aebad9dbd755e024b570bf51666bc67096c4",
+  "dropCodeHash": "38b3ffc7d9364e9c2874f56ee33b83ee3c42794e9967d75c821a1c733e22f1bc",
+  "transactions": [
+    {
+      "what": "An account contract is made for a passkey",
+      "hash": "9f0f74498aca652a78a41ee672b8152340106a62c2a061152f8d945afb64c1e9"
+    },
+    {
+      "what": "The passkey opens an account; a key that is not its own pays the fee",
+      "hash": "f8d1c36c5b7bbc51cc398ec1ac053339dcd6f64493768bbbfd35bf7c7954f21a",
+      "does": {
+        "kind": "call",
+        "fn": "open_account"
+      }
+    },
+    {
+      "what": "30 XLM are sent to the account’s drop address, as an exchange would send them",
+      "hash": "e8c79cd4c66c748d205edd7cb22d7a9a61e8e38a7e9d91a50a558661c11286cf",
+      "does": {
+        "kind": "pay",
+        "id": "259",
+        "via": "drop"
+      }
+    },
+    {
+      "what": "They are collected",
+      "hash": "fc5c0a617f3ae955dc2ed003b025d09669fa56a066d29347401c1d417bc5d4d9",
+      "does": {
+        "kind": "call",
+        "fn": "collect"
+      }
+    },
+    {
+      "what": "The passkey agrees to at most 10 XLM an hour",
+      "hash": "ccd2852e7e50c75c94329db50cab8eb04b7c517dd34c0fef896a65139cd4cd21",
+      "does": {
+        "kind": "call",
+        "fn": "subscribe"
+      }
+    },
+    {
+      "what": "The shop charges 4 XLM under it",
+      "hash": "74d6c01575f82dd2205f832160b36770b535be55ac03e7db9141503e1bacf467",
+      "does": {
+        "kind": "call",
+        "fn": "charge"
+      }
+    },
+    {
+      "what": "The passkey cancels",
+      "hash": "5bce16ae691c9798227dcfe56fa4fdb7d6004182fc1f3d36c552e530d1787868",
+      "does": {
+        "kind": "call",
+        "fn": "cancel_subscription"
+      }
+    },
+    {
+      "what": "The passkey takes the remaining 26 XLM out",
+      "hash": "23aab61815faf3252ecb55aa95b70916f98b3b8943b394fcb5ff07a216b007b8",
+      "does": {
+        "kind": "call",
+        "fn": "withdraw"
+      }
+    }
+  ],
+  "expect": [
+    {
+      "check": "passkey",
+      "account": "259",
+      "owner": "CDCJPI2PB5XSOTBFEUVVXWMO3PUBNWKCM3OHLNL2JA5AGDP4LAYKP7WZ",
+      "says": "opened, subscribed, cancelled and emptied by a passkey; no wallet signed for it"
+    },
+    {
+      "check": "subscription",
+      "payer": "259",
+      "number": 1,
+      "active": false,
+      "chargedTotal": "40000000",
+      "says": "charged once inside the limit, then cancelled by the passkey"
+    }
+  ]
+}

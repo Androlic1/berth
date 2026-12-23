@@ -1,0 +1,139 @@
+#![no_std]
+//! An account that a passkey signs for.
+//!
+//! Berth asks the owner of an account to authorize what is done with it. The
+//! owner is usually a wallet's key. This contract is an owner for someone
+//! with no wallet: it holds the public key of one passkey (a P-256 key that
+//! lives in a phone or a computer and is unlocked by a fingerprint or a
+//! face), and authorizes exactly what that passkey signed.
+//!
+//! It holds no money and has no other function. Nobody can change its key
+//! and its code cannot be replaced: a lost passkey is a lost owner, as a lost
+//! wallet key is.
+use soroban_sdk::{
+    auth::{Context, CustomAccountInterface},
+    contract, contracterror, contractimpl, contracttype,
+    crypto::Hash,
+    symbol_short, Bytes, BytesN, Env, Symbol, Vec,
+};
+
+const KEY: Symbol = symbol_short!("key");
+
+/// A conservative ledger count for one day (5 second ledgers).
+const DAY: u32 = 17_280;
+/// Every use keeps the account alive for this long, once less than `KEEP_BELOW` is left.
+const KEEP_FOR: u32 = 60 * DAY;
+const KEEP_BELOW: u32 = 30 * DAY;
+
+/// What a passkey returns when it signs, as WebAuthn defines it.
+#[contracttype]
+#[derive(Clone)]
+pub struct Signature {
+    /// The authenticator's own data: which site, whether the person was present.
+    pub authenticator_data: Bytes,
+    /// What the browser says was signed; it names the challenge.
+    pub client_data_json: Bytes,
+    /// The P-256 signature, r then s, with s in the lower half.
+    pub signature: BytesN<64>,
+}
+
+#[contracterror]
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+#[repr(u32)]
+pub enum Error {
+    /// What the browser says was signed is not this authorization.
+    WrongChallenge = 1,
+    /// The authenticator does not say that a person was present.
+    NobodyPresent = 2,
+}
+
+#[contract]
+pub struct PasskeyAccount;
+
+#[contractimpl]
+impl PasskeyAccount {
+    /// `key` is the passkey's public key: 65 bytes, uncompressed.
+    pub fn __constructor(env: Env, key: BytesN<65>) {
+        env.storage().instance().set(&KEY, &key);
+    }
+
+    /// The passkey's public key.
+    pub fn key(env: Env) -> BytesN<65> {
+        env.storage().instance().get(&KEY).unwrap()
+    }
+}
+
+const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+/// How the browser opens what it signed for a signature: fixed by WebAuthn.
+const OPENING: &[u8] = b"{\"type\":\"webauthn.get\",\"challenge\":\"";
+
+/// 32 bytes in base64url without padding: 43 characters.
+fn base64url(bytes: &[u8; 32]) -> [u8; 43] {
+    let mut out = [0u8; 43];
+    let mut o = 0;
+    let mut i = 0;
+    while i < 30 {
+        let n = ((bytes[i] as u32) << 16) | ((bytes[i + 1] as u32) << 8) | bytes[i + 2] as u32;
+        out[o] = ALPHABET[(n >> 18) as usize & 63];
+        out[o + 1] = ALPHABET[(n >> 12) as usize & 63];
+        out[o + 2] = ALPHABET[(n >> 6) as usize & 63];
+        out[o + 3] = ALPHABET[n as usize & 63];
+        o += 4;
+        i += 3;
+    }
+    let n = ((bytes[30] as u32) << 16) | ((bytes[31] as u32) << 8);
+    out[40] = ALPHABET[(n >> 18) as usize & 63];
+    out[41] = ALPHABET[(n >> 12) as usize & 63];
+    out[42] = ALPHABET[(n >> 6) as usize & 63];
+    out
+}
+
+#[contractimpl]
+impl CustomAccountInterface for PasskeyAccount {
+    type Signature = Signature;
+    type Error = Error;
+
+    /// Passes only if the passkey signed this very authorization.
+    ///
+    /// A passkey signs `authenticator_data || sha256(client_data_json)`, and
+    /// the browser puts the challenge it was given into `client_data_json`.
+    /// So the check is: the challenge named there is `payload`, a person was
+    /// present, and the signature over the two is the passkey's.
+    #[allow(non_snake_case)]
+    fn __check_auth(
+        env: Env,
+        payload: Hash<32>,
+        signature: Signature,
+        _contexts: Vec<Context>,
+    ) -> Result<(), Error> {
+        // The browser writes `{"type":"webauthn.get","challenge":"<payload>",` first, always in this order.
+        let challenge = base64url(&payload.to_array());
+        let mut expected = Bytes::from_slice(&env, OPENING);
+        expected.extend_from_array(&challenge);
+        expected.push_back(b'"');
+        let said = &signature.client_data_json;
+        if said.len() <= expected.len() || said.slice(0..expected.len()) != expected {
+            return Err(Error::WrongChallenge);
+        }
+        // Byte 32 of the authenticator's data holds its flags; bit 0 says a person was present.
+        match signature.authenticator_data.get(32) {
+            Some(flags) if flags & 1 == 1 => {}
+            _ => return Err(Error::NobodyPresent),
+        }
+        let mut signed = signature.authenticator_data.clone();
+        signed.extend_from_array(&env.crypto().sha256(said).to_array());
+        let key: BytesN<65> = env.storage().instance().get(&KEY).unwrap();
+        // Fails the whole call if the signature is not this key's.
+        env.crypto()
+            .secp256r1_verify(&key, &env.crypto().sha256(&signed), &signature.signature);
+        // An account that is used stays on the ledger; one left alone for months can be restored by anyone.
+        let most = env.storage().max_ttl();
+        env.storage()
+            .instance()
+            .extend_ttl(KEEP_BELOW.min(most), KEEP_FOR.min(most));
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod test;

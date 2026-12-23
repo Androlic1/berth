@@ -398,11 +398,49 @@ test('a start before the oldest kept ledger begins at the oldest', async () => {
 });
 
 test('an RPC failure is reported, not swallowed', async () => {
-  const failing = (async () => new Response('nope', { status: 503 })) as unknown as typeof fetch;
+  const failing = (async () => new Response('nope', { status: 500 })) as unknown as typeof fetch;
   await assert.rejects(
     scanDeposits({ rpcUrl: 'http://rpc', contractId: BERTH, fetch: failing }),
-    /RPC answered 503/,
+    /RPC answered 500/,
   );
+});
+
+test('a node that is too busy is asked again, and the read goes through', async () => {
+  const rpc = fakeRpc([transferEvent({ amount: 9n, ledger: 250 })], 300, 200);
+  const filters = [{ type: 'contract' as const, topics: [['**']] }];
+  // Busy twice, in the two ways a public node says so, then it serves.
+  let asked = 0;
+  const busyTwice = (async (...request: Parameters<typeof fetch>) => {
+    asked += 1;
+    if (asked === 1) return new Response('slow down', { status: 429 });
+    if (asked === 2) {
+      return Response.json({
+        error: { code: -32001, message: 'request exceeded processing limit threshold' },
+      });
+    }
+    return rpc.fetch(...request);
+  }) as typeof fetch;
+  const page = await readEvents({
+    rpcUrl: 'http://rpc',
+    startLedger: 200,
+    filters,
+    fetch: busyTwice,
+    busyPauseMs: 0,
+  });
+  assert.equal(page.events.length, 1);
+  assert.equal(asked, 3);
+
+  // A node that stays busy is given up on after five requests, with its own words.
+  let always = 0;
+  const busy = (async () => {
+    always += 1;
+    return Response.json({ error: { code: -32001, message: 'request exceeded processing limit threshold' } });
+  }) as unknown as typeof fetch;
+  await assert.rejects(
+    readEvents({ rpcUrl: 'http://rpc', startLedger: 200, filters, fetch: busy, busyPauseMs: 0 }),
+    /getEvents failed: \[-32001\] request exceeded processing limit threshold/,
+  );
+  assert.equal(always, 5);
 });
 
 /** A Berth whose `open_account` call answers with the given ledger outcomes in turn. */

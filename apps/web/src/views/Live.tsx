@@ -6,12 +6,18 @@ import {
   FeeTooHighError,
   depositAddress,
   OutcomeUnknownError,
+  callAsPasskey,
+  deployPasskeyAccount,
   fundWithFriendbot,
   latestLedger,
+  passkeyPublicKeyFromSpki,
+  passkeySignatureFromDer,
   payToAddress,
+  type PasskeySign,
   toUnits,
   tokenBalance,
 } from '@berth/sdk';
+import { PASSKEY_ACCOUNT_CODE } from '../passkey-code';
 import { REFERENCE_CONTRACT } from '../reference';
 import { SHARED_DEMO } from '../shared-demo';
 import { SHARED_USDC } from '../shared-usdc';
@@ -317,7 +323,7 @@ function showStablecoin(next: Partial<Payment>): void {
   for (const tell of watchers) tell();
 }
 
-const anyBusy = () => payment.busy || subscribing.busy || sharing.busy || stablecoin.busy;
+const anyBusy = () => payment.busy || subscribing.busy || sharing.busy || stablecoin.busy || passkeying.busy;
 
 /**
  * A charge in a stablecoin on the live contract: the demo shop takes 0.01
@@ -359,6 +365,359 @@ async function runStablecoin(): Promise<void> {
         return refusedOverLimit(error);
       }
     });
+  });
+}
+
+/**
+ * A subscriber with no wallet. The owner of the account is a small contract
+ * that holds the public key of a passkey made on this device and authorizes
+ * only what that passkey signed. The key made in this browser pays the
+ * network's fees and sends the test money, as a shop and an exchange would;
+ * it cannot decide anything about the account.
+ */
+interface Passkey {
+  contract: string;
+  /** The credential's id, base64url. It names the passkey to the device; it is no secret. */
+  credential: string;
+  /** The passkey's public key, hex. */
+  key: string;
+  /** The account contract made for it. */
+  account?: string;
+  /** The Berth account it owns, as text. */
+  id?: string;
+}
+const PASSKEY_STORE = 'berth.passkey.v1';
+let rememberedPasskey: Passkey | undefined;
+
+const toBase64Url = (bytes: Uint8Array) =>
+  btoa(String.fromCharCode(...bytes))
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
+const fromBase64Url = (text: string) =>
+  Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+const toHex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+const fromHex = (text: string) => Uint8Array.from(text.match(/../g) ?? [], (pair) => parseInt(pair, 16));
+
+function loadPasskey(): Passkey | undefined {
+  const usablePasskey = (found: Passkey | null | undefined) =>
+    found &&
+    found.contract === REFERENCE_CONTRACT &&
+    typeof found.credential === 'string' &&
+    /^[\w-]{8,1400}$/.test(found.credential) &&
+    typeof found.key === 'string' &&
+    /^04[0-9a-f]{128}$/.test(found.key)
+      ? {
+          contract: found.contract,
+          credential: found.credential,
+          key: found.key,
+          account:
+            typeof found.account === 'string' && /^C[A-Z2-7]{55}$/.test(found.account)
+              ? found.account
+              : undefined,
+          id: typeof found.id === 'string' && /^\d{1,19}$/.test(found.id) ? found.id : undefined,
+        }
+      : undefined;
+  try {
+    const stored = usablePasskey(JSON.parse(localStorage.getItem(PASSKEY_STORE) ?? 'null') as Passkey | null);
+    if (stored) {
+      rememberedPasskey = stored;
+      return stored;
+    }
+  } catch {
+    // Unreadable: go by what this tab remembers.
+  }
+  return usablePasskey(rememberedPasskey);
+}
+
+function savePasskey(passkey: Passkey): void {
+  rememberedPasskey = passkey;
+  try {
+    localStorage.setItem(PASSKEY_STORE, JSON.stringify(passkey));
+  } catch {
+    // A browser that keeps nothing still gets through this one visit.
+  }
+}
+
+/** Whether this browser can make and use passkeys at all. */
+const passkeysHere = () =>
+  typeof window !== 'undefined' &&
+  typeof window.PublicKeyCredential === 'function' &&
+  typeof navigator.credentials?.create === 'function';
+
+/** Asks the device for a new passkey with a P-256 key and returns its id and public key. */
+async function makePasskey(): Promise<{ credential: string; key: string }> {
+  const made = (await navigator.credentials.create({
+    publicKey: {
+      challenge: crypto.getRandomValues(new Uint8Array(32)),
+      rp: { name: 'Berth' },
+      user: {
+        id: crypto.getRandomValues(new Uint8Array(16)),
+        name: 'Berth test account',
+        displayName: 'Berth test account',
+      },
+      // -7 is ES256: ECDSA on P-256 with SHA-256, the signature the network can check.
+      pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
+      authenticatorSelection: { residentKey: 'preferred', userVerification: 'preferred' },
+      attestation: 'none',
+    },
+  })) as PublicKeyCredential | null;
+  const spki = (made?.response as AuthenticatorAttestationResponse | undefined)?.getPublicKey?.();
+  if (!made || !spki) throw new Error('the device made no passkey with a P-256 key');
+  return {
+    credential: toBase64Url(new Uint8Array(made.rawId)),
+    key: toHex(passkeyPublicKeyFromSpki(new Uint8Array(spki))),
+  };
+}
+
+/** Signing with the passkey: the device asks the person, and signs the 32 bytes as its challenge. */
+function signWithPasskey(credential: string): PasskeySign {
+  return async (challenge) => {
+    const got = (await navigator.credentials.get({
+      publicKey: {
+        challenge: challenge as BufferSource,
+        allowCredentials: [{ type: 'public-key', id: fromBase64Url(credential) }],
+        userVerification: 'preferred',
+      },
+    })) as PublicKeyCredential | null;
+    if (!got) throw new Error('the device returned no signature');
+    const response = got.response as AuthenticatorAssertionResponse;
+    return {
+      authenticatorData: new Uint8Array(response.authenticatorData),
+      clientDataJSON: new Uint8Array(response.clientDataJSON),
+      signature: passkeySignatureFromDer(new Uint8Array(response.signature)),
+    };
+  };
+}
+
+/** A person who closes the device's prompt has refused, which is no fault of the page or the contract. */
+function passkeyProblem(error: unknown): never {
+  if (error instanceof DOMException && (error.name === 'NotAllowedError' || error.name === 'AbortError')) {
+    throw new Error(
+      'the device’s prompt was closed or timed out, so nothing was signed and nothing was sent.',
+    );
+  }
+  throw error;
+}
+
+const PASSKEY_PAID = toUnits('5');
+const PASSKEY_LIMIT = toUnits('2');
+const PASSKEY_PRICE = toUnits('1');
+const PASSKEY_PLAN = [
+  'A passkey made on this device; its key never leaves it',
+  'An account contract that only this passkey can sign for',
+  'A Berth account owned by the passkey: the device asks you to approve',
+  '5 XLM sent to the account’s own address, as an exchange would send them',
+  'The passkey agrees: the demo shop may take at most 2 XLM a minute',
+  'The demo shop charges 1 XLM with its own key; the device is not asked',
+];
+const PASSKEY_END_PLAN = [
+  'The passkey cancels the subscription',
+  'The demo shop tries to charge once more',
+  'The passkey sends what is left to an address it names',
+];
+/** The run with a passkey; kept outside the component like the payment. */
+interface PasskeyRun extends Payment {
+  /** The passkey's account and the subscription that stands, once the first run is through. */
+  standing?: { id: bigint; number: number };
+  /** The account was emptied by the passkey: the whole way in and out is done. */
+  left?: boolean;
+}
+let passkeying: PasskeyRun = { steps: null, busy: false, problem: null };
+function showPasskeying(next: Partial<PasskeyRun>): void {
+  passkeying = { ...passkeying, ...next };
+  for (const tell of watchers) tell();
+}
+
+/** The demo shop of the shared accounts: its key is public on purpose and only charges. */
+const demoShop = () =>
+  new Berth({
+    contractId: REFERENCE_CONTRACT,
+    network: NETWORK,
+    signer: Keypair.fromSecret(SHARED_DEMO.shopSecret),
+    maxFee: MOST_FEE,
+  });
+
+/**
+ * An account with no wallet, from nothing to a charged subscription: a
+ * passkey, its account contract, a Berth account it owns, money at the
+ * account's own address, a limit the passkey agrees to, and a charge.
+ * Whatever a former run left is used again.
+ */
+async function runPasskey(): Promise<void> {
+  if (anyBusy() || !passkeysHere()) return;
+  showPasskeying({ standing: undefined, left: false });
+  await inSteps(PASSKEY_PLAN, showPasskeying, async (run) => {
+    await fundedVisitor();
+    const fees = Keypair.fromSecret(loadVisitor()!.secret);
+    const berth = new Berth({
+      contractId: REFERENCE_CONTRACT,
+      network: NETWORK,
+      signer: fees,
+      maxFee: MOST_FEE,
+    });
+    await run(0, async () => {
+      if (loadPasskey()) return { detail: 'the one this browser made before' };
+      const made = await makePasskey().catch(passkeyProblem);
+      savePasskey({ contract: REFERENCE_CONTRACT, ...made });
+      return { detail: `a P-256 key; the page holds only its public half, ${made.key.slice(2, 14)}…` };
+    });
+    const sign = signWithPasskey(loadPasskey()!.credential);
+    await run(1, async () => {
+      const kept = loadPasskey()!;
+      if (kept.account) return { detail: `${short(kept.account)}, made before` };
+      const digest = await crypto.subtle.digest('SHA-256', fromBase64Url(kept.credential));
+      const made = await deployPasskeyAccount({
+        network: NETWORK,
+        payer: fees,
+        wasmHash: PASSKEY_ACCOUNT_CODE,
+        publicKey: fromHex(kept.key),
+        salt: new Uint8Array(digest),
+      });
+      savePasskey({ ...loadPasskey()!, account: made.account });
+      return { detail: `${short(made.account)}: it holds the public key and no money`, hash: made.hash };
+    });
+    const account = loadPasskey()!.account!;
+    const asPasskey = (call: Parameters<typeof callAsPasskey>[0]['call']) =>
+      callAsPasskey({
+        network: NETWORK,
+        contractId: REFERENCE_CONTRACT,
+        payer: fees,
+        account,
+        sign,
+        call,
+      }).catch(passkeyProblem);
+    await run(2, async () => {
+      const kept = loadPasskey()!;
+      if (kept.id) return { detail: `account ${kept.id}, opened before` };
+      // The ledger is asked first: an account opened by a run that was cut short is used.
+      const theirs = await berth.accountsOf(account);
+      if (theirs.length > 0) {
+        const found = theirs.reduce((a, b) => (a > b ? a : b));
+        savePasskey({ ...loadPasskey()!, id: found.toString() });
+        return { detail: `account ${found}, opened before` };
+      }
+      const opened = await asPasskey({ call: 'open_account' });
+      savePasskey({ ...loadPasskey()!, id: String(opened.value) });
+      return {
+        detail: `account ${String(opened.value)}; its owner is the passkey’s contract, not a wallet`,
+        hash: opened.hash,
+      };
+    });
+    const id = BigInt(loadPasskey()!.id!);
+    await run(3, async () => {
+      const held = await berth.balance(id, XLM);
+      if (held >= PASSKEY_LIMIT) return { detail: `the account already holds ${money(held, XLM)}` };
+      const paid = await payToAddress({
+        network: NETWORK,
+        signer: fees,
+        to: berth.dropAddress(id),
+        token: XLM,
+        amount: PASSKEY_PAID,
+        maxFee: MOST_FEE,
+      });
+      await berth.collect(id, XLM);
+      return {
+        detail: `collected: account ${id} holds ${money(await berth.balance(id, XLM), XLM)}`,
+        hash: paid,
+      };
+    });
+    const shop = BigInt(SHARED_DEMO.shop);
+    let number = 0;
+    await run(4, async () => {
+      const running = (await berth.subscriptions(id)).filter(
+        (found) =>
+          found.subscription.active &&
+          found.subscription.merchant === shop &&
+          found.subscription.token === XLM &&
+          found.subscription.limit === PASSKEY_LIMIT,
+      );
+      if (running.length > 0) {
+        number = running[running.length - 1]!.number;
+        return { detail: `subscription ${id}/${number} already stands on the ledger` };
+      }
+      const agreed = await asPasskey({
+        call: 'subscribe',
+        payer: id,
+        merchant: shop,
+        token: XLM,
+        limit: PASSKEY_LIMIT,
+        periodSeconds: 60,
+      });
+      number = Number(agreed.value);
+      return { detail: `subscription ${id}/${number}, signed by the passkey alone`, hash: agreed.hash };
+    });
+    await run(5, async () => {
+      try {
+        const charged = await demoShop().charge(id, number, PASSKEY_PRICE);
+        return {
+          detail: `1 XLM moved from account ${id} to the shop’s, account ${shop}`,
+          hash: charged.hash,
+        };
+      } catch (error) {
+        return refusedOverLimit(error);
+      }
+    });
+    showPasskeying({ standing: { id, number } });
+  });
+}
+
+/** The way out, by the passkey alone: it cancels, the shop is refused, and what is left goes where the passkey says. */
+async function endPasskey(): Promise<void> {
+  const standing = passkeying.standing;
+  const kept = loadPasskey();
+  if (anyBusy() || !standing || !kept?.account) return;
+  await inSteps(PASSKEY_END_PLAN, showPasskeying, async (run) => {
+    await fundedVisitor();
+    const fees = Keypair.fromSecret(loadVisitor()!.secret);
+    const berth = new Berth({ contractId: REFERENCE_CONTRACT, network: NETWORK });
+    const asPasskey = (call: Parameters<typeof callAsPasskey>[0]['call']) =>
+      callAsPasskey({
+        network: NETWORK,
+        contractId: REFERENCE_CONTRACT,
+        payer: fees,
+        account: kept.account!,
+        sign: signWithPasskey(kept.credential),
+        call,
+      }).catch(passkeyProblem);
+    await run(0, async () => {
+      const cancelled = await asPasskey({
+        call: 'cancel_subscription',
+        payer: standing.id,
+        number: standing.number,
+      });
+      return {
+        detail: `subscription ${standing.id}/${standing.number} is ended for good`,
+        hash: cancelled.hash,
+      };
+    });
+    await run(1, async () => {
+      try {
+        await demoShop().charge(standing.id, standing.number, PASSKEY_PRICE);
+      } catch (error) {
+        if (error instanceof BerthError && error.errorName === 'SubscriptionEnded') {
+          return { detail: 'refused by the contract (SubscriptionEnded): nothing moved' };
+        }
+        throw error;
+      }
+      throw new Error('the shop charged a subscription that was cancelled');
+    });
+    await run(2, async () => {
+      const left = await berth.balance(standing.id, XLM);
+      if (left === 0n) return { detail: 'the account was empty already' };
+      const out = await asPasskey({
+        call: 'withdraw',
+        id: standing.id,
+        token: XLM,
+        to: fees.publicKey(),
+        amount: left,
+      });
+      return {
+        detail: `${money(left, XLM)} left account ${standing.id} for ${short(fees.publicKey())}`,
+        hash: out.hash,
+      };
+    });
+    showPasskeying({ standing: undefined, left: true });
   });
 }
 
@@ -750,6 +1109,7 @@ export function Live() {
   const [sub, setSub] = useState(subscribing);
   const [share, setShare] = useState(sharing);
   const [usdc, setUsdc] = useState(stablecoin);
+  const [pk, setPk] = useState(passkeying);
   const [cost, setCost] = useState(openingCosts);
   const [wanted, setWanted] = useState(false);
   const [mine, setMine] = useState<{ id: bigint; balance: bigint } | null>(null);
@@ -794,6 +1154,7 @@ export function Live() {
       setSub(subscribing);
       setShare(sharing);
       setUsdc(stablecoin);
+      setPk(passkeying);
       setCost(openingCosts);
       if (payment.credited) {
         // Shown once: a later read of the ledger is newer than this.
@@ -925,7 +1286,7 @@ export function Live() {
           <button
             type="button"
             className="btn btn-primary"
-            disabled={busy || sub.busy || share.busy || usdc.busy}
+            disabled={busy || sub.busy || share.busy || usdc.busy || pk.busy}
             aria-busy={busy}
             data-testid="live-pay"
             onClick={() => void pay()}
@@ -986,7 +1347,9 @@ export function Live() {
             <button
               type="button"
               className="btn btn-primary"
-              disabled={busy || sub.busy || share.busy || usdc.busy || !mine || mine.balance < PRICE}
+              disabled={
+                busy || sub.busy || share.busy || usdc.busy || pk.busy || !mine || mine.balance < PRICE
+              }
               aria-busy={sub.busy}
               data-testid="live-subscribe"
               onClick={() => void subscribe()}
@@ -1034,7 +1397,7 @@ export function Live() {
             <button
               type="button"
               className="btn btn-primary"
-              disabled={busy || sub.busy || share.busy || usdc.busy}
+              disabled={busy || sub.busy || share.busy || usdc.busy || pk.busy}
               aria-busy={share.busy}
               data-testid="live-shared"
               onClick={() => void runShared()}
@@ -1073,7 +1436,7 @@ export function Live() {
             <button
               type="button"
               className="btn btn-primary"
-              disabled={busy || sub.busy || share.busy || usdc.busy}
+              disabled={busy || sub.busy || share.busy || usdc.busy || pk.busy}
               aria-busy={usdc.busy}
               data-testid="live-usdc"
               onClick={() => void runStablecoin()}
@@ -1081,6 +1444,71 @@ export function Live() {
               {usdc.busy && <span className="spinner" aria-hidden />}
               {usdc.steps && !usdc.busy ? 'Charge it once more' : 'Charge a subscription in USDC'}
             </button>
+          </div>
+        </article>
+      )}
+      {SHARED_DEMO.contract === REFERENCE_CONTRACT && (
+        <article className="live-card live-try live-subscribe live-shared" data-live-passkey>
+          <header>
+            <span className="eyebrow">With no wallet</span>
+            <Chip tone="info">about 40 seconds</Chip>
+          </header>
+          {!pk.steps && (
+            <p>
+              A subscriber who has no wallet and no seed phrase. Your device makes a passkey, and a small
+              contract that holds its public key becomes the owner of a new account on the live contract.
+              Money reaches the account at its own address, as a withdrawal from an exchange would. The
+              passkey then agrees that the demo shop takes at most 2 XLM a minute, and the shop charges 1 XLM.
+              The device asks you three times: to make the passkey, to open the account and to agree to the
+              limit. The test key of this browser pays the network’s fees and can decide nothing.
+            </p>
+          )}
+          {pk.steps && <StepList steps={pk.steps} />}
+          {pk.left && !pk.busy && (
+            <p>
+              Everything the account did was signed by the passkey: it was opened, it agreed to a limit, it
+              cancelled, and it sent its money out. No wallet took part.
+            </p>
+          )}
+          {pk.problem === ELSEWHERE ? (
+            <p className="error">{pk.problem}</p>
+          ) : (
+            pk.problem && (
+              <p className="error">That did not go through: {pk.problem} Press the button to go on.</p>
+            )
+          )}
+          <div className="hero-cta">
+            {!passkeysHere() ? (
+              <span className="hint">This browser has no passkeys, so this run is not offered here.</span>
+            ) : pk.standing && !pk.problem ? (
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={busy || sub.busy || share.busy || usdc.busy || pk.busy}
+                aria-busy={pk.busy}
+                data-testid="live-passkey-end"
+                onClick={() => void endPasskey()}
+              >
+                {pk.busy && <span className="spinner" aria-hidden />}
+                Cancel and take the money out with the passkey
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={busy || sub.busy || share.busy || usdc.busy || pk.busy}
+                aria-busy={pk.busy}
+                data-testid="live-passkey"
+                onClick={() => void (pk.standing ? endPasskey() : runPasskey())}
+              >
+                {pk.busy && <span className="spinner" aria-hidden />}
+                {pk.problem && pk.problem !== ELSEWHERE
+                  ? 'Go on'
+                  : pk.left
+                    ? 'Subscribe with the passkey once more'
+                    : 'Subscribe with a passkey, no wallet'}
+              </button>
+            )}
           </div>
         </article>
       )}

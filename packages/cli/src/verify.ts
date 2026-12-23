@@ -12,6 +12,7 @@ import {
   depositAddress,
   nativeToken,
   parseDepositAddress,
+  passkeyOf,
   findTransaction,
   rpcServer,
   tokenBalance,
@@ -64,7 +65,9 @@ export type Expectation =
     }
   | { check: 'drop'; id: string; address: string; says: string }
   /** The guardian key in place, by the hash of its public key, and the admin it left in charge. */
-  | { check: 'guardian'; keyHash: string; delayLedgers: number; admin: string; says: string };
+  | { check: 'guardian'; keyHash: string; delayLedgers: number; admin: string; says: string }
+  /** An account whose owner is no wallet: a contract that runs the passkey account code and holds a passkey's key. */
+  | { check: 'passkey'; account: string; owner: string; says: string };
 
 const here = dirname(fileURLToPath(import.meta.url));
 /** The record of the reference deployment the README describes. */
@@ -175,13 +178,13 @@ export function recordProblems(record: unknown): string[] {
       fields(`${where}.does`, does, { kind: any, id, via: oneOf('w', 'drop') });
     }
   }
-  const checks = ['invoice', 'rule', 'subscription', 'drop', 'guardian'];
+  const checks = ['invoice', 'rule', 'subscription', 'drop', 'guardian', 'passkey'];
   for (const [index, one] of (Array.isArray(record.expect) ? record.expect : []).entries()) {
     const where = `expect[${index}]`;
     const check = isObject(one) ? one.check : undefined;
     if (!checks.includes(check as string)) {
       problems.push(
-        `${where}.check is ${shown(check)}, expected "invoice", "rule", "subscription", "drop" or "guardian"`,
+        `${where}.check is ${shown(check)}, expected "invoice", "rule", "subscription", "drop", "guardian" or "passkey"`,
       );
     } else if (check === 'invoice') {
       fields(where, one, { check: any, id: invoice, label: text, status: oneOf('Paid'), says: text });
@@ -216,6 +219,8 @@ export function recordProblems(record: unknown): string[] {
           'an address',
         says: text,
       });
+    } else if (check === 'passkey') {
+      fields(where, one, { check: any, account: accountId, owner: contract, says: text });
     } else {
       fields(where, one, { check: any, id, address: contract, says: text });
     }
@@ -495,7 +500,9 @@ export async function verify(c: Context, file?: string): Promise<void> {
             ? `subscription ${expected.payer}/${expected.number}`
             : expected.check === 'guardian'
               ? 'the guardian key'
-              : `the drop address of ${c.describeId(BigInt(expected.id))}`;
+              : expected.check === 'passkey'
+                ? `the owner of account ${expected.account}`
+                : `the drop address of ${c.describeId(BigInt(expected.id))}`;
     await attempt(subject, async () => {
       if (expected.check === 'invoice') {
         // The label follows from the id; a record that gives another is wrong about it.
@@ -558,6 +565,28 @@ export async function verify(c: Context, file?: string): Promise<void> {
               : `, where the record says ${brief(expected.keyHash)} and ${expected.delayLedgers} ledgers`) +
             `, and the admin is ${admin.slice(0, 6)}…` +
             (admin === expected.admin ? '' : ', where the record names another'),
+          { note: expected.says },
+        );
+      } else if (expected.check === 'passkey') {
+        const owner = (await berth.account(BigInt(expected.account)))?.owner;
+        const isContract = owner !== undefined && StrKey.isValidContract(owner);
+        const runs = isContract
+          ? sha256(await rpcServer(network).getContractWasmByContractId(owner))
+          : undefined;
+        const mine = local('berth_passkey.wasm');
+        const key = isContract ? await passkeyOf(network, owner) : undefined;
+        const holdsKey = key?.length === 65 && key[0] === 4;
+        line(
+          owner === expected.owner && runs === mine && holdsKey ? 'ok' : 'FAIL',
+          owner === undefined
+            ? `account ${expected.account} is missing`
+            : owner !== expected.owner
+              ? `account ${expected.account} is owned by ${owner.slice(0, 6)}…, where the record names another`
+              : runs !== mine
+                ? `the owner of account ${expected.account} runs ${runs ? brief(runs) : 'no code'}, the passkey account in this repository is ${brief(mine)}`
+                : holdsKey
+                  ? `account ${expected.account} is owned by no wallet: its owner ${owner.slice(0, 6)}… runs the passkey account in this repository (sha256 ${brief(mine)}) and holds a P-256 key`
+                  : `the owner of account ${expected.account} runs the passkey account but holds no P-256 key`,
           { note: expected.says },
         );
       } else {

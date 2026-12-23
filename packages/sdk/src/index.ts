@@ -151,3 +151,12 @@ export {
   trustlineOperation,
 } from './assets.js';
 export type { AssetRef, AssetInfo } from './assets.js';
+export {
+  callAsPasskey,
+  deployPasskeyAccount,
+  passkeyOf,
+  passkeyPublicKeyFromSpki,
+  passkeySignatureFromDer,
+  type PasskeyAssertion,
+  type PasskeySign,
+} from './passkey.js';

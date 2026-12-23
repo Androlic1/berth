@@ -316,6 +316,26 @@ test('the reference record is one verify can check, and a misspelt or missing fi
   const usdc = () => JSON.parse(readFileSync(new URL('../usdc.json', import.meta.url), 'utf8'));
   assert.deepEqual(recordProblems(usdc()), []);
   assert.match(recordProblems({ ...usdc(), token: 'USDC' })[0]!, /token is "USDC", expected a contract id/);
+  // A record may say that an account is owned by a passkey's contract; the passkey record does.
+  const passkey = () => JSON.parse(readFileSync(new URL('../passkey.json', import.meta.url), 'utf8'));
+  assert.deepEqual(recordProblems(passkey()), []);
+  const owned = (change: (one: any) => void) => {
+    const record = passkey();
+    change(record.expect.find((one: any) => one.check === 'passkey'));
+    return recordProblems(record)[0]!;
+  };
+  assert.match(
+    owned((one) => (one.owner = 'GABC')),
+    /owner is "GABC", expected a contract id/,
+  );
+  assert.match(
+    owned((one) => (one.account = '0')),
+    /account is "0", expected the id of an account/,
+  );
+  assert.match(
+    owned((one) => (one.key = 'x')),
+    /has "key", which is not a field of a record/,
+  );
   assert.match(recordProblems([])[0]!, /not an object/);
   assert.match(recordProblems(null)[0]!, /not an object/);
 });
