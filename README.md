@@ -1,8 +1,11 @@
 # Berth
 
-Subscriptions and payments for a business on Stellar, in one contract. A customer signs one limit, "at most this
-much per period", and is billed inside it with no further signature; the contract refuses anything above it.
-Every customer and every invoice has an address of its own, so a plain transfer from any wallet is enough.
+Subscriptions on Stellar that a customer cannot be overcharged on, and can take without owning a wallet.
+
+- **One signed limit.** The customer signs "at most this much per period" once. The merchant then charges with its own key, and the contract refuses a charge above the limit or twice in a period. No allowance is handed over and the biller keeps no database.
+- **No wallet needed.** A passkey, the fingerprint or face that signs in to websites, owns the customer's account through a small contract that checks its signature on chain. Money arrives by a plain withdrawal from an exchange.
+- **Payments credited by nobody.** Every customer and invoice has a drop address. Whatever is sent there the contract credits by measuring what the token moved: no server, no attester, nothing to forge.
+- **Books anyone can check.** One read-only command, or a web page, sets every balance against the ledger with no key. A daily job runs it against the deployments on testnet and mainnet.
 
 **Live on Stellar testnet: <https://androlic1.github.io/berth/>** — nothing to install. The same contract is
 [deployed on mainnet](#on-mainnet) too, and [docs/demo.mp4](docs/demo.mp4) shows all of it in 84 seconds. Two buttons on the first
@@ -25,7 +28,7 @@ page pay into the deployed contract and take a subscription through it, with key
 
 ## What exists already, and what is new here
 
-One contract with a deposit address for every customer, built on muxed contract addresses, is an idea this hackathon suggested, and many entries build it. Berth starts there. These are the parts we have not seen elsewhere, or not together:
+A deposit address for every customer is where many payment contracts start, and Berth has one too. What follows is what it adds: the parts we have not found in another contract on Stellar, or not together.
 
 |                      | The common build                                                  | Berth                                                                                                                                                                                                                                                                                       |
 | -------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -204,7 +207,7 @@ Everything in this table runs on testnet today; the first two rows are checked o
 | A stolen admin key cannot replace the code, and a lost one is replaced by the guardian key                                                                                          | `npm run demo`, its last step but one; `cargo test guardian`                           | 4 minutes     |
 
 Not finished, and not claimed: the contract has not been audited; the mainnet deployment is a proof that it runs there, not a service; attesters are a program
-anyone can run, not a network that exists today; the xBull browser extension has not been tried, only its web wallet; the button has been run in Chromium only. [docs/LIMITS.md](docs/LIMITS.md) lists every limit that is known.
+anyone can run, not a network that exists today; the xBull browser extension has not been tried, only its web wallet; the button has been run in Chromium only; the passkey account has been run with Chromium's virtual authenticator and with keys made in software, not yet with a phone's passkey. [docs/LIMITS.md](docs/LIMITS.md) lists every limit that is known.
 
 ## On mainnet
 

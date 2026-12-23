@@ -84,7 +84,10 @@ const PERSONAS = [
     why: 'An invoice per order that settles, expires and refunds by itself.',
   },
   { who: 'Marketplaces', why: 'Income that is shared with partners in the transaction that credits it.' },
-  { who: 'Subscription services', why: 'Monthly charges inside a limit the customer signed once.' },
+  {
+    who: 'Subscription services',
+    why: 'Monthly charges inside a limit the customer signed once, with a wallet or with only a passkey.',
+  },
   { who: 'APIs and AI agents', why: 'Pay per call inside a budget, with no key handed over.' },
 ];
 
@@ -110,12 +113,12 @@ export function Welcome(props: { steps: SetupStep[] | null; error: string | null
             <i aria-hidden /> Live on Stellar testnet · Protocol 30
           </span>
           <h1>
-            One contract. <em>A deposit address</em> for every customer.
+            Subscriptions with <em>a limit the customer signs</em>. No wallet needed.
           </h1>
           <p className="lead">
-            Berth is payments infrastructure in a single Soroban contract: subscriptions that bill themselves
-            inside a limit the customer signed, an address of its own for every customer and invoice, pooled
-            balances and revenue sharing, checked by an audit anyone can run.
+            The customer signs one limit, at most this much per period, and the contract refuses anything
+            above it. A passkey can own the account, and money arrives by a plain transfer from an exchange,
+            credited by the contract itself. One Soroban contract, with books anyone can audit.
           </p>
           {!steps ? (
             <>

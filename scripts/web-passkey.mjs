@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { depositAddress } from '@berth/sdk';
 import { openSite } from './web-lib.mjs';
 
-const { url, page, context, errors, shot, check, text, finish } = await openSite();
+const { url, page, context, browser, watch, errors, shot, check, text, finish } = await openSite();
 const contract = /REFERENCE_CONTRACT = '(C[A-Z2-7]{55})'/.exec(
   readFileSync(new URL('../apps/web/src/reference.ts', import.meta.url), 'utf8'),
 )[1];
@@ -117,6 +117,33 @@ try {
     (await card.locator('.step-failed').count()) === 1,
     'and the step is shown as failed, with a button to go on',
   );
+  // A security key on USB with no fingerprint reader: it says that a person touched it, and no more.
+  const other = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const second = watch(await other.newPage());
+  const key = await other.newCDPSession(second);
+  await key.send('WebAuthn.enable');
+  await key.send('WebAuthn.addVirtualAuthenticator', {
+    options: {
+      protocol: 'ctap2',
+      transport: 'usb',
+      hasResidentKey: false,
+      hasUserVerification: false,
+      automaticPresenceSimulation: true,
+    },
+  });
+  await second.goto(url);
+  const plain = second.locator('[data-live-passkey]');
+  await second.getByTestId('live-passkey').click();
+  await second
+    .getByTestId('live-passkey-end')
+    .waitFor({ timeout: 240_000 })
+    .catch(() => {});
+  check(
+    (await plain.locator('.step-done').count()) === 6,
+    'a security key with no fingerprint reader gets through the six steps as well',
+  );
+  await other.close();
+
   check(errors.length === 0, `no errors on the page${errors.length ? `: ${errors[0]}` : ''}`);
   await finish();
 } catch (error) {
