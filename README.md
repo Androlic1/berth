@@ -822,6 +822,12 @@ so two merchants creating an invoice in the same ledger collided and one transac
 numbers its own invoices. And the SDK did not recognise a transaction that passed simulation but failed on the
 ledger; now it simulates and sends it again.
 
+## What was built when
+
+Everything in this repository was written during Stellar Hacks: Full Orbit, which opened on 14 December 2026. The first commit is from 19 December, and the history shows the rest. There is no code from an earlier project, no earlier
+version of this one, and it has received no grant or award. What is not ours are the open-source libraries it depends on,
+listed in `package.json` and `Cargo.toml`.
+
 ## Limits
 
 The contract has not been audited. Its mainnet deployment has one admin key, one attester and no guardian key, and is there to be checked, not to hold anyone's money. Attesters at the threshold can misdirect a
