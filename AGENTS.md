@@ -183,4 +183,6 @@ cargo test           # contract: 92 tests, about a minute
   Then `node scripts/shared-demo.mjs` opens the shared demo accounts of the landing page on that deployment and
   writes `apps/web/src/shared-demo.ts`; the shop key in that file is a public testnet key on purpose, the one
   exception to the next line.
+- `packages/cli/mainnet.json` records the mainnet deployment and `npm run verify:mainnet` checks it, reading
+  only. Nothing in this repository sends to mainnet unless `--network mainnet` is given.
 - Never commit anything under `.berth/` or any `*.secret` file.

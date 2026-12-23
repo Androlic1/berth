@@ -4,7 +4,8 @@ Subscriptions and payments for a business on Stellar, in one contract. A custome
 much per period", and is billed inside it with no further signature; the contract refuses anything above it.
 Every customer and every invoice has an address of its own, so a plain transfer from any wallet is enough.
 
-**Live on Stellar testnet: <https://androlic1.github.io/berth/>** — nothing to install. Two buttons on the first
+**Live on Stellar testnet: <https://androlic1.github.io/berth/>** — nothing to install. The same contract is
+[deployed on mainnet](#on-mainnet) too. Two buttons on the first
 page pay into the deployed contract and take a subscription through it, with keys the page makes for you.
 
 ![The Berth sandbox: an invoice with a deposit address of its own, on Stellar testnet](docs/img/sandbox.webp)
@@ -74,8 +75,8 @@ cost 5.48 XLM, thirty times the table's figure (transaction
 `a36350e04b8990a69e627ad2bc0218f34d510794f05c6f562eaa21f65df38ab4`); whoever runs the demos while that lasts will
 see fees like that, paid in test XLM from the faucet. Mainnet's numbers are its own: read the same day, it held
 1.63 GB against a target of 3 GB, so by the same rule its price for storage was below what testnet charged when
-the table was measured. Nothing here was measured on mainnet, so take the table as the size of the thing on a
-network under its target and not as a quote. The first time
+the table was measured. The table is testnet's; what the same calls paid on mainnet on 23 December is under [On mainnet](#on-mainnet):
+first-time calls there cost between a fifth and a half of the table's figures. The first time
 costs more than every time after, and both are shown: the first call of a kind on a new deployment, the first
 payment to an address and the first collection from a drop address each set something up on the ledger. That
 matters most for drop addresses: every invoice has a drop address of its own, so a payer who uses it meets the
@@ -204,25 +205,65 @@ npm run berth -- audit
 
 ## What is finished, and how to confirm it
 
-Everything in this table runs on testnet today. The middle column is the command that shows it.
+Everything in this table runs on testnet today; the first two rows are checked on mainnet as well. The middle column is the command that shows it.
 
-| What                                                                                                                                                 | Confirm it with                                                                        | Takes      |
-| ---------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ---------- |
-| The contract on testnet is the code in this repository, and the transactions below happened                                                          | `npm run verify`                                                                       | 30 seconds |
-| The whole flow works on a fresh deployment, from the first key to the audit                                                                          | `npm run demo`                                                                         | 4 minutes  |
-| The contract's rules, among them that the books always balance                                                                                       | `cargo test`                                                                           | 1 minute   |
-| The SDK, the attester, the audit, the notifier, the biller and the command line                                                                      | `npm test`                                                                             | 1 minute   |
-| A period is charged once, even by six billers at the same instant; short accounts, notices                                                           | `npm run billing:test`                                                                 | 5 minutes  |
-| Nothing is lost or doubled when many pay, report and collect at once                                                                                 | `npm run load`                                                                         | 10 minutes |
-| A shop that is paid by `W...` and by drop address and confirms orders by signed notice                                                               | `node examples/shop/e2e.mjs`                                                           | 2 minutes  |
-| The browser app: sandbox, shop, a subscribe link, the account page, billing, the guardian key, the subscribe button, a live payment and subscription | `npm run web:e2e` (needs Playwright, see `scripts/web-lib.mjs`)                        | 40 minutes |
-| A subscription on the live contract: charged once by the shop, a second charge refused, ended by the payer                                           | the second button on the first page of `npm run web`                                   | 1 minute   |
-| The same on shared demo accounts when testnet prices new entries out of reach: nothing opened, fees of a fraction of a cent                          | the link under the first button on that page                                           | 20 seconds |
-| A call that would cost more than a limit is not sent                                                                                                 | `npm run berth -- account open --as demo-partner --max-fee 0.01`, after `npm run demo` | 5 seconds  |
-| A stolen admin key cannot replace the code, and a lost one is replaced by the guardian key                                                           | `npm run demo`, its last step but one; `cargo test guardian`                           | 4 minutes  |
+| What                                                                                                                                                 | Confirm it with                                                                        | Takes         |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ------------- |
+| The contract on testnet is the code in this repository, and the transactions below happened                                                          | `npm run verify`                                                                       | 30 seconds    |
+| The same code is deployed on mainnet, and an invoice, a drop payment, a subscription and a charge happened there with real XLM                       | `npm run verify:mainnet`                                                               | half a minute |
+| The whole flow works on a fresh deployment, from the first key to the audit                                                                          | `npm run demo`                                                                         | 4 minutes     |
+| The contract's rules, among them that the books always balance                                                                                       | `cargo test`                                                                           | 1 minute      |
+| The SDK, the attester, the audit, the notifier, the biller and the command line                                                                      | `npm test`                                                                             | 1 minute      |
+| A period is charged once, even by six billers at the same instant; short accounts, notices                                                           | `npm run billing:test`                                                                 | 5 minutes     |
+| Nothing is lost or doubled when many pay, report and collect at once                                                                                 | `npm run load`                                                                         | 10 minutes    |
+| A shop that is paid by `W...` and by drop address and confirms orders by signed notice                                                               | `node examples/shop/e2e.mjs`                                                           | 2 minutes     |
+| The browser app: sandbox, shop, a subscribe link, the account page, billing, the guardian key, the subscribe button, a live payment and subscription | `npm run web:e2e` (needs Playwright, see `scripts/web-lib.mjs`)                        | 40 minutes    |
+| A subscription on the live contract: charged once by the shop, a second charge refused, ended by the payer                                           | the second button on the first page of `npm run web`                                   | 1 minute      |
+| The same on shared demo accounts when testnet prices new entries out of reach: nothing opened, fees of a fraction of a cent                          | the link under the first button on that page                                           | 20 seconds    |
+| A call that would cost more than a limit is not sent                                                                                                 | `npm run berth -- account open --as demo-partner --max-fee 0.01`, after `npm run demo` | 5 seconds     |
+| A stolen admin key cannot replace the code, and a lost one is replaced by the guardian key                                                           | `npm run demo`, its last step but one; `cargo test guardian`                           | 4 minutes     |
 
-Not finished, and not claimed: the contract has not been audited and is not on mainnet; attesters are a program
+Not finished, and not claimed: the contract has not been audited; the mainnet deployment is a proof that it runs there, not a service; attesters are a program
 anyone can run, not a network that exists today; the xBull browser extension has not been tried, only its web wallet; the button has been run in Chromium only. [docs/LIMITS.md](docs/LIMITS.md) lists every limit that is known.
+
+## On mainnet
+
+The same code runs on Stellar's public network since 23 December 2026:
+[`CD7FV6KL2WPISAR75NSZS3RJZSD7OHL7TYARSBGOJE4G6ZNHT7RU2D7P`](https://stellar.expert/explorer/public/contract/CD7FV6KL2WPISAR75NSZS3RJZSD7OHL7TYARSBGOJE4G6ZNHT7RU2D7P).
+Its code hash is the one of the testnet deployment (`db501e37…`), and this checks it and every transaction below
+against mainnet, reading only:
+
+```
+npm run verify:mainnet
+```
+
+| What happens                                                             | Transaction                                                                                                               | Fee paid, XLM |
+| ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- | ------------- |
+| The contract's code is put on the network                                | [`2f70d5ac…`](https://stellar.expert/explorer/public/tx/2f70d5ac689aea065323ca7d74fca8f841d3c873f108d7760901cbdac0b8bf0c) | 61.0642785    |
+| The contract is created from it                                          | [`6d94a02f…`](https://stellar.expert/explorer/public/tx/6d94a02f4bc44708ed6d5b348bd8af0e4cc5b7da6412ff9b4db5f37256424afc) | 0.0833000     |
+| The drop contract's code is put on the network                           | [`ece473c0…`](https://stellar.expert/explorer/public/tx/ece473c0220b52b26db450726e7e9b2b0df46f5cfdb3d1c6bdfa76a1b521b588) | 2.8038682     |
+| Drop addresses are turned on                                             | [`74cb5f4a…`](https://stellar.expert/explorer/public/tx/74cb5f4ae618ca08d2ea02b6b959280930e4996215a71425384c7900f55cc631) | 0.0117283     |
+| The merchant opens an account                                            | [`96765a26…`](https://stellar.expert/explorer/public/tx/96765a26a0e180af5eea04c312294fb4e8988cf24ad8cca6b0b3e3a39c22848a) | 0.0460193     |
+| The customer opens an account                                            | [`6f0033f9…`](https://stellar.expert/explorer/public/tx/6f0033f9333b9474b28d489ae18796c7a1f92a19660f51864eab7f8a722878ab) | 0.0386864     |
+| An invoice for 1 XLM is created                                          | [`e3060188…`](https://stellar.expert/explorer/public/tx/e3060188bacd3e2f13f7d7dec18b16f25f999f4baea2086c97b920ad3d434282) | 0.0942246     |
+| It is paid by a plain transfer to its `W...` address                     | [`d45543d3…`](https://stellar.expert/explorer/public/tx/d45543d37759f5f240472a567e9376caa8dd7dca80f0e791f1920a3b60d7210d) | 0.0381094     |
+| The attester reports the payment and the invoice is paid                 | [`18a7bdb8…`](https://stellar.expert/explorer/public/tx/18a7bdb8d8480aad2a2be36be97504663cdab5ce92e510e8274af4cacb3cf4e7) | 0.1405850     |
+| 3 XLM are sent to the customer's drop address                            | [`40613892…`](https://stellar.expert/explorer/public/tx/406138922598cabb8041acbe5410463f0fcdaedbf0569301f61be1bb38e338ef) | 0.0380909     |
+| They are collected, with no attester's word                              | [`e37e27cb…`](https://stellar.expert/explorer/public/tx/e37e27cbfc1859a27aaebef62b61d476ca24efbada3f2ba97863caf44ac4ec86) | 0.0717536     |
+| The customer signs a limit: at most 0.5 XLM every 30 days                | [`6450d005…`](https://stellar.expert/explorer/public/tx/6450d0056d6b5acde339673f70b51d7d4dac94cfc8b357d66aedb64ece4e6652) | 0.1163374     |
+| The merchant charges 0.5 XLM under it, with no signature of the customer | [`3fd88bba…`](https://stellar.expert/explorer/public/tx/3fd88bbaf43da29c47f9982c984048fe0d1940d95e200e519595dba81dc540a4) | 0.0008649     |
+| The merchant withdraws 1 XLM                                             | [`f24f2410…`](https://stellar.expert/explorer/public/tx/f24f241089989d2c3fcb1cffcae24c8610f9e9a70803dd515630c677e32a260a) | 0.0010814     |
+
+A second charge in the same period was tried and refused by the contract (`LimitExceeded`); a refused call
+leaves no transaction, and `verify:mainnet` reads that subscription 2/1 was charged 0.5 XLM in all. The audit of
+the contract's books against the ledger passes: it holds 3 XLM and owes 3 XLM.
+
+Putting the code there cost 63.96 XLM once, nearly all of it rent for 66 KB of contract code. Everything after
+it cost 0.59 XLM in all for the ten transactions that follow in the table; a charge under a subscription cost 0.0008649 XLM.
+
+This deployment shows that the contract works on the public network with real XLM. It is not a service to put
+money in: the code has not been audited, one key is admin, one attester reports deposits, and no guardian key is
+set there. The web app reads and writes testnet only.
 
 ## On testnet
 
@@ -780,7 +821,7 @@ ledger; now it simulates and sends it again.
 
 ## Limits
 
-The contract has not been audited and is not deployed on mainnet. Attesters at the threshold can misdirect a
+The contract has not been audited. Its mainnet deployment has one admin key, one attester and no guardian key, and is there to be checked, not to hold anyone's money. Attesters at the threshold can misdirect a
 deposit that is not credited yet (never create money), which is why drop addresses and direct deposits exist.
 The public RPC keeps a week of events, and the audit can only check what it can still read. A biller charges
 about twelve subscriptions a minute per key. The subscribe and account pages were tried with two wallets, Varial and Albedo.

@@ -1,0 +1,128 @@
+{
+  "network": "mainnet",
+  "contract": "CD7FV6KL2WPISAR75NSZS3RJZSD7OHL7TYARSBGOJE4G6ZNHT7RU2D7P",
+  "codeHash": "db501e376ce270b41b94589ad4e9aebad9dbd755e024b570bf51666bc67096c4",
+  "dropCodeHash": "38b3ffc7d9364e9c2874f56ee33b83ee3c42794e9967d75c821a1c733e22f1bc",
+  "transactions": [
+    {
+      "what": "Deployment",
+      "hash": "6d94a02f4bc44708ed6d5b348bd8af0e4cc5b7da6412ff9b4db5f37256424afc",
+      "does": {
+        "kind": "deploy"
+      }
+    },
+    {
+      "what": "Drop addresses are turned on",
+      "hash": "74cb5f4ae618ca08d2ea02b6b959280930e4996215a71425384c7900f55cc631",
+      "does": {
+        "kind": "call",
+        "fn": "set_drop_code"
+      }
+    },
+    {
+      "what": "The merchant opens an account",
+      "hash": "96765a26a0e180af5eea04c312294fb4e8988cf24ad8cca6b0b3e3a39c22848a",
+      "does": {
+        "kind": "call",
+        "fn": "open_account"
+      }
+    },
+    {
+      "what": "The customer opens an account",
+      "hash": "6f0033f9333b9474b28d489ae18796c7a1f92a19660f51864eab7f8a722878ab",
+      "does": {
+        "kind": "call",
+        "fn": "open_account"
+      }
+    },
+    {
+      "what": "An invoice for 1 XLM is created",
+      "hash": "e3060188bacd3e2f13f7d7dec18b16f25f999f4baea2086c97b920ad3d434282",
+      "does": {
+        "kind": "call",
+        "fn": "create_invoice"
+      }
+    },
+    {
+      "what": "The invoice is paid by a plain transfer to its W address",
+      "hash": "d45543d37759f5f240472a567e9376caa8dd7dca80f0e791f1920a3b60d7210d",
+      "does": {
+        "kind": "pay",
+        "id": "9223372041149743105",
+        "via": "w"
+      }
+    },
+    {
+      "what": "The attester reports that payment",
+      "hash": "18a7bdb8d8480aad2a2be36be97504663cdab5ce92e510e8274af4cacb3cf4e7",
+      "does": {
+        "kind": "call",
+        "fn": "attest"
+      }
+    },
+    {
+      "what": "3 XLM are sent to the customer's drop address",
+      "hash": "406138922598cabb8041acbe5410463f0fcdaedbf0569301f61be1bb38e338ef",
+      "does": {
+        "kind": "pay",
+        "id": "2",
+        "via": "drop"
+      }
+    },
+    {
+      "what": "They are collected, with no attester's word",
+      "hash": "e37e27cbfc1859a27aaebef62b61d476ca24efbada3f2ba97863caf44ac4ec86",
+      "does": {
+        "kind": "call",
+        "fn": "collect"
+      }
+    },
+    {
+      "what": "The customer signs a limit: at most 0.5 XLM every 30 days",
+      "hash": "6450d0056d6b5acde339673f70b51d7d4dac94cfc8b357d66aedb64ece4e6652",
+      "does": {
+        "kind": "call",
+        "fn": "subscribe"
+      }
+    },
+    {
+      "what": "The merchant charges 0.5 XLM under it",
+      "hash": "3fd88bbaf43da29c47f9982c984048fe0d1940d95e200e519595dba81dc540a4",
+      "does": {
+        "kind": "call",
+        "fn": "charge"
+      }
+    },
+    {
+      "what": "The merchant withdraws 1 XLM",
+      "hash": "f24f241089989d2c3fcb1cffcae24c8610f9e9a70803dd515630c677e32a260a",
+      "does": {
+        "kind": "call",
+        "fn": "withdraw"
+      }
+    }
+  ],
+  "expect": [
+    {
+      "check": "invoice",
+      "id": "9223372041149743105",
+      "label": "1-1",
+      "status": "Paid",
+      "says": "paid by a plain transfer to its W address"
+    },
+    {
+      "check": "drop",
+      "id": "2",
+      "address": "CCCBCRTNMAJ37RSN5JQZQLVYKJOSILLTMYM3QK5KGJKEXNH5H5LC36TI",
+      "says": "anyone can work it out from the contract id and the account id"
+    },
+    {
+      "check": "subscription",
+      "payer": "2",
+      "number": 1,
+      "active": true,
+      "chargedTotal": "5000000",
+      "says": "charged once inside the limit; a second charge in the same period was refused"
+    }
+  ]
+}

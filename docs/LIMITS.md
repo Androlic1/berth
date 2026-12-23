@@ -15,6 +15,11 @@ What Berth does not do, where it needs trust, and what was measured. The README 
   collected, not when it was sent: collected after the invoice closed, it is held as a late payment for the
   merchant to refund or accept. Money at the drop of an id that names nothing goes to the house account, as it
   does for a `W...` address.
+- The mainnet deployment (`CD7FV6KL2WPISAR75NSZS3RJZSD7OHL7TYARSBGOJE4G6ZNHT7RU2D7P`, 23 December 2026) is there
+  to show the code running on the public network. One key is its admin and can replace the code, because no
+  guardian key is set; one attester reports deposits to `W...` addresses, so that attester alone decides what
+  they credit (drop addresses need nobody). The code has not been audited. The web app does not talk to it.
+  Its code and instance are paid for about 120 days from the deployment; a call after that pays the extension.
 - The fee limit (`maxFee`, `--max-fee`, `BERTH_MAX_FEE`) is checked against the fee the network asked for when
   the call was simulated, before anything is signed or sent. It covers every call the SDK sends to a contract,
   and `payToAddress` when a limit is passed to it; it does not cover `berth deploy`, `berth drops on` (which
