@@ -5,7 +5,7 @@ much per period", and is billed inside it with no further signature; the contrac
 Every customer and every invoice has an address of its own, so a plain transfer from any wallet is enough.
 
 **Live on Stellar testnet: <https://androlic1.github.io/berth/>** — nothing to install. The same contract is
-[deployed on mainnet](#on-mainnet) too. Two buttons on the first
+[deployed on mainnet](#on-mainnet) too, and [docs/demo.mp4](docs/demo.mp4) shows all of it in 84 seconds. Two buttons on the first
 page pay into the deployed contract and take a subscription through it, with keys the page makes for you.
 
 ![The Berth sandbox: an invoice with a deposit address of its own, on Stellar testnet](docs/img/sandbox.webp)
@@ -191,8 +191,11 @@ workflow, `attest`, runs the attesters of one deployment on a schedule, once the
 deployment's contract id and the attesters' keys as secrets; payments to its `W...` addresses are then credited
 with nobody's computer on.
 
-A three-minute walk through the shop, a subscription from link to charge to its end, a lying attester
-and the audit, recorded from the app running on testnet, is in [docs/demo.mp4](docs/demo.mp4).
+Two recordings, both of the real app with real transactions and only the waits shortened:
+[docs/demo.mp4](docs/demo.mp4), 84 seconds, is the public site: a payment and a subscription on the live
+contract, the customer's page, the subscribe button, the audit, and the check of the mainnet deployment.
+[docs/walkthrough.mp4](docs/walkthrough.mp4), three minutes, goes through the sandbox: the shop, a subscription
+from link to charge to its end, a lying attester and the audit.
 
 **By hand**, after the demo or with any deployment:
 
