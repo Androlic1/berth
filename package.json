@@ -18,6 +18,7 @@
     "demo": "npm run build && node packages/cli/dist/main.js demo",
     "verify": "npm run build && node packages/cli/dist/main.js verify",
     "verify:mainnet": "npm run build && node packages/cli/dist/main.js --network mainnet verify packages/cli/mainnet.json",
+    "judge": "npm run build && node packages/cli/dist/main.js verify && node packages/cli/dist/main.js --network mainnet verify packages/cli/mainnet.json",
     "load": "npm run build && node scripts/load-test.mjs",
     "billing:test": "npm run build && node scripts/billing-test.mjs",
     "berth": "node packages/cli/dist/main.js",

@@ -336,10 +336,21 @@ export async function verify(c: Context, file?: string): Promise<void> {
           : JSON.stringify(error);
   /** Runs one check; a check that cannot reach the network is unknown, not failed. */
   const attempt = async (what: string, work: () => Promise<void>) => {
-    try {
-      await work();
-    } catch (error) {
-      line('?', `${what}: could not be checked (${reason(error)})`);
+    // A public node sometimes refuses one request and serves the next. A check that
+    // failed before it reported anything is tried again, twice, before it counts as unknown.
+    for (let tries = 0; ; tries++) {
+      const before = results.length;
+      try {
+        await work();
+        return;
+      } catch (error) {
+        if (tries < 2 && results.length === before) {
+          await new Promise((resolve) => setTimeout(resolve, 2000 * (tries + 1)));
+          continue;
+        }
+        line('?', `${what}: could not be checked (${reason(error)})`);
+        return;
+      }
     }
   };
 

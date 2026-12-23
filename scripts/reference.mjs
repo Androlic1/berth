@@ -97,14 +97,18 @@ const from = readme.indexOf(START);
 const to = readme.indexOf(END);
 if (from < 0 || to < from) throw new Error('README.md has lost the markers around the reference table');
 let next = `${readme.slice(0, from + START.length)}\n\n${table}\n\n${readme.slice(to)}`;
-// The tables on cost, between their own markers.
+// The tables on cost, between their own markers, in docs/COSTS.md.
 const COSTS_START = '<!-- costs:start -->';
 const COSTS_END = '<!-- costs:end -->';
-const costsFrom = next.indexOf(COSTS_START);
-const costsTo = next.indexOf(COSTS_END);
+const costsDoc = readFileSync(at('docs/COSTS.md'), 'utf8');
+const costsFrom = costsDoc.indexOf(COSTS_START);
+const costsTo = costsDoc.indexOf(COSTS_END);
 if (costsFrom < 0 || costsTo < costsFrom)
-  throw new Error('README.md has lost the markers around the cost tables');
-next = `${next.slice(0, costsFrom + COSTS_START.length)}\n\n${costs}\n\n${perUse}\n\n${next.slice(costsTo)}`;
+  throw new Error('docs/COSTS.md has lost the markers around the cost tables');
+writeFileSync(
+  at('docs/COSTS.md'),
+  `${costsDoc.slice(0, costsFrom + COSTS_START.length)}\n\n${costs}\n\n${perUse}\n\n${costsDoc.slice(costsTo)}`,
+);
 // The commands under the table name the contract too.
 const before = next.match(/BERTH_CONTRACT=(C[A-Z2-7]{55})/)?.[1];
 if (before) next = next.replaceAll(before, record.contract);
