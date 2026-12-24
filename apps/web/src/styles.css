@@ -2026,3 +2026,11 @@ button.link {
 .account-out .hint {
   margin-top: 10px;
 }
+
+/* On a narrow screen a long label wraps inside its button instead of widening the page. */
+@media (max-width: 560px) {
+  .btn {
+    white-space: normal;
+    text-align: center;
+  }
+}

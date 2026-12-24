@@ -5,7 +5,7 @@ Subscriptions on Stellar that bind both sides. The customer signs a ceiling. The
 - **A ceiling the customer signs.** The customer signs "at most this much per period" once, and the contract refuses a charge above it. A subscription hands over no token allowance, and the biller keeps no database.
 - **A plan the merchant cannot break.** A ceiling says how much a merchant can take. A plan says what it will take, and here it is code: a small contract owns the merchant account in place of a key. It bills exactly the price, once a period, whoever sends the transaction. The merchant's own key cannot charge. The subscriber can undo the latest charge and get all of it back without asking, can pause, and pays a higher price only after the notice written in the plan.
 - **A subscriber without a wallet.** A passkey, the fingerprint or face that signs in to websites, owns the customer's account through a small contract that checks its signature on chain. Money reaches the account by a plain payment to its own address. It has been run with virtual and software authenticators, not yet on a physical phone.
-- **Nothing to trust on the side.** Payments to a drop address are credited by the contract itself, which measures what the token moved. One read-only command, or a web page, sets every balance against the ledger with no key, and a daily job runs it against the deployments on testnet and mainnet.
+- **Nothing to trust on the side.** Payments to a drop address are credited by the contract itself, which measures what the token moved. One read-only command, or a web page, sets what the contract owes in each token against what the token says it holds, with no key, and a daily job runs it against the deployments on testnet and mainnet.
 
 **Live on Stellar testnet: <https://androlic1.github.io/berth/>** — nothing to install. The same contract is
 [deployed on mainnet](#on-mainnet) too, as proof that it runs there and not as a service to put money in, and [docs/demo.mp4](docs/demo.mp4) shows the live site in 105 seconds: a subscription charged in USDC and refused above its limit, a merchant refused three times by its own plan, and a subscriber undoing the last charge. The first button on the
@@ -32,15 +32,30 @@ A charge comes out of a balance the customer keeps in the contract, not out of t
 
 A deposit address for every customer is where many payment contracts start, and Berth has one too. What follows is what it adds: the parts we have not found in another contract on Stellar, or not together.
 
-|                            | The common build                                                       | Berth                                                                                                                                                                                                                                                                                       |
-| -------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Crediting a payment        | A server or an attester tells the contract what arrived                | Several attesters must agree and can never credit more than the contract holds. And a second way with nobody in it: every id also has a **drop address**; anyone calls `collect`, the contract measures what the token moved and credits it. Nothing in that path can be forged or withheld |
-| Recurring payments         | The customer signs every time, or gives the merchant an allowance      | The customer signs **one limit**, "at most this much per period". The contract refuses a charge above it or twice in a period, so a biller needs no database and six billers racing charge once                                                                                             |
-| What the merchant can take | Whatever the allowance or the limit lets through; a refund is a favour | A **plan** owns the merchant account: it bills the price once a period and nothing else, the merchant's own key cannot charge, and the subscriber undoes the latest charge in full, pauses, and gets notice of a higher price                                                               |
-| Who can subscribe          | Someone who has a wallet, its extension and its seed phrase            | Also someone with **no wallet**: a passkey on their phone or computer owns the account through a small contract that checks its signature (P-256, the network's own host function). Money arrives by a plain payment to the account's drop address, so no wallet is needed at any step      |
-| Trusting the books         | The operator's word, or a proof the operator runs                      | **Anyone audits** balances and escrow against the ledger from a web page or one command, with no key                                                                                                                                                                                        |
-| Losing the admin key       | The contract is lost, or the key can replace the code alone            | A post-quantum **guardian key** (ML-DSA-65, checked by the host function Protocol 30 added) that cannot move money: with it set, the admin alone cannot replace the code, and a lost admin key is replaced after a delay                                                                    |
-| What it costs              | Not stated                                                             | Every step measured on testnet and on mainnet, in [docs/COSTS.md](docs/COSTS.md)                                                                                                                                                                                                            |
+|                            | The common build                                                       | Berth                                                                                                                                                                                                                                                                                                                                    |
+| -------------------------- | ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Crediting a payment        | A server or an attester tells the contract what arrived                | Several attesters must agree and can never credit more than the contract holds. And a second way with nobody in it: every id also has a **drop address**; anyone calls `collect`, the contract measures what the token moved and credits it. Nothing in that path can be forged or withheld                                              |
+| Recurring payments         | The customer signs every time, or gives the merchant an allowance      | The customer signs **one limit**, "at most this much per period". The contract refuses a charge above it or twice in a period, so a biller needs no database and six billers racing charge once                                                                                                                                          |
+| What the merchant can take | Whatever the allowance or the limit lets through; a refund is a favour | A **plan** owns the merchant account: it bills the price once a period and nothing else, the merchant's own key cannot charge, and the subscriber undoes the latest charge in full, pauses, and gets notice of a higher price                                                                                                            |
+| Who can subscribe          | Someone who has a wallet, its extension and its seed phrase            | Also someone with **no wallet**: a passkey on their phone or computer owns the account through a small contract that checks its signature (P-256, the network's own host function). Money arrives by a plain payment to the account's drop address, so no wallet is needed at any step                                                   |
+| Trusting the books         | The operator's word, or a proof the operator runs                      | **Anyone audits** it from a web page or with one command, with no key: what the contract says it owes in each token is set against what the token contract says it holds, and the recent events are replayed                                                                                                                             |
+| Losing the admin key       | The contract is lost, or the key can replace the code alone            | A post-quantum **guardian key** (ML-DSA-65, checked by the host function Protocol 30 added) with it set, the admin alone cannot replace the code, and a lost admin key is replaced after a delay. The guardian key moves no money by itself, but whoever holds it can become the admin once that delay has passed, so it belongs offline |
+| What it costs              | Not stated                                                             | Every step measured on testnet and on mainnet, in [docs/COSTS.md](docs/COSTS.md)                                                                                                                                                                                                                                                         |
+
+Outside Stellar the nearest relatives are spend permissions on smart wallets (Coinbase's Spend Permissions on Base, the permission requests of ERC-7715) and payment streams (Superfluid, Sablier). A spend permission is the same signed ceiling per period, and it stops there: inside the ceiling the merchant charges what and when it likes. A stream fixes the rate, but it pays by the second whether or not the service was delivered, and the payer has no step at which a payment comes back. On Stellar, passkey accounts are built with passkey-kit and OpenZeppelin's smart accounts; Berth's passkey owner is a small contract of the same kind and claims nothing new there. The part we have found nowhere else is the plan: the merchant gives up its own key's right to charge, and the subscriber takes the latest charge back without asking.
+
+## How to run
+
+```
+npm install
+npm run judge     # one minute, reads only: checks this README against testnet and mainnet
+npm test          # two minutes: 237 tests of the SDK and the services
+cargo test        # seven minutes on a first build: 127 contract tests
+npm run web       # the site on http://localhost:5173, the same as the live one
+```
+
+Node 22.12 or newer; Rust only for `cargo test`. No key, account or secret is needed for any of them.
+[Try it](#try-it) has every other run, and [AGENTS.md](AGENTS.md) the same for an automated reviewer.
 
 ## Who it is for
 
@@ -68,7 +83,7 @@ What every step costs on the network, measured on testnet and on mainnet, is in 
 
 ## Try it
 
-With nothing installed: open <https://androlic1.github.io/berth/> and press the two buttons on the first page.
+With nothing installed: open <https://androlic1.github.io/berth/> and press the first button, **Charge a live subscription**, then **Be the merchant and try to overcharge** on the card under it.
 
 From a copy of this repository there are three ways, from the quickest. None needs a key, an account or a
 secret: every demo makes its own keys and funds them from the testnet faucet.
@@ -114,21 +129,30 @@ npm run web
 ```
 
 Open the address it prints (http://localhost:5173). The first page reads the reference deployment the moment it
-opens: how many accounts it has, what it holds and what it owes. Three things to do there:
+opens: how many accounts it has, what it holds and what it owes. It is the same page as the live site. Its
+cards, from the top:
 
-- **Pay into the live contract, then subscribe on it, under a minute.** One button makes a test key
-  in the browser, opens an account of your own on the reference deployment and pays 5 test XLM into it through a
-  drop address: the faucet funds the key, then three transactions follow, each with a link to the explorer, no
-  wallet and no sandbox. A second button runs a subscription on that same contract: your account agrees to pay a
-  shop (a second test key of the browser) at most 1 XLM a day, the shop charges 1 XLM with no signature of
-  yours, tries to take a second XLM the same day and is refused by the contract, and you end it. The shop's key
-  and account are made ready while the payment runs, so the subscription itself takes about 15 seconds. The account's
-  public page and the public audit of the contract then show all of it.
+- **Charge a subscription, in USDC, ten seconds.** A standing subscription in Circle's test USDC is charged
+  0.01 with the demo shop's key and no signature of the payer, a charge above the limit of a minute is refused
+  by the contract, and the shop sends back what it took, so the next visitor finds the same balance.
+- **Be the merchant, about 80 seconds.** A test key of the browser makes a plan, a subscriber is billed its
+  price, and then the merchant's own key is refused three times: charging more than the price, charging twice
+  in a period, and taking the money out while the subscriber can still undo. A second button makes you the
+  subscriber, who pauses and then undoes the charge.
+- **Pay into it yourself, then subscribe, under a minute.** One button makes a test key in the browser, opens
+  an account of your own on the reference deployment and pays 5 test XLM into it through a drop address: the
+  faucet funds the key, then three transactions follow, each with a link to the explorer, no wallet and no
+  sandbox. The next card runs a subscription on that same contract: your account agrees to pay a shop (a second
+  test key of the browser) at most 1 XLM a day, the shop charges 1 XLM with no signature of yours, tries to
+  take a second XLM the same day and is refused by the contract, and you end it. The account's public page and
+  the public audit of the contract then show all of it.
+- **With no wallet, 40 seconds.** A passkey of this device, or a software one the page makes, owns a new
+  account, subscribes, is charged, cancels and takes the money out.
 
-  ![The first page after both buttons: the payment and the subscription on the live contract, each step with its transaction](docs/img/live.webp)
+  ![The first page after a payment and a subscription: the payment and the subscription on the live contract, each step with its transaction](docs/img/live.webp)
 
   When testnet's price for storage is high, opening an account there costs tens or hundreds of XLM (see
-  [What it costs](docs/COSTS.md)); the page shows the price before you press. For that case it offers a third
+  [What it costs](docs/COSTS.md)); the page shows the price before you press. For that case it offers a
   run on **shared demo accounts** that opens nothing: your test key pays 5 XLM into a demo account every
   visitor shares, and a demo shop charges a standing subscription once and is refused a second time. The same
   contract, real transactions, a fraction of a cent each.
@@ -200,14 +224,14 @@ Everything in this table runs on testnet today; the first two rows are checked o
 | A new passkey does all of that again, and a stranger's passkey and a signature for another call are refused                                                                                        | `node scripts/passkey.mjs`                                                             | 2 minutes     |
 | The same code is deployed on mainnet, and an invoice, a drop payment, a subscription and a charge happened there with real XLM                                                                     | `npm run verify:mainnet`                                                               | half a minute |
 | The whole flow works on a fresh deployment, from the first key to the audit                                                                                                                        | `npm run demo`                                                                         | 4 minutes     |
-| The contract's rules, among them that the books always balance                                                                                                                                     | `cargo test`                                                                           | 1 minute      |
-| The SDK, the attester, the audit, the notifier, the biller and the command line                                                                                                                    | `npm test`                                                                             | 1 minute      |
+| The contract's rules, among them that the books always balance                                                                                                                                     | `cargo test`                                                                           | 7 minutes     |
+| The SDK, the attester, the audit, the notifier, the biller and the command line                                                                                                                    | `npm test`                                                                             | 2 minutes     |
 | A period is charged once, even by six billers at the same instant; short accounts, notices                                                                                                         | `npm run billing:test`                                                                 | 5 minutes     |
 | Nothing is lost or doubled when many pay, report and collect at once                                                                                                                               | `npm run load`                                                                         | 10 minutes    |
 | A shop that is paid by `W...` and by drop address and confirms orders by signed notice                                                                                                             | `node examples/shop/e2e.mjs`                                                           | 2 minutes     |
 | The browser app: sandbox, shop, a subscribe link, the account page, billing, the guardian key, the subscribe button, a live payment and subscription, a subscription with a passkey                | `npm run web:e2e` (needs Playwright, see `scripts/web-lib.mjs`)                        | 40 minutes    |
-| A subscription on the live contract: charged once by the shop, a second charge refused, ended by the payer                                                                                         | the second button on the first page of `npm run web`                                   | 1 minute      |
-| The same on shared demo accounts when testnet prices new entries out of reach: nothing opened, fees of a fraction of a cent                                                                        | the link under the first button on that page                                           | 20 seconds    |
+| A subscription on the live contract: charged once by the shop, a second charge refused, ended by the payer                                                                                         | the card "Then subscribe, and be charged" on the first page of `npm run web`           | 1 minute      |
+| The same on shared demo accounts when testnet prices new entries out of reach: nothing opened, fees of a fraction of a cent                                                                        | the link under "Make a live payment" on that page                                      | 20 seconds    |
 | A call that would cost more than a limit is not sent                                                                                                                                               | `npm run berth -- account open --as demo-partner --max-fee 0.01`, after `npm run demo` | 5 seconds     |
 | A stolen admin key cannot replace the code, and a lost one is replaced by the guardian key                                                                                                         | `npm run demo`, its last step but one; `cargo test guardian`                           | 4 minutes     |
 
@@ -449,7 +473,7 @@ ledger; now it simulates and sends it again.
 
 ## What was built when
 
-Everything in this repository was written during Stellar Hacks: Full Orbit, which opened on 14 December 2026. The first commit is from 19 December, and the history shows the rest. There is no code from an earlier project, no earlier
+Everything in this repository was written during Stellar Hacks: Full Orbit, which opened on 14 December 2026. The work began on 19 December and was kept in a local repository; this public one was opened on 23 December, so its first commits are large snapshots of the work up to then, and every change since is a commit of its own. There is no code from an earlier project, no earlier
 version of this one, and it has received no grant or award. What is not ours are the open-source libraries it depends on,
 listed in `package.json` and `Cargo.toml`.
 

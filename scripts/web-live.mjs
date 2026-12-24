@@ -161,19 +161,20 @@ try {
   await first.click();
   await usdcCard
     .locator('.step-done')
-    .nth(2)
+    .nth(3)
     .waitFor({ timeout: 120_000 })
     .catch(() => {});
   const usdcText = await text(usdcCard);
-  check((await usdcCard.locator('.step-done').count()) === 3, 'the charge in USDC finished');
+  check((await usdcCard.locator('.step-done').count()) === 4, 'the charge in USDC finished');
   check(/holds [\d.,]+ USDC/.test(usdcText), 'the demo account’s USDC balance is read from the contract');
   check(
     /0\.01 USDC moved from account \d+/.test(usdcText) || /charged by another visitor/.test(usdcText),
     '0.01 USDC is charged under the limit',
   );
+  check(/LimitExceeded/.test(usdcText), 'a charge above what the minute allows is refused by the contract');
   check(
-    /LimitExceeded/.test(usdcText) || /a new minute had begun/.test(usdcText),
-    'a charge above what the minute allows is refused by the contract',
+    /USDC moved back to account \d+|holds nothing to send back/.test(usdcText),
+    'the demo shop sends back what it took',
   );
   await shot(page, 'live-usdc');
 

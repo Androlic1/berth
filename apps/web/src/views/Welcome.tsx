@@ -8,7 +8,7 @@ const FEATURES = [
   {
     mark: 'W',
     title: 'An address for every customer and every invoice',
-    text: 'The id sits inside the address. Payers send one plain transfer. No memo to forget, no contract call, nothing stored until money arrives.',
+    text: 'The id sits inside the address. Payers send one plain transfer. No memo to forget and no contract call.',
   },
   {
     mark: '0',
@@ -71,7 +71,7 @@ const NUMBERS = [
   { value: '1', text: 'contract holds every balance, invoice and subscription' },
   { value: '2', text: 'kinds of deposit address for every id: W and drop' },
   { value: '0', text: 'keys needed to audit the books against the ledger' },
-  { value: '4·10⁹', text: 'invoice addresses per account, free until paid' },
+  { value: '4·10⁹', text: 'invoice addresses for every account' },
 ];
 
 const PERSONAS = [

@@ -362,7 +362,7 @@ function Owned({ address, contractId, id }: { address: string; contractId: strin
         <span className="eyebrow">
           Account {id.toString()} · contract {short(contractId, 5, 5)}
         </span>
-        <h1>Your account</h1>
+        <h1>Account {id.toString()}</h1>
         <dl className="facts">
           {tokens.map((t) => (
             <div key={t}>

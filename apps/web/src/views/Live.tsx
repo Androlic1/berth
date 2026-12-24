@@ -319,13 +319,14 @@ if (stable) {
     issuer: 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5',
   });
 }
-/** What one press takes, and what the second try asks for: the whole limit of a minute. */
+/** What one press takes, and what the second try asks for: more than a whole minute's limit of 0.05, so it is refused in any minute. */
 const USDC_PRICE = toUnits('0.01');
-const USDC_LIMIT = toUnits('0.05');
+const USDC_OVER = toUnits('0.06');
 const USDC_PLAN = [
   'The demo account’s balance in Circle’s test USDC, read from the contract',
   'The demo shop charges 0.01 USDC under a standing limit, with no signature of the payer',
-  'The shop tries to take 0.05 USDC more in the same minute',
+  'The shop tries to take 0.06 USDC, more than the limit of a minute',
+  'The demo shop sends back what it took, so that the next visitor finds the same balance',
 ];
 /** The run in USDC; kept outside the component like the payment. */
 let stablecoin: Payment = { steps: null, busy: false, problem: null };
@@ -370,11 +371,25 @@ async function runStablecoin(): Promise<void> {
     });
     await run(2, async () => {
       try {
-        const taken = await asShop.charge(stable.payer, stable.subscription, USDC_LIMIT);
-        // A minute can end between the two charges; then this one is the next minute's.
-        return { detail: 'a new minute had begun, so this charge was inside the limit', hash: taken.hash };
+        const taken = await asShop.charge(stable.payer, stable.subscription, USDC_OVER);
+        return { detail: 'the contract let this through, which it should not have', hash: taken.hash };
       } catch (error) {
         return refusedOverLimit(error);
+      }
+    });
+    await run(3, async () => {
+      // The shop's account keeps whatever earlier presses took; all of it goes back.
+      const kept = await asShop.balance(stable.shop, stable.token);
+      if (kept === 0n) return { detail: 'the shop holds nothing to send back' };
+      try {
+        const back = await asShop.transfer(stable.shop, stable.payer, stable.token, kept);
+        return {
+          detail: `${money(kept, stable.token)} moved back to account ${stable.payer}`,
+          hash: back.hash,
+        };
+      } catch {
+        // Two visitors at once: the other run has already sent the same money back.
+        return { detail: 'the shop holds nothing to send back: another visitor’s run has just returned it' };
       }
     });
   });
@@ -1540,7 +1555,7 @@ export function Live() {
       <article className="live-card live-try live-subscribe live-shared" data-live-plan>
         <header>
           <span className="eyebrow">Be the merchant</span>
-          <Chip tone="info">about a minute</Chip>
+          <Chip tone="info">about 80 seconds</Chip>
         </header>
         {!plan.steps && (
           <p>
@@ -1722,7 +1737,7 @@ export function Live() {
                   ? 'Subscribe once more'
                   : 'Subscribe for 1 XLM a day'}
             </button>
-            {mine && mine.balance < PRICE && !sub.busy && (
+            {mine && mine.balance < PRICE && !sub.busy && !payment.busy && (
               <span className="hint">Your account holds less than 1 XLM: make a payment first.</span>
             )}
           </div>
@@ -1737,11 +1752,11 @@ export function Live() {
           </header>
           {!share.steps && (
             <p>
-              Opening anything new on testnet is expensive right now, for every contract alike. This run opens
-              nothing: your test key pays 5 XLM into demo account {shared.payer.toString()}, which every
-              visitor shares, and the demo shop charges its standing subscription, at most 1 XLM a minute,
-              once, and is refused a second time. Each step is a transaction on the live contract and costs a
-              fraction of a cent.
+              When testnet prices new entries high, for every contract alike, this run still costs next to
+              nothing, because it opens nothing: your test key pays 5 XLM into demo account{' '}
+              {shared.payer.toString()}, which every visitor shares, and the demo shop charges its standing
+              subscription, at most 1 XLM a minute, once, and is refused a second time. Each step is a
+              transaction on the live contract and costs a fraction of a cent.
             </p>
           )}
           {share.steps && <StepList steps={share.steps} />}

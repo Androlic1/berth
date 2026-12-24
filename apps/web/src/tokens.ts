@@ -13,6 +13,8 @@ export interface TokenLabel {
 const labels = new Map<string, TokenLabel>([[nativeToken(TESTNET), { name: 'XLM' }]]);
 /** Contracts that were asked and are not a Stellar asset the page can identify. */
 const strangers = new Set<string>();
+/** Circle's issuer of USDC on Stellar testnet. */
+const CIRCLE_TESTNET = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
 
 const brief = (text: string) => `${text.slice(0, 4)}…${text.slice(-4)}`;
 
@@ -78,6 +80,9 @@ export function tokenNote(token: string): string | undefined {
   }
   if (label.sandbox) {
     return `Test ${label.name} issued by this sandbox on testnet. It is not Circle’s USDC and is worth nothing.`;
+  }
+  if (label.issuer === CIRCLE_TESTNET && label.name === 'USDC') {
+    return `Circle’s test USDC on Stellar testnet, issued by ${brief(label.issuer)}. It is test money and is worth nothing.`;
   }
   if (label.issuer) {
     return `${label.name} here is a testnet asset issued by ${brief(label.issuer)}. Anyone can issue an asset with this code; it is not Circle’s unless that is Circle’s issuer.`;
