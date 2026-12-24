@@ -118,13 +118,26 @@ export function Welcome(props: { steps: SetupStep[] | null; error: string | null
           <p className="lead">
             The customer signs one limit, at most this much per period, and the contract refuses anything
             above it. A merchant can bind itself too: a plan contract owns its account, bills only the price,
-            and lets the customer undo the last charge. A passkey can own the customer’s account, so no wallet
-            is needed. Soroban contracts, with books anyone can audit.
+            and lets the customer undo the last charge. Charges come out of a balance the customer keeps in
+            the contract and can take out at any time. Soroban contracts, with books anyone can audit.
           </p>
           {!steps ? (
             <>
               <div className="hero-cta">
-                <Button kind="primary" onClick={props.onStart}>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  data-action="hero-charge"
+                  onClick={() => {
+                    const card = document.querySelector('[data-live-usdc], [data-live-plan]');
+                    card?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    // The card's own button starts the charge, so one press here is enough.
+                    card?.querySelector<HTMLButtonElement>('button.btn-primary:not(:disabled)')?.click();
+                  }}
+                >
+                  Charge a live subscription
+                </button>
+                <Button kind="plain" onClick={props.onStart}>
                   Start the sandbox
                 </Button>
                 <a className="btn btn-plain" href="#/shop">
@@ -135,10 +148,10 @@ export function Welcome(props: { steps: SetupStep[] | null; error: string | null
                 </a>
               </div>
               <p className="note">
-                Takes about half a minute. The page creates seven test keys in this browser, funds them from
-                the testnet faucet, deploys its own copy of the contract and issues a test USDC of its own.
-                You then play merchant, customer, partner, attester and operator. Nothing here touches real
-                money.
+                The first button takes ten seconds and needs nothing. The sandbox takes about half a minute:
+                the page creates seven test keys in this browser, funds them from the testnet faucet, deploys
+                its own copy of the contract and issues a test USDC of its own. You then play merchant,
+                customer, partner, attester and operator. Nothing here touches real money.
               </p>
               {props.error && <p className="error">Setup failed: {props.error} Try again.</p>}
             </>
@@ -165,34 +178,33 @@ export function Welcome(props: { steps: SetupStep[] | null; error: string | null
           )}
         </div>
 
-        <div className="flow" aria-label="How a payment travels">
+        <div className="flow" aria-label="How a subscription is held to its terms">
           <div className="flow-node">
-            <small>the payer’s wallet</small>
-            <strong>plain transfer</strong>
+            <small>the customer signs once</small>
+            <strong>at most 5 USDC every 30 days</strong>
           </div>
           <div className="flow-line" aria-hidden>
             <i />
           </div>
           <div className="flow-node flow-address">
-            <small>deposit address</small>
-            <strong className="mono">WAD3U5…MTZ</strong>
-            <strong className="mono flow-id">HAAAAAAAAAAAAG3VS</strong>
+            <small>a plan owns the merchant account</small>
+            <strong>bills the price, once a period</strong>
           </div>
           <div className="flow-line" aria-hidden>
             <i />
           </div>
           <div className="flow-node">
-            <small>attesters</small>
-            <strong>
-              <span className="tick">✓</span> <span className="tick tick-2">✓</span> agree on the event
-            </strong>
+            <small>the contract refuses</small>
+            <strong>more than the limit · twice · off the plan</strong>
           </div>
           <div className="flow-line" aria-hidden>
             <i />
           </div>
           <div className="flow-node flow-end">
-            <small>one contract</small>
-            <strong>credited, split, settled</strong>
+            <small>the customer</small>
+            <strong>
+              <span className="tick">✓</span> undoes the last charge, without asking
+            </strong>
           </div>
         </div>
       </section>

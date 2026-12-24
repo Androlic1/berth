@@ -7,6 +7,8 @@ What Berth does not do, where it needs trust, and what was measured. The README 
   ledger, so one attester reports about twelve deposits a minute; under a burst, credits arrive late but arrive.
   Accounts are numbered by a single counter, so only one account opens per ledger and others are retried. Each
   account creates one invoice per ledger; a merchant who needs more spreads them over several accounts.
+- On the testnet reference deployment the author runs both attesters and holds the admin key, so "2 of 2" there
+  shows the mechanism, not two independent parties.
 - An attested credit is only as timely as the attesters. The contract cannot be made to see a plain transfer;
   that is a property of the protocol, not of this code. A drop address does not depend on attesters at all.
 - A drop address needs a wallet that can send to a contract (`C...`) address, and a second transaction to

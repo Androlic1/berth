@@ -154,7 +154,11 @@ try {
 
   // A charge in Circle's test USDC under a standing limit: the visitor needs none and signs nothing.
   const usdcCard = page.locator('[data-live-usdc]');
-  await page.getByTestId('live-usdc').click();
+  // The first button of the page starts it, so a visitor needs one press and no scrolling.
+  await page.evaluate(() => window.scrollTo(0, 0));
+  const first = page.locator('[data-action="hero-charge"]');
+  check(await first.isVisible(), 'the first button of the page charges a live subscription');
+  await first.click();
   await usdcCard
     .locator('.step-done')
     .nth(2)

@@ -38,7 +38,7 @@
     "typescript": "^5.7.0",
     "prettier": "^3.4.0"
   },
-  "description": "Berth: one Stellar contract, a deposit address for every customer.",
+  "description": "Berth: subscriptions on Stellar that bind both sides. A ceiling the customer signs, a plan the merchant cannot break.",
   "license": "Apache-2.0",
   "overrides": {
     "@stellar/varial-sdk": {

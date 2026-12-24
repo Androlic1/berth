@@ -1484,7 +1484,8 @@ export function Live() {
               <span className="tick">✓</span> A post-quantum guardian key ({facts.guardian}…) has to sign
               before its code can change.
             </>
-          )}
+          )}{' '}
+          On this demo deployment the author runs every attester and holds the admin key.
         </p>
         <div className="hero-cta">
           <a className="btn btn-plain" href={`#/audit/${REFERENCE_CONTRACT}`}>
@@ -1496,7 +1497,117 @@ export function Live() {
         </div>
       </article>
 
-      <article className="live-card live-try">
+      {stable && (
+        <article className="live-card live-try live-shared" data-live-usdc>
+          <header>
+            <span className="eyebrow">Charge a subscription, in USDC</span>
+            <Chip tone="info">about 10 seconds</Chip>
+          </header>
+          {!usdc.steps && (
+            <p>
+              Account {stable.payer.toString()} keeps Circle’s test USDC in the contract above and signed once
+              that the demo shop takes at most 0.05 USDC a minute. A charge comes out of that balance, not out
+              of a wallet, which is why the payer signs nothing more. Press, and the shop charges 0.01 USDC,
+              then asks for more than the minute allows and is refused by the contract. You need no USDC and
+              sign nothing.
+            </p>
+          )}
+          {usdc.steps && <StepList steps={usdc.steps} />}
+          {usdc.problem === ELSEWHERE ? (
+            <p className="error">{usdc.problem}</p>
+          ) : (
+            usdc.problem && (
+              <p className="error">
+                That did not go through: {usdc.problem} Press the button to run it again.
+              </p>
+            )
+          )}
+          <div className="hero-cta">
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={busy || sub.busy || share.busy || usdc.busy || pk.busy || plan.busy}
+              aria-busy={usdc.busy}
+              data-testid="live-usdc"
+              onClick={() => void runStablecoin()}
+            >
+              {usdc.busy && <span className="spinner" aria-hidden />}
+              {usdc.steps && !usdc.busy ? 'Charge it once more' : 'Charge a subscription in USDC'}
+            </button>
+          </div>
+        </article>
+      )}
+      <article className="live-card live-try live-subscribe live-shared" data-live-plan>
+        <header>
+          <span className="eyebrow">Be the merchant</span>
+          <Chip tone="info">about a minute</Chip>
+        </header>
+        {!plan.steps && (
+          <p>
+            A subscriber’s limit says how much a merchant can take. A plan says what the merchant will take,
+            and here the merchant cannot break it. You are the merchant: the test key of this browser makes a
+            plan of 1 XLM every ten minutes, in a contract that opens the merchant account for itself. A
+            subscriber agrees to at most 3 XLM every ten minutes and is billed 1 XLM. Then your own key tries
+            what a merchant might: to charge more, to charge twice, and to take the money out while the
+            subscriber can still undo the charge.
+          </p>
+        )}
+        {plan.steps && <StepList steps={plan.steps} />}
+        {plan.standing && !plan.busy && !plan.problem && (
+          <p>
+            Three refusals, and none of them came from the subscriber’s limit: 3 XLM every ten minutes would
+            have allowed more. They came from the plan, which is the only owner the merchant account ever had.
+            Now take the other side.
+          </p>
+        )}
+        {plan.left && !plan.busy && (
+          <p>
+            The subscriber paused and then took the last charge back in full, with no one’s leave. The
+            merchant lost nothing but the fee on a charge it did not keep. Each line above links to its
+            transaction.
+          </p>
+        )}
+        {plan.problem === ELSEWHERE ? (
+          <p className="error">{plan.problem}</p>
+        ) : (
+          plan.problem && (
+            <p className="error">That did not go through: {plan.problem} Press the button to start again.</p>
+          )
+        )}
+        <div className="hero-cta">
+          {plan.standing && !plan.problem ? (
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={busy || sub.busy || share.busy || usdc.busy || pk.busy || plan.busy}
+              aria-busy={plan.busy}
+              data-testid="live-plan-end"
+              onClick={() => void endPlan()}
+            >
+              {plan.busy && <span className="spinner" aria-hidden />}
+              Now be the subscriber: pause, then undo the charge
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={busy || sub.busy || share.busy || usdc.busy || pk.busy || plan.busy}
+              aria-busy={plan.busy}
+              data-testid="live-plan"
+              onClick={() => void runPlan()}
+            >
+              {plan.busy && <span className="spinner" aria-hidden />}
+              {plan.problem && plan.problem !== ELSEWHERE
+                ? 'Start again'
+                : plan.left
+                  ? 'Be the merchant once more'
+                  : 'Be the merchant and try to overcharge'}
+            </button>
+          )}
+        </div>
+      </article>
+
+      <article className="live-card live-try live-subscribe">
         <header>
           <span className="eyebrow">Pay into it yourself</span>
           <Chip tone="info">about 25 seconds</Chip>
@@ -1658,114 +1769,6 @@ export function Live() {
           </div>
         </article>
       )}
-      {stable && (
-        <article className="live-card live-try live-subscribe live-shared" data-live-usdc>
-          <header>
-            <span className="eyebrow">In a stablecoin</span>
-            <Chip tone="info">about 10 seconds</Chip>
-          </header>
-          {!usdc.steps && (
-            <p>
-              The same contract with Circle’s test USDC. Account {stable.payer.toString()} holds USDC in it
-              and agreed that the demo shop takes at most 0.05 USDC a minute. Press, and the shop charges 0.01
-              USDC with no signature of the payer, then asks for more than the minute allows and is refused by
-              the contract. You need no USDC and sign nothing.
-            </p>
-          )}
-          {usdc.steps && <StepList steps={usdc.steps} />}
-          {usdc.problem === ELSEWHERE ? (
-            <p className="error">{usdc.problem}</p>
-          ) : (
-            usdc.problem && (
-              <p className="error">
-                That did not go through: {usdc.problem} Press the button to run it again.
-              </p>
-            )
-          )}
-          <div className="hero-cta">
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={busy || sub.busy || share.busy || usdc.busy || pk.busy || plan.busy}
-              aria-busy={usdc.busy}
-              data-testid="live-usdc"
-              onClick={() => void runStablecoin()}
-            >
-              {usdc.busy && <span className="spinner" aria-hidden />}
-              {usdc.steps && !usdc.busy ? 'Charge it once more' : 'Charge a subscription in USDC'}
-            </button>
-          </div>
-        </article>
-      )}
-      <article className="live-card live-try live-subscribe live-shared" data-live-plan>
-        <header>
-          <span className="eyebrow">Be the merchant</span>
-          <Chip tone="info">about a minute</Chip>
-        </header>
-        {!plan.steps && (
-          <p>
-            A subscriber’s limit says how much a merchant can take. A plan says what the merchant will take,
-            and here the merchant cannot break it. You are the merchant: the test key of this browser makes a
-            plan of 1 XLM every ten minutes, in a contract that opens the merchant account for itself. A
-            subscriber agrees to at most 3 XLM every ten minutes and is billed 1 XLM. Then your own key tries
-            what a merchant might: to charge more, to charge twice, and to take the money out while the
-            subscriber can still undo the charge.
-          </p>
-        )}
-        {plan.steps && <StepList steps={plan.steps} />}
-        {plan.standing && !plan.busy && !plan.problem && (
-          <p>
-            Three refusals, and none of them came from the subscriber’s limit: 3 XLM every ten minutes would
-            have allowed more. They came from the plan, which is the only owner the merchant account ever had.
-            Now take the other side.
-          </p>
-        )}
-        {plan.left && !plan.busy && (
-          <p>
-            The subscriber paused and then took the last charge back in full, with no one’s leave. The
-            merchant lost nothing but the fee on a charge it did not keep. Each line above links to its
-            transaction.
-          </p>
-        )}
-        {plan.problem === ELSEWHERE ? (
-          <p className="error">{plan.problem}</p>
-        ) : (
-          plan.problem && (
-            <p className="error">That did not go through: {plan.problem} Press the button to start again.</p>
-          )
-        )}
-        <div className="hero-cta">
-          {plan.standing && !plan.problem ? (
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={busy || sub.busy || share.busy || usdc.busy || pk.busy || plan.busy}
-              aria-busy={plan.busy}
-              data-testid="live-plan-end"
-              onClick={() => void endPlan()}
-            >
-              {plan.busy && <span className="spinner" aria-hidden />}
-              Now be the subscriber: pause, then undo the charge
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={busy || sub.busy || share.busy || usdc.busy || pk.busy || plan.busy}
-              aria-busy={plan.busy}
-              data-testid="live-plan"
-              onClick={() => void runPlan()}
-            >
-              {plan.busy && <span className="spinner" aria-hidden />}
-              {plan.problem && plan.problem !== ELSEWHERE
-                ? 'Start again'
-                : plan.left
-                  ? 'Be the merchant once more'
-                  : 'Be the merchant and try to overcharge'}
-            </button>
-          )}
-        </div>
-      </article>
       {SHARED_DEMO.contract === REFERENCE_CONTRACT && (
         <article className="live-card live-try live-subscribe live-shared" data-live-passkey>
           <header>
