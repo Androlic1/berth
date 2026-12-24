@@ -44,7 +44,7 @@ What Berth does not do, where it needs trust, and what was measured. The README 
   keychain survives a lost device, one kept on a single device does not. The address of the account depends on
   the key that deployed it, so the page keeps it in the browser; another browser with the same synced passkey
   needs to be told the address. Someone else pays the network's fees for it, on the landing page the browser's
-  own test key. It has been run with Chromium's virtual authenticator and with keys made in software, not yet
+  own test key. It has been run with Chromium's virtual authenticators (one built into the device, one a plain USB key) and with keys made in software, not yet
   with a phone's or a security key's passkey.
 - A plan (`contracts/plan`) binds a merchant to its terms and to nothing else. The merchant can close it, which
   ends billing and takes back no charge. The time to undo cannot be longer than the period, so one charge per
@@ -52,7 +52,10 @@ What Berth does not do, where it needs trust, and what was measured. The README 
   whatever was delivered for that charge, and can subscribe and undo again: how long an undo is allowed is the
   merchant's choice, and zero is allowed. Where Berth keeps a fee, the merchant account receives less than the
   price, so the merchant keeps a float in it and loses the fee on a charge that is undone; without the float the
-  plan bills nobody. A pause moves the next charge and does not stretch what was paid for. The plan has no
+  plan bills nobody. A pause moves the next charge and does not stretch what was paid for; the longest pause is
+  counted from the day that charge falls due, so pausing again does not add to it. The plan cannot be switched
+  off by the merchant, but it runs on Berth: Berth's admin can pause Berth, and where no guardian key is set can
+  replace its code, which would end what a plan promises. The plan has no
   upgrade and no admin, so its terms other than the price cannot change: a merchant who wants others makes a new
   plan, and subscribers agree to it anew. The plan's code was written for this submission and has its own tests
   and a run on testnet; it has not been reviewed by anyone else, and it is not deployed on mainnet.

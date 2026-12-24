@@ -6,11 +6,11 @@
   "transactions": [
     {
       "what": "A plan is made: 5 XLM every two minutes, 100 seconds to undo, 45 seconds of notice",
-      "hash": "374b9a6a442189f47216e0bd1ba98536054c0daaf9530407a9e238512182590e"
+      "hash": "67ff68fec9c6056d4c177e4a712a2d4c8b64bd48064c72c45b4f11aa3a478bed"
     },
     {
       "what": "A subscriber with a wallet agrees to at most 10 XLM every two minutes",
-      "hash": "076c8a7f6686068f27a7b53d74138123f659e978b5c540584a50b2111a64b560",
+      "hash": "c520551c33763ab4a1d5a3997c198f0f72e13cd9a8d3c67f500f7b991927868b",
       "does": {
         "kind": "call",
         "fn": "subscribe"
@@ -18,7 +18,7 @@
     },
     {
       "what": "The merchant puts 1 XLM of its own into the account",
-      "hash": "cd94c16a5eeddd2a19b1dd97624e00263dc9909594f55f73480c9742276b68c6",
+      "hash": "d2691ef59ee2c7398680cd1d2f54bd302daec3980a9696cf1b1cae5c3c7ecfbd",
       "does": {
         "kind": "call",
         "fn": "deposit"
@@ -26,25 +26,25 @@
     },
     {
       "what": "A stranger’s key bills the subscriber 5 XLM",
-      "hash": "d35479aa34ef5a5d34a952207e41b4aa2b35601bb16d98012700c7db4286a84d",
+      "hash": "36984ec5ab5000389f70ca8ef0e9cd074b16a0cbe254806d8677243f44da95a7",
       "does": {
         "kind": "call",
         "fn": "bill",
-        "of": "CD3INU23YY2YG4Y22MZWTKBU7XTU23VEXCQBEPQDFNDORLYDRM66YJ25"
+        "of": "CBZAZCUIHE36MNQDCSSS7GQB6CX7HXELLUZMHLZR63A4TYLMSU5M4G4E"
       }
     },
     {
       "what": "The subscriber undoes the charge and gets 5 XLM back",
-      "hash": "1507b21428ad78e97022d3090e4f12f5f77b1a17f00fcaabb5a168f31415f875",
+      "hash": "d2283057e03a4cdba236728435b1f312181399dde9d36a603e377ed0cb1031d0",
       "does": {
         "kind": "call",
         "fn": "undo",
-        "of": "CD3INU23YY2YG4Y22MZWTKBU7XTU23VEXCQBEPQDFNDORLYDRM66YJ25"
+        "of": "CBZAZCUIHE36MNQDCSSS7GQB6CX7HXELLUZMHLZR63A4TYLMSU5M4G4E"
       }
     },
     {
       "what": "A subscriber with only a passkey agrees to at most 10 XLM every two minutes",
-      "hash": "745c0e3e15027b880b841382d84aea94984a4c72d5ed84766cb1257433c2e18e",
+      "hash": "a9be61b800b9dca1078bacd881c2f7851a0b6e5870122b8e6216bd6a223a8f7c",
       "does": {
         "kind": "call",
         "fn": "subscribe"
@@ -52,70 +52,70 @@
     },
     {
       "what": "The merchant announces a price of 8 XLM",
-      "hash": "1c723e7e830da1a6c7dfb4c06cc74151a496a6ddd26cc52b1c047bb4e1e38380",
+      "hash": "ac30a456e2b3bd041035f277b21ba25a1fc58b94a784276e2949e16479f9ebc7",
       "does": {
         "kind": "call",
         "fn": "announce_price",
-        "of": "CD3INU23YY2YG4Y22MZWTKBU7XTU23VEXCQBEPQDFNDORLYDRM66YJ25"
+        "of": "CBZAZCUIHE36MNQDCSSS7GQB6CX7HXELLUZMHLZR63A4TYLMSU5M4G4E"
       }
     },
     {
       "what": "Billed at once, the subscriber pays the old price",
-      "hash": "b08b5f8df9bf055e3a7c208a513af7b2ef2185c7ffec2b0cc2d852228fa4e531",
+      "hash": "3c4cf8409d7b4154383c56ee7c6f960b76a802a8c1ead76537d0f1221a6bb733",
       "does": {
         "kind": "call",
         "fn": "bill",
-        "of": "CD3INU23YY2YG4Y22MZWTKBU7XTU23VEXCQBEPQDFNDORLYDRM66YJ25"
+        "of": "CBZAZCUIHE36MNQDCSSS7GQB6CX7HXELLUZMHLZR63A4TYLMSU5M4G4E"
       }
     },
     {
       "what": "The subscriber pauses with a passkey",
-      "hash": "d22496b30cf014a7f815442f1b1ded03a5f55c3cc0f1be1895f949e11fd744f4",
+      "hash": "9d5fe5d6b4d59f76e027deaa90ec05811137d637bd008f4e08c225160b8c354e",
       "does": {
         "kind": "call",
         "fn": "pause",
-        "of": "CD3INU23YY2YG4Y22MZWTKBU7XTU23VEXCQBEPQDFNDORLYDRM66YJ25"
+        "of": "CBZAZCUIHE36MNQDCSSS7GQB6CX7HXELLUZMHLZR63A4TYLMSU5M4G4E"
       }
     },
     {
       "what": "After the pause and the notice, 8 XLM are billed",
-      "hash": "82feced41c1dd6fd776b5880abc213c7ad8e46632807a6c8c005c0df5652ae2a",
+      "hash": "7b4451b2ed926809723dafdd19a572ec50380efdab357207f83ce6a14aea1dd3",
       "does": {
         "kind": "call",
         "fn": "bill",
-        "of": "CD3INU23YY2YG4Y22MZWTKBU7XTU23VEXCQBEPQDFNDORLYDRM66YJ25"
+        "of": "CBZAZCUIHE36MNQDCSSS7GQB6CX7HXELLUZMHLZR63A4TYLMSU5M4G4E"
       }
     },
     {
       "what": "The merchant takes out what can no longer be undone",
-      "hash": "6d94919be3f6a179064c86753ed81248062f01cbaecd27ee9a7205981d6b3ca4",
+      "hash": "47cac5a426e513b44e60e0fd56175d9748fc8c892783fd62f73fa728c81d03bc",
       "does": {
         "kind": "call",
         "fn": "pay_out",
-        "of": "CD3INU23YY2YG4Y22MZWTKBU7XTU23VEXCQBEPQDFNDORLYDRM66YJ25"
+        "of": "CBZAZCUIHE36MNQDCSSS7GQB6CX7HXELLUZMHLZR63A4TYLMSU5M4G4E"
       }
     },
     {
       "what": "The last charge is freed once its time to undo has passed",
-      "hash": "a63060cde58abbe20fe3990e2078f3c051696923814fc07f4d85a02731e7e0ee",
+      "hash": "32d0a3be8d212860c97672b38165081b381fe4a0cff149cf7fb74607474c3e8a",
       "does": {
         "kind": "call",
         "fn": "release",
-        "of": "CD3INU23YY2YG4Y22MZWTKBU7XTU23VEXCQBEPQDFNDORLYDRM66YJ25"
+        "of": "CBZAZCUIHE36MNQDCSSS7GQB6CX7HXELLUZMHLZR63A4TYLMSU5M4G4E"
       }
     }
   ],
   "expect": [
     {
       "check": "plan",
-      "account": "299",
-      "plan": "CD3INU23YY2YG4Y22MZWTKBU7XTU23VEXCQBEPQDFNDORLYDRM66YJ25",
+      "account": "320",
+      "plan": "CBZAZCUIHE36MNQDCSSS7GQB6CX7HXELLUZMHLZR63A4TYLMSU5M4G4E",
       "price": "80000000",
       "says": "the merchant account belongs to the plan from its first moment; the price was raised once, after notice"
     },
     {
       "check": "subscription",
-      "payer": "300",
+      "payer": "321",
       "number": 1,
       "active": false,
       "chargedTotal": "50000000",
@@ -123,7 +123,7 @@
     },
     {
       "check": "subscription",
-      "payer": "301",
+      "payer": "322",
       "number": 1,
       "active": true,
       "chargedTotal": "130000000",
@@ -131,8 +131,8 @@
     },
     {
       "check": "passkey",
-      "account": "301",
-      "owner": "CA6T55DUZD7IA4DCFAXJL5D332UJSTMRD4VJTPNDCZIIRAIDYYBEYTH7",
+      "account": "322",
+      "owner": "CCGMGX7E7S3WQIR7L3MGUQCNUPDOB43S4DXNUKZBVVWAOPBMPXLTF4BQ",
       "says": "the second subscriber has no wallet; its pause was signed by a passkey"
     }
   ]

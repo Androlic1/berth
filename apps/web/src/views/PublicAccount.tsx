@@ -3,15 +3,20 @@ import {
   Berth,
   WrongSignerError,
   billingOf,
+  fixedPlanBill,
+  fixedPlanOwning,
+  type FixedPlanBill,
+  type FixedPlanTerms,
   isDepositAddress,
   isInvoiceId,
   parseDepositAddress,
   type Account,
   type Billing,
-  type OwnerCall,
+  type WalletCall,
   type Subscription,
 } from '@berth/sdk';
 import { periodText } from '../plan';
+import { PLAN_CODE } from '../plan-code';
 import { NETWORK, XLM } from '../sandbox';
 import { SignerClock, SignerPick, SignerSending, ownSandbox, type Signer } from '../signer';
 import { useRunsBerth } from '../trust';
@@ -36,6 +41,39 @@ interface Row {
   billing: Billing;
   /** Why nothing more can be charged under it, when that is so. */
   ended?: string;
+  /** The plan that binds the merchant, when the merchant account is owned by one, and what it holds about this subscription. */
+  plan?: Bound;
+}
+
+/** A merchant bound by a plan, as one subscription sees it. */
+interface Bound {
+  plan: string;
+  terms: FixedPlanTerms;
+  bill: FixedPlanBill;
+  /** Unix time until which the latest charge can be taken back; 0 when it cannot. */
+  undoUntil: number;
+  /** The latest time a pause may run to; 0 when none is allowed now. */
+  pauseUntil: number;
+}
+
+/** What the plan lets the subscriber do about this subscription at `now`. */
+function boundBy(
+  plan: string,
+  terms: FixedPlanTerms,
+  bill: FixedPlanBill,
+  s: Subscription,
+  now: number,
+): Bound {
+  const undoUntil = bill.held && now < bill.at + terms.undoSeconds ? bill.at + terms.undoSeconds : 0;
+  const due = bill.at === 0 ? Number(s.period_start) + terms.trialSeconds : bill.at + terms.periodSeconds;
+  const latest = due + terms.maxPauseSeconds;
+  return {
+    plan,
+    terms,
+    bill,
+    undoUntil,
+    pauseUntil: terms.maxPauseSeconds > 0 && latest > now + 60 ? latest : 0,
+  };
 }
 
 interface State {
@@ -112,6 +150,34 @@ function Owned({ address, contractId, id }: { address: string; contractId: strin
     if (!account) return null;
     const tokens = [...new Set([XLM, ...sandboxTokens, ...subscriptions.map((s) => s.subscription.token)])];
     const held = await Promise.all(tokens.map((token) => berth.balance(id, token)));
+    // A merchant account owned by a plan is bound by it; what the plan allows the subscriber is shown with the subscription.
+    const merchants = [
+      ...new Set(subscriptions.filter((s) => s.subscription.active).map((s) => s.subscription.merchant)),
+    ];
+    const plans = new Map<bigint, { plan: string; terms: FixedPlanTerms }>();
+    await Promise.all(
+      merchants.map(async (merchant) => {
+        const owner = (await berth.account(merchant))?.owner;
+        const found = owner
+          ? await fixedPlanOwning(NETWORK, {
+              berth: contractId,
+              account: merchant,
+              owner,
+              planCode: PLAN_CODE,
+            }).catch(() => undefined)
+          : undefined;
+        if (found) plans.set(merchant, found);
+      }),
+    );
+    const bound = new Map<number, Bound>();
+    await Promise.all(
+      subscriptions.map(async ({ number, subscription }) => {
+        const of = subscription.active ? plans.get(subscription.merchant) : undefined;
+        if (!of || of.terms.token !== subscription.token) return;
+        const bill = await fixedPlanBill(NETWORK, of.plan, id, number).catch(() => undefined);
+        if (bill) bound.set(number, boundBy(of.plan, of.terms, bill, subscription, Number(now)));
+      }),
+    );
     return {
       account,
       balances: Object.fromEntries(tokens.map((token, i) => [token, held[i]!])),
@@ -121,10 +187,11 @@ function Owned({ address, contractId, id }: { address: string; contractId: strin
           subscription,
           billing: billingOf(subscription, subscription.limit, now),
           ended: endOf(subscription, account, now),
+          plan: bound.get(number),
         }))
         .reverse(),
     };
-  }, [berth, id, sandboxTokens]);
+  }, [berth, id, sandboxTokens, contractId]);
 
   const busyNow = useRef(false);
   busyNow.current = busy !== null;
@@ -165,7 +232,7 @@ function Owned({ address, contractId, id }: { address: string; contractId: strin
    */
   const act = async (
     key: string,
-    call: OwnerCall,
+    call: WalletCall,
     done: string,
     shows: (now: State) => boolean,
   ): Promise<boolean> => {
@@ -216,6 +283,24 @@ function Owned({ address, contractId, id }: { address: string; contractId: strin
       { call: 'cancel_subscription', payer: id, number: row.number },
       `Subscription ${id.toString()}/${row.number} is ended. Nothing more can be charged under it.`,
       (now) => now.rows.find((r) => r.number === row.number)?.subscription.active === false,
+    );
+  const undo = (row: Row) =>
+    row.plan &&
+    act(
+      `undo-${row.number}`,
+      { call: 'plan_undo', plan: row.plan.plan, payer: id, number: row.number },
+      `The last charge of ${money(row.plan.bill.amount, row.subscription.token)} is back in this account, and subscription ${id.toString()}/${row.number} is ended.`,
+      (now) => now.rows.find((r) => r.number === row.number)?.subscription.active === false,
+    );
+  const pauseBilling = (row: Row, until: number) =>
+    row.plan &&
+    act(
+      `pause-${row.number}`,
+      { call: 'plan_pause', plan: row.plan.plan, payer: id, number: row.number, until },
+      until === 0
+        ? `The pause of subscription ${id.toString()}/${row.number} is over.`
+        : `Nothing is billed under subscription ${id.toString()}/${row.number} until ${when(BigInt(until))}.`,
+      (now) => (now.rows.find((r) => r.number === row.number)?.plan?.bill.pausedUntil ?? -1) === until,
     );
   const typed = parseAmount(amount);
   /** A token this page cannot identify is not one it asks a wallet to sign for. */
@@ -340,6 +425,72 @@ function Owned({ address, contractId, id }: { address: string; contractId: strin
                     </div>
                   )}
                 </dl>
+                {active && row.plan && (
+                  <div className="account-plan" data-plan={row.plan.plan}>
+                    <p className="hint">
+                      This merchant is bound by a plan, a contract that owns its account: it bills{' '}
+                      <b>
+                        {show(row.plan.terms.price)} every {periodText(row.plan.terms.periodSeconds)}
+                      </b>{' '}
+                      and nothing else, and its own key cannot charge.
+                      {row.plan.terms.nextFrom
+                        ? ` From ${when(BigInt(row.plan.terms.nextFrom))} the price is ${show(row.plan.terms.nextPrice ?? 0n)}.`
+                        : ''}
+                      {row.plan.bill.at > 0
+                        ? ` The last charge was ${show(row.plan.bill.amount)} on ${when(BigInt(row.plan.bill.at))}.`
+                        : ' Nothing has been billed yet.'}
+                      {row.plan.undoUntil
+                        ? ` You can take it back in full until ${when(BigInt(row.plan.undoUntil))}.`
+                        : ''}
+                      {row.plan.bill.pausedUntil * 1000 > Date.now()
+                        ? ` Billing is paused until ${when(BigInt(row.plan.bill.pausedUntil))}.`
+                        : ''}
+                    </p>
+                    {isOwner && (
+                      <div className="account-sub-act">
+                        {row.plan.undoUntil > 0 && (
+                          <button
+                            type="button"
+                            className="btn btn-plain btn-small"
+                            data-action={`undo-${row.number}`}
+                            disabled={busy !== null}
+                            aria-busy={busy === `undo-${row.number}`}
+                            onClick={() => void undo(row)}
+                          >
+                            {busy === `undo-${row.number}` && <span className="spinner" aria-hidden />}
+                            Take the last charge back and leave{with_}
+                          </button>
+                        )}
+                        {row.plan.bill.pausedUntil * 1000 > Date.now() ? (
+                          <button
+                            type="button"
+                            className="btn btn-plain btn-small"
+                            data-action={`resume-${row.number}`}
+                            disabled={busy !== null}
+                            aria-busy={busy === `pause-${row.number}`}
+                            onClick={() => void pauseBilling(row, 0)}
+                          >
+                            End the pause
+                          </button>
+                        ) : (
+                          row.plan.pauseUntil > 0 && (
+                            <button
+                              type="button"
+                              className="btn btn-plain btn-small"
+                              data-action={`pause-${row.number}`}
+                              disabled={busy !== null}
+                              aria-busy={busy === `pause-${row.number}`}
+                              onClick={() => void pauseBilling(row, row.plan!.pauseUntil)}
+                            >
+                              {busy === `pause-${row.number}` && <span className="spinner" aria-hidden />}
+                              Pause billing until {when(BigInt(row.plan.pauseUntil))}
+                            </button>
+                          )
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
                 {active && isOwner && (
                   <div className="account-sub-act">
                     {ending === row.number ? (

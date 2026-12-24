@@ -2,6 +2,7 @@ import { Keypair, rpc, xdr } from '@stellar/stellar-sdk';
 import { isInvoiceId } from './ids.js';
 import { Client } from './bindings.js';
 import { allowOnlyCode } from './envelope.js';
+import { buildFixedPlanCall, type FixedPlanCall } from './fixed-plan.js';
 import {
   NotSentError,
   WrongSignerError,
@@ -37,6 +38,9 @@ export type OwnerCall =
   | { call: 'cancel_subscription'; payer: bigint; number: number }
   /** Sends `amount` of `token` from account `id` to any address. */
   | { call: 'withdraw'; id: bigint; token: string; to: string; amount: bigint };
+
+/** What a wallet can be asked to sign: an owner's call of Berth, or a subscriber's call of the plan that binds the merchant. */
+export type WalletCall = OwnerCall | FixedPlanCall;
 
 /** The simulated call as the Stellar SDK hands it back. */
 interface Assembled {
@@ -81,9 +85,15 @@ export async function buildCall(
      */
     onlyCode?: string[];
   },
-  call: OwnerCall,
+  call: WalletCall,
 ): Promise<string> {
   const { network, from } = options;
+  if (call.call === 'plan_undo' || call.call === 'plan_pause') {
+    return buildFixedPlanCall(
+      { network, from, validFor: options.validFor, onlyCode: options.onlyCode },
+      call,
+    );
+  }
   const client = new Client({
     contractId: options.contractId,
     rpcUrl: network.rpcUrl,

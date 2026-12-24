@@ -24,7 +24,7 @@ page pay into the deployed contract and take a subscription through it, with key
 | Working product | The live site on testnet; an invoice, a drop payment and a subscription in Circle's test USDC; an account opened, subscribed, cancelled and emptied by a passkey; a plan that billed, was undone, paused and repriced after notice; the same code on mainnet with an invoice, a drop payment, a subscription and a charge in real XLM; one read-only command that confirms both                                                       | [Try it](#try-it), [On mainnet](#on-mainnet), [What is finished](#what-is-finished-and-how-to-confirm-it)         |
 | Innovation      | A subscription that binds the merchant too: a plan contract owns the merchant account, so the merchant's key cannot charge off-plan and the subscriber undoes the last charge without asking. A signed ceiling the contract enforces, with no allowance and no merchant database. A subscriber with no wallet: a passkey owns the account. Drop addresses: a payment the contract credits by itself. An audit anyone runs with no key | [What is new here](#what-exists-already-and-what-is-new-here)                                                     |
 | Market fit      | Who has the problem, what they do today, and what each step costs on the network, measured                                                                                                                                                                                                                                                                                                                                            | [Who it is for](#who-it-is-for), [docs/COSTS.md](docs/COSTS.md)                                                   |
-| Code quality    | 126 contract tests with a randomised solvency invariant, 235 tests of the SDK and services, a load test and a billing race test against testnet, CI, a threat table with the test for each row, known limits written down                                                                                                                                                                                                             | [Tests](#tests), [docs/THREATS.md](docs/THREATS.md), [docs/LIMITS.md](docs/LIMITS.md), [SECURITY.md](SECURITY.md) |
+| Code quality    | 127 contract tests with a randomised solvency invariant, 237 tests of the SDK and services, a load test and a billing race test against testnet, CI, a threat table with the test for each row, known limits written down                                                                                                                                                                                                             | [Tests](#tests), [docs/THREATS.md](docs/THREATS.md), [docs/LIMITS.md](docs/LIMITS.md), [SECURITY.md](SECURITY.md) |
 
 ## What exists already, and what is new here
 
@@ -45,12 +45,12 @@ A deposit address for every customer is where many payment contracts start, and 
 A shop or a service that wants to be paid in XLM or a stablecoin on Stellar. Before it can take its first
 payment it has four jobs to do, and each of them is usually done with a server that everybody has to trust.
 
-| The job                                   | How it is usually done                                                             | With Berth                                                                                                                                                                 |
-| ----------------------------------------- | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Charge a plan every month                 | The customer signs every time, or the merchant is given a key or an open allowance | The customer signs one limit: at most this much per period. A biller charges each period exactly once and keeps no database; the contract refuses anything above the limit |
-| Know which customer or order a payment is | One shared address and a memo the payer must not forget; a server matches them     | Every customer and every invoice has an address of its own. The id is inside the address, so a plain transfer from any wallet or exchange is enough                        |
-| Credit the payment                        | The merchant's server watches the chain and keeps the books                        | Several attesters must agree and can never credit more than the contract holds. Or nobody is involved at all: a drop address is credited by the contract itself            |
-| Show that the books are right             | The operator says so                                                               | Anyone audits them against the ledger, from a web page or with one command, with no key                                                                                    |
+| The job                                   | How it is usually done                                                             | With Berth                                                                                                                                                                                                                                                                                               |
+| ----------------------------------------- | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Charge a plan every month                 | The customer signs every time, or the merchant is given a key or an open allowance | The customer signs one limit: at most this much per period, and the contract refuses anything above it. A merchant with a key of its own runs a biller, which charges each period once and keeps no database; a merchant bound by a plan needs no key to bill, because anyone can send the plan's charge |
+| Know which customer or order a payment is | One shared address and a memo the payer must not forget; a server matches them     | Every customer and every invoice has an address of its own. The id is inside the address, so a plain transfer from any wallet or exchange is enough                                                                                                                                                      |
+| Credit the payment                        | The merchant's server watches the chain and keeps the books                        | Several attesters must agree and can never credit more than the contract holds. Or nobody is involved at all: a drop address is credited by the contract itself                                                                                                                                          |
+| Show that the books are right             | The operator says so                                                               | Anyone audits them against the ledger, from a web page or with one command, with no key                                                                                                                                                                                                                  |
 
 An example. A service sells a plan for 5 USDC a month. It sends its customer one link. The customer opens it,
 connects a wallet and signs "at most 5 USDC every 30 days". Or it puts one script tag on its own site, which
@@ -209,7 +209,7 @@ Everything in this table runs on testnet today; the first two rows are checked o
 | A call that would cost more than a limit is not sent                                                                                                                                               | `npm run berth -- account open --as demo-partner --max-fee 0.01`, after `npm run demo` | 5 seconds     |
 | A stolen admin key cannot replace the code, and a lost one is replaced by the guardian key                                                                                                         | `npm run demo`, its last step but one; `cargo test guardian`                           | 4 minutes     |
 
-Not finished, and not claimed: the contract has not been audited; the mainnet deployment is a proof that it runs there, not a service; attesters are a program
+Not finished, and not claimed: none of the four contracts has been audited; the mainnet deployment is a proof that it runs there, not a service; attesters are a program
 anyone can run, not a network that exists today; the xBull browser extension has not been tried, only its web wallet; the button has been run in Chromium only; the passkey account has been run with Chromium's virtual authenticator and with keys made in software, not yet with a phone's passkey. [docs/LIMITS.md](docs/LIMITS.md) lists every limit that is known.
 
 ## On mainnet
@@ -370,28 +370,30 @@ A signed ceiling protects the customer from the worst case. It does not say what
 
 - `bill` takes exactly the plan's price, at most once a period, and anyone can send it. No key is needed to bill, so there is no billing key to leak.
 - `undo`, signed by the subscriber, returns the whole latest charge and ends the subscription, for as long as the plan says. Until that time has passed the charge is set aside and the merchant cannot take it out.
-- `pause`, signed by the subscriber, stops billing until a time they name, up to the longest pause the plan allows.
+- `pause`, signed by the subscriber, stops billing until a time they name. The longest pause the plan allows is counted from the day the next charge falls due, so pausing again and again does not put a charge off for longer.
 - A lower price holds at once. A higher one is only announced, and is charged after the notice written in the plan. It still has to fit under the ceiling the subscriber signed.
 - `pay_out`, signed by the merchant, sends out only money that can no longer be undone.
 
-The merchant keeps one right over the money, to be paid, and one over the terms, to lower the price or announce a higher one. This run on testnet used a period of two minutes so that it fits in a few:
+The merchant keeps one right over the money, to be paid, and one over the terms, to lower the price or announce a higher one.
+
+On the site this is not only the demo card. The subscribe page of a merchant whose account is owned by a plan reads the plan from the ledger and shows its price, the time to undo, the pause and the notice before the customer signs; for a merchant owned by a key it says that nothing but the limit binds it. The customer's account page shows the plan beside the subscription, with the last charge, and lets the owner's wallet take that charge back or pause: the page builds the call, holds it to the plan code it knows, and the wallet signs it. This run on testnet used a period of two minutes so that it fits in a few:
 
 | Step                                                                               | Transaction                                                                                                                |
 | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| A plan is made: 5 XLM every two minutes, 100 seconds to undo, 45 seconds of notice | [`374b9a6a…`](https://stellar.expert/explorer/testnet/tx/374b9a6a442189f47216e0bd1ba98536054c0daaf9530407a9e238512182590e) |
-| A subscriber with a wallet agrees to at most 10 XLM every two minutes              | [`076c8a7f…`](https://stellar.expert/explorer/testnet/tx/076c8a7f6686068f27a7b53d74138123f659e978b5c540584a50b2111a64b560) |
-| The merchant puts 1 XLM of its own into the account                                | [`cd94c16a…`](https://stellar.expert/explorer/testnet/tx/cd94c16a5eeddd2a19b1dd97624e00263dc9909594f55f73480c9742276b68c6) |
-| A stranger’s key bills the subscriber 5 XLM                                        | [`d35479aa…`](https://stellar.expert/explorer/testnet/tx/d35479aa34ef5a5d34a952207e41b4aa2b35601bb16d98012700c7db4286a84d) |
-| The subscriber undoes the charge and gets 5 XLM back                               | [`1507b214…`](https://stellar.expert/explorer/testnet/tx/1507b21428ad78e97022d3090e4f12f5f77b1a17f00fcaabb5a168f31415f875) |
-| A subscriber with only a passkey agrees to at most 10 XLM every two minutes        | [`745c0e3e…`](https://stellar.expert/explorer/testnet/tx/745c0e3e15027b880b841382d84aea94984a4c72d5ed84766cb1257433c2e18e) |
-| The merchant announces a price of 8 XLM                                            | [`1c723e7e…`](https://stellar.expert/explorer/testnet/tx/1c723e7e830da1a6c7dfb4c06cc74151a496a6ddd26cc52b1c047bb4e1e38380) |
-| Billed at once, the subscriber pays the old price                                  | [`b08b5f8d…`](https://stellar.expert/explorer/testnet/tx/b08b5f8df9bf055e3a7c208a513af7b2ef2185c7ffec2b0cc2d852228fa4e531) |
-| The subscriber pauses with a passkey                                               | [`d22496b3…`](https://stellar.expert/explorer/testnet/tx/d22496b30cf014a7f815442f1b1ded03a5f55c3cc0f1be1895f949e11fd744f4) |
-| After the pause and the notice, 8 XLM are billed                                   | [`82feced4…`](https://stellar.expert/explorer/testnet/tx/82feced41c1dd6fd776b5880abc213c7ad8e46632807a6c8c005c0df5652ae2a) |
-| The merchant takes out what can no longer be undone                                | [`6d94919b…`](https://stellar.expert/explorer/testnet/tx/6d94919be3f6a179064c86753ed81248062f01cbaecd27ee9a7205981d6b3ca4) |
-| The last charge is freed once its time to undo has passed                          | [`a63060cd…`](https://stellar.expert/explorer/testnet/tx/a63060cde58abbe20fe3990e2078f3c051696923814fc07f4d85a02731e7e0ee) |
+| A plan is made: 5 XLM every two minutes, 100 seconds to undo, 45 seconds of notice | [`67ff68fe…`](https://stellar.expert/explorer/testnet/tx/67ff68fec9c6056d4c177e4a712a2d4c8b64bd48064c72c45b4f11aa3a478bed) |
+| A subscriber with a wallet agrees to at most 10 XLM every two minutes              | [`c520551c…`](https://stellar.expert/explorer/testnet/tx/c520551c33763ab4a1d5a3997c198f0f72e13cd9a8d3c67f500f7b991927868b) |
+| The merchant puts 1 XLM of its own into the account                                | [`d2691ef5…`](https://stellar.expert/explorer/testnet/tx/d2691ef59ee2c7398680cd1d2f54bd302daec3980a9696cf1b1cae5c3c7ecfbd) |
+| A stranger’s key bills the subscriber 5 XLM                                        | [`36984ec5…`](https://stellar.expert/explorer/testnet/tx/36984ec5ab5000389f70ca8ef0e9cd074b16a0cbe254806d8677243f44da95a7) |
+| The subscriber undoes the charge and gets 5 XLM back                               | [`d2283057…`](https://stellar.expert/explorer/testnet/tx/d2283057e03a4cdba236728435b1f312181399dde9d36a603e377ed0cb1031d0) |
+| A subscriber with only a passkey agrees to at most 10 XLM every two minutes        | [`a9be61b8…`](https://stellar.expert/explorer/testnet/tx/a9be61b800b9dca1078bacd881c2f7851a0b6e5870122b8e6216bd6a223a8f7c) |
+| The merchant announces a price of 8 XLM                                            | [`ac30a456…`](https://stellar.expert/explorer/testnet/tx/ac30a456e2b3bd041035f277b21ba25a1fc58b94a784276e2949e16479f9ebc7) |
+| Billed at once, the subscriber pays the old price                                  | [`3c4cf840…`](https://stellar.expert/explorer/testnet/tx/3c4cf8409d7b4154383c56ee7c6f960b76a802a8c1ead76537d0f1221a6bb733) |
+| The subscriber pauses with a passkey                                               | [`9d5fe5d6…`](https://stellar.expert/explorer/testnet/tx/9d5fe5d6b4d59f76e027deaa90ec05811137d637bd008f4e08c225160b8c354e) |
+| After the pause and the notice, 8 XLM are billed                                   | [`7b4451b2…`](https://stellar.expert/explorer/testnet/tx/7b4451b2ed926809723dafdd19a572ec50380efdab357207f83ce6a14aea1dd3) |
+| The merchant takes out what can no longer be undone                                | [`47cac5a4…`](https://stellar.expert/explorer/testnet/tx/47cac5a426e513b44e60e0fd56175d9748fc8c892783fd62f73fa728c81d03bc) |
+| The last charge is freed once its time to undo has passed                          | [`32d0a3be…`](https://stellar.expert/explorer/testnet/tx/32d0a3be8d212860c97672b38165081b381fe4a0cff149cf7fb74607474c3e8a) |
 
-Merchant account 299 is owned by `CD3INU23YY2YG4Y22MZWTKBU7XTU23VEXCQBEPQDFNDORLYDRM66YJ25`, which is the plan and not a key. `npm run verify:plan` reads all of this from the network: that each transaction called what the table says, that the owner of the account runs the plan code in this repository and bills through this contract, and what the two subscriptions were charged. `node scripts/plan.mjs` runs it again with a new plan and also shows the refusals: the merchant's own key charging, a second bill in a period, a bill during a pause, a pause that is too long, and a payout of money that can still be undone.
+Merchant account 320 is owned by `CBZAZCUIHE36MNQDCSSS7GQB6CX7HXELLUZMHLZR63A4TYLMSU5M4G4E`, which is the plan and not a key. `npm run verify:plan` reads all of this from the network: that each transaction called what the table says, that the owner of the account runs the plan code in this repository and bills through this contract, and what the two subscriptions were charged. `node scripts/plan.mjs` runs it again with a new plan and also shows the refusals: the merchant's own key charging, a second bill in a period, a bill during a pause, a pause that is too long or asked again to stretch it, a wallet that is not the subscriber's asked to undo, and a payout of money that can still be undone. In it one subscriber pauses and undoes the way a wallet does on the account page, by signing a transaction built for it.
 
 Where Berth keeps a fee from each charge, the merchant account receives a little less than the price, so the plan bills only while the account could still give every held charge back whole; the merchant keeps a small float in it. What a plan does not do is in [docs/LIMITS.md](docs/LIMITS.md).
 
@@ -402,8 +404,8 @@ Where Berth keeps a fee from each charge, the merchant account receives a little
 ## Tests
 
 ```
-cargo test          126 contract tests: 92 of Berth, including a randomised solvency invariant, 14 of the passkey account and 20 of the plan
-npm test            235 tests of the SDK, the attester, the audit, the notifier, the biller, the command line, plan links and the button's tag
+cargo test          127 contract tests: 92 of Berth, including a randomised solvency invariant (a 93rd, the long run of it, is run on request), 14 of the passkey account and 21 of the plan
+npm test            237 tests of the SDK, the attester, the audit, the notifier, the biller, the command line, plan links and the button's tag
 npm run demo        the whole flow against testnet
 npm run verify      what this README says about the reference deployment, against the network
 npm run billing:test  billing against testnet: the race for a period, short accounts, notices; five minutes
@@ -451,7 +453,7 @@ listed in `package.json` and `Cargo.toml`.
 
 ## Limits
 
-The contract has not been audited. Its mainnet deployment has one admin key, one attester and no guardian key, and is there to be checked, not to hold anyone's money. Attesters at the threshold can misdirect a
+None of the contracts here (Berth, the drop, the passkey account, the plan) has been audited. Berth's mainnet deployment has one admin key, one attester and no guardian key, and is there to be checked, not to hold anyone's money. Attesters at the threshold can misdirect a
 deposit that is not credited yet (never create money), which is why drop addresses and direct deposits exist.
 The public RPC keeps a week of events, and the audit can only check what it can still read. A biller charges
 about twelve subscriptions a minute per key. The subscribe and account pages were tried with two wallets, Varial and Albedo.

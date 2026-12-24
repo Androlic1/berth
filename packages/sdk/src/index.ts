@@ -53,7 +53,7 @@ export {
   depositNamedBy,
 } from './envelope.js';
 export type { Asked } from './envelope.js';
-export type { OwnerCall } from './calls.js';
+export type { OwnerCall, WalletCall } from './calls.js';
 export type { Plan, Billing, BillingState, EndReason, BillingReads, BillingRead } from './billing.js';
 export {
   deployBerth,
@@ -165,6 +165,8 @@ export {
   FixedPlanError,
   announceFixedPlanPrice,
   billFixedPlan,
+  buildFixedPlanCall,
+  fixedPlanOwning,
   deployFixedPlan,
   fixedPlanBill,
   fixedPlanDue,
@@ -175,4 +177,4 @@ export {
   releaseFixedPlanBill,
   undoFixedPlanBill,
 } from './fixed-plan.js';
-export type { FixedPlanBill, FixedPlanTerms, PlanSigner } from './fixed-plan.js';
+export type { FixedPlanBill, FixedPlanCall, FixedPlanTerms, PlanSigner } from './fixed-plan.js';

@@ -2,6 +2,7 @@ import { Buffer } from 'buffer';
 import { useEffect, useState } from 'react';
 import { hash } from '@stellar/stellar-sdk';
 import { UnexpectedCodeError, allowOnlyCode, contractCodeHash } from '@berth/sdk';
+import { PLAN_CODE } from './plan-code';
 import dropUrl from '../../../packages/cli/wasm/berth_drop.wasm?url';
 import wasmUrl from '../../../packages/cli/wasm/berth.wasm?url';
 import { NETWORK } from './sandbox';
@@ -72,7 +73,8 @@ export async function runsBerth(contractId: string): Promise<boolean> {
 export async function heldToKnownCode(built: string, contractId: string): Promise<void> {
   const mine = await ownCode();
   try {
-    allowOnlyCode(built, [mine.berth, mine.drop]);
+    // A subscriber's call of a plan runs the plan's code, which calls Berth; the plan is known by its hash.
+    allowOnlyCode(built, [mine.berth, mine.drop, PLAN_CODE]);
   } catch (error) {
     if (!(error instanceof UnexpectedCodeError)) throw error;
     verdicts.delete(contractId);

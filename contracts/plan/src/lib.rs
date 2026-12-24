@@ -17,9 +17,11 @@
 //! - the subscriber can pause: nothing is billed until the day they named.
 //!
 //! The merchant account belongs to this contract from its first moment and
-//! this contract has no function that hands it on, so none of this can be
-//! switched off later. Berth itself is not changed: it only ever asked the
-//! owner of the merchant account, and here the owner is code.
+//! this contract has no function that hands it on, no upgrade and no admin,
+//! so the merchant cannot switch any of this off later. Berth itself is not
+//! changed: it only ever asked the owner of the merchant account, and here
+//! the owner is code. What Berth's own admin can do to Berth, pause it or,
+//! where no guardian key is set, replace its code, it can still do.
 use soroban_sdk::{
     contract, contracterror, contractevent, contractimpl, contracttype, symbol_short, Address, Env,
     MuxedAddress, Symbol,
@@ -336,20 +338,23 @@ impl Plan {
     }
 
     /// Nothing is billed for this subscription until `until`. Signed by the
-    /// owner of the paying account. `until` in the past ends a pause.
+    /// owner of the paying account. `until` in the past ends a pause. A pause
+    /// is counted from the moment the next charge falls due, not from now, so
+    /// pausing again and again cannot put that charge off for longer than
+    /// the plan's longest pause.
     pub fn pause(env: Env, payer: u64, number: u32, until: u64) -> Result<(), Error> {
         let terms = current(&env);
-        subscription(&env, &terms, payer, number)?;
+        let sub = subscription(&env, &terms, payer, number)?;
         let owner = berth::Client::new(&env, &terms.berth)
             .account(&payer)
             .ok_or(Error::NotThisPlan)?
             .owner;
         owner.require_auth();
-        let now = env.ledger().timestamp();
-        if until > now && until - now > terms.max_pause {
+        let mut bill = bill_of(&env, payer, number);
+        let due = due_at(&terms, &sub, &bill);
+        if until > env.ledger().timestamp() && until > due.saturating_add(terms.max_pause) {
             return Err(Error::PauseTooLong);
         }
-        let mut bill = bill_of(&env, payer, number);
         bill.paused_until = until;
         set_bill(&env, payer, number, &bill);
         PausedUntil {

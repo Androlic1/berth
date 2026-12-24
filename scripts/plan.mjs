@@ -20,7 +20,11 @@ import { Keypair, Operation, TransactionBuilder, rpc } from '@stellar/stellar-sd
 import {
   Berth,
   TESTNET,
+  allowOnlyCode,
   announceFixedPlanPrice,
+  buildCall,
+  fixedPlanBill,
+  submitSigned,
   billFixedPlan,
   callAsPasskey,
   deployFixedPlan,
@@ -189,14 +193,61 @@ await refused(
     payOutFixedPlan({ network, plan, payer: merchant, merchant, to: merchant.publicKey(), amount: xlm(5) }),
   /HeldBack/,
 );
-const undone = await undoFixedPlanBill({
-  network,
+// The way a wallet does it on the account page: the page builds the call, the wallet signs the transaction.
+const byWallet = async (call) => {
+  const built = await buildCall({ network, contractId: contract, from: wallet.publicKey() }, call);
+  const tx = TransactionBuilder.fromXDR(built, network.networkPassphrase);
+  tx.sign(wallet);
+  return submitSigned(network, tx.toXDR());
+};
+await refused(
+  'A wallet that does not own the paying account cannot be asked to undo: nothing is built for it to sign',
+  () =>
+    buildCall(
+      { network, contractId: contract, from: stranger.publicKey() },
+      { call: 'plan_undo', plan, payer: a, number: agreedA.value },
+    ),
+  /must be signed by/,
+);
+// What the page lets a wallet sign is held to the code it knows; the plan's code must be among it.
+{
+  const built = await buildCall(
+    { network, contractId: contract, from: wallet.publicKey() },
+    { call: 'plan_undo', plan, payer: a, number: agreedA.value },
+  );
+  const codeOf = (name) => sha256(readFileSync(at(`packages/cli/wasm/${name}`))).toString('hex');
+  const known = [codeOf('berth.wasm'), codeOf('berth_drop.wasm')];
+  let alone = 'allowed';
+  try {
+    allowOnlyCode(built, known);
+  } catch {
+    alone = 'refused';
+  }
+  let withPlan = 'allowed';
+  try {
+    allowOnlyCode(built, [...known, codeOf('berth_plan.wasm')]);
+  } catch {
+    withPlan = 'refused';
+  }
+  check(
+    'The call a wallet is asked to sign runs Berth and the plan in this repository, and nothing else',
+    alone === 'refused' && withPlan === 'allowed',
+  );
+}
+const pausedByWallet = await byWallet({
+  call: 'plan_pause',
   plan,
-  payer: fees,
-  subscriber: a,
+  payer: a,
   number: agreedA.value,
-  signer: wallet,
+  until: now() + 200,
 });
+check(
+  'The subscriber’s wallet pauses, signing a transaction the page built',
+  (await fixedPlanBill(network, plan, a, agreedA.value)).pausedUntil > now(),
+  pausedByWallet,
+);
+const undoneHash = await byWallet({ call: 'plan_undo', plan, payer: a, number: agreedA.value });
+const undone = { hash: undoneHash, amount: xlm(5) };
 check(
   'The subscriber undoes the charge: all 5 XLM are back and the subscription is over',
   undone.amount === xlm(5) &&
@@ -292,6 +343,20 @@ await refused(
   /Paused/,
 );
 await until(pausedUntil, 'for the pause to end');
+await refused(
+  'Pausing again, a short pause counted from now, cannot put the charge off past the plan’s longest pause',
+  () =>
+    pauseFixedPlan({
+      network,
+      plan,
+      payer: fees,
+      subscriber: b,
+      number: agreedB.value,
+      until: now() + 290,
+      signer,
+    }),
+  /PauseTooLong/,
+);
 const billedAgain = await billFixedPlan({
   network,
   plan,

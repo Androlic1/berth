@@ -12,8 +12,10 @@ import {
   scValToNative,
   xdr,
 } from '@stellar/stellar-sdk';
-import { contractCreatedBy } from './envelope.js';
-import { rethrow } from './errors.js';
+import { StrKey } from '@stellar/stellar-sdk';
+import { contractCodeHash } from './deploy.js';
+import { allowOnlyCode, contractCreatedBy } from './envelope.js';
+import { NotSentError, WrongSignerError, rethrow } from './errors.js';
 import { rpcServer, type Network } from './networks.js';
 import { send, signatureValue, type PasskeySign } from './passkey.js';
 
@@ -380,4 +382,84 @@ export async function payOutFixedPlan(options: {
     options.merchant,
   );
   return { hash };
+}
+
+/**
+ * The plan that binds a merchant account, if one does: the account's owner
+ * is a contract that runs `planCode` and names this Berth contract and this
+ * account in its terms. Undefined for an account owned by a key or by any
+ * other code, which is bound by nothing but each subscriber's limit.
+ */
+export async function fixedPlanOwning(
+  network: Network,
+  options: { berth: string; account: bigint; owner: string; planCode: string },
+): Promise<{ plan: string; terms: FixedPlanTerms } | undefined> {
+  if (!StrKey.isValidContract(options.owner)) return undefined;
+  if ((await contractCodeHash(network, options.owner)) !== options.planCode) return undefined;
+  const terms = await fixedPlanTerms(network, options.owner);
+  if (terms.berth !== options.berth || terms.account !== options.account) return undefined;
+  return { plan: options.owner, terms };
+}
+
+/** What a subscriber does to a plan with a wallet: take the latest charge back, or pause. */
+export type FixedPlanCall =
+  /** Returns the whole latest charge of subscription `number` of account `payer` and ends it. */
+  | { call: 'plan_undo'; plan: string; payer: bigint; number: number }
+  /** Nothing is billed until `until` (Unix time); 0 ends a pause. */
+  | { call: 'plan_pause'; plan: string; payer: bigint; number: number; until: number };
+
+/**
+ * Builds a subscriber's call of a plan for a wallet to sign, as `buildCall`
+ * does for Berth's own: simulated first, refused in words when the plan
+ * would refuse it, and with `WrongSignerError` when the signing address is
+ * not the owner of the paying account. Returns the unsigned transaction.
+ */
+export async function buildFixedPlanCall(
+  options: { network: Network; from: string; validFor?: number; onlyCode?: string[] },
+  what: FixedPlanCall,
+): Promise<string> {
+  const { network, from } = options;
+  const server = rpcServer(network);
+  const args =
+    what.call === 'plan_undo'
+      ? [u64(what.payer), u32(what.number)]
+      : [u64(what.payer), u32(what.number), u64(what.until)];
+  let source: Account;
+  try {
+    source = await server.getAccount(from);
+  } catch {
+    throw new NotSentError(
+      `the signing account could not be read from ${network.name}: it may never have held XLM. Nothing was sent`,
+    );
+  }
+  const tx = new TransactionBuilder(source, { fee: '100', networkPassphrase: network.networkPassphrase })
+    .addOperation(
+      Operation.invokeContractFunction({
+        contract: what.plan,
+        function: what.call === 'plan_undo' ? 'undo' : 'pause',
+        args,
+      }),
+    )
+    .setTimeout(options.validFor ?? 120)
+    .build();
+  const sim = await server.simulateTransaction(tx);
+  if (rpc.Api.isSimulationError(sim)) return refused(new Error(sim.error));
+  if (rpc.Api.isSimulationRestore(sim)) {
+    throw new NotSentError(
+      'part of what this call touches has been archived by the network and must be restored first. Nothing was sent',
+    );
+  }
+  // The sender signs the transaction and with it the call. Anyone else the call asks would have to sign too.
+  const others = (sim.result?.auth ?? [])
+    .map((entry) => entry.credentials)
+    .filter((credentials) => credentials.type !== 'sorobanCredentialsSourceAccount')
+    .map((credentials) =>
+      credentials.type === 'sorobanCredentialsAddressWithDelegates'
+        ? 'another address'
+        : Address.fromScAddress(credentials.value.address).toString(),
+    );
+  if (others.length > 0) throw new WrongSignerError(others);
+  const built = rpc.assembleTransaction(tx, sim).build().toXDR();
+  if (options.onlyCode) allowOnlyCode(built, options.onlyCode);
+  return built;
 }

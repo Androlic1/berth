@@ -145,7 +145,10 @@ builds the site, then runs seven scripts, each of which can be run alone once th
 - `scripts/web-live.mjs`: the landing page reading the reference deployment, a payment into it with no
   sandbox, and a subscription on it that is charged once, refused a second charge and ended
 - `scripts/web-plan.mjs`: the landing page's merchant card: a plan made by the browser's key, billed, the
-  merchant's key refused three times, and the charge paused and undone by the subscriber
+  merchant's key refused three times, and the charge paused and undone by the subscriber; then the real
+  subscribe and account pages reading the recorded plan
+- `scripts/web-plan-wallet.mjs`: a plan on the sandbox's contract, subscribed to through its link and paused,
+  resumed and undone from the account page with the sandbox's customer key
 
 Four pages work without the sandbox, for any Berth contract on testnet: `#/audit/<contract id>`,
 `#/pay/<W address>`, `#/subscribe/<merchant W address>?price=..&every=..` and `#/account/<W address>`. For
@@ -157,8 +160,8 @@ example http://localhost:5173/#/audit/ followed by the contract id from the READ
 ## Tests
 
 ```
-npm test             # SDK, attester, audit, biller, command line, plan links, button tag: 235 tests, no network
-cargo test           # contracts: 126 tests, about a minute
+npm test             # SDK, attester, audit, biller, command line, plan links, button tag: 237 tests, no network
+cargo test           # contracts: 127 tests, about a minute
 ```
 
 ## If something fails

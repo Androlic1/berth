@@ -4,8 +4,9 @@ extern crate std;
 use super::*;
 use soroban_sdk::{
     testutils::{Address as _, Ledger},
+    testutils::{MockAuth, MockAuthInvoke},
     token::{StellarAssetClient, TokenClient},
-    vec, Address, Env,
+    vec, Address, Env, IntoVal, Val, Vec,
 };
 
 const PRICE: i128 = 50_000_000;
@@ -146,15 +147,42 @@ fn the_merchant_cannot_charge_past_the_plan() {
     let s = setup();
     let number = subscribe(&s, 10 * PRICE);
     later(&s, HOUR);
-    // The merchant signs, and only the merchant: Berth asks the account's owner, which is the plan.
-    s.env.set_auths(&[]);
-    assert!(s.berth.try_charge(&s.payer, &number, &PRICE).is_err());
+    // The merchant signs each of these calls itself. Berth asks the account's owner, which is the plan.
     let account = s.plan.terms().account;
+    let signed = |name: &'static str, args: Vec<Val>| {
+        s.env.mock_auths(&[MockAuth {
+            address: &s.merchant,
+            invoke: &MockAuthInvoke {
+                contract: &s.berth.address,
+                fn_name: name,
+                args,
+                sub_invokes: &[],
+            },
+        }]);
+    };
+    signed("charge", (s.payer, number, PRICE).into_val(&s.env));
+    assert!(s.berth.try_charge(&s.payer, &number, &PRICE).is_err());
+    signed(
+        "transfer",
+        (account, s.payer, s.token.clone(), 1i128).into_val(&s.env),
+    );
     assert!(s
         .berth
         .try_transfer(&account, &s.payer, &s.token, &1)
         .is_err());
+    signed("set_owner", (account, s.merchant.clone()).into_val(&s.env));
     assert!(s.berth.try_set_owner(&account, &s.merchant).is_err());
+    // The same signature is good where the merchant does have a say: over the price.
+    s.env.mock_auths(&[MockAuth {
+        address: &s.merchant,
+        invoke: &MockAuthInvoke {
+            contract: &s.plan.address,
+            fn_name: "announce_price",
+            args: (PRICE - 1,).into_val(&s.env),
+            sub_invokes: &[],
+        },
+    }]);
+    s.plan.announce_price(&(PRICE - 1));
     assert_eq!(balance(&s, s.payer), 1_000_000_000);
 }
 
@@ -316,16 +344,49 @@ fn a_paused_subscription_is_not_billed() {
     assert_eq!(s.plan.try_bill(&s.payer, &number), Err(Ok(Error::Paused)));
     later(&s, DAY_S);
     assert_eq!(s.plan.bill(&s.payer, &number), PRICE);
-    // A pause can be ended early, and cannot be longer than the plan allows.
-    let now = s.env.ledger().timestamp();
+    // A pause can be ended early, and cannot run past the plan's longest pause after the next charge falls due.
+    let due = s.env.ledger().timestamp() + DAY_S;
     assert_eq!(
-        s.plan.try_pause(&s.payer, &number, &(now + 7 * DAY_S + 1)),
+        s.plan.try_pause(&s.payer, &number, &(due + 7 * DAY_S + 1)),
         Err(Ok(Error::PauseTooLong))
     );
-    s.plan.pause(&s.payer, &number, &(now + 7 * DAY_S));
+    s.plan.pause(&s.payer, &number, &(due + 7 * DAY_S));
     s.plan.pause(&s.payer, &number, &0);
     later(&s, DAY_S);
     assert_eq!(s.plan.bill(&s.payer, &number), PRICE);
+}
+
+#[test]
+fn pausing_again_and_again_does_not_put_a_charge_off_for_longer() {
+    let s = setup();
+    let number = subscribe(&s, PRICE);
+    later(&s, HOUR);
+    assert_eq!(s.plan.bill(&s.payer, &number), PRICE);
+    let due = s.env.ledger().timestamp() + DAY_S;
+    // The longest pause, taken in full.
+    s.plan.pause(&s.payer, &number, &(due + 7 * DAY_S));
+    // Days later, a new pause counted from that day would reach further; it is counted from the due day.
+    later(&s, 6 * DAY_S);
+    let now = s.env.ledger().timestamp();
+    assert_eq!(
+        s.plan.try_pause(&s.payer, &number, &(now + 7 * DAY_S)),
+        Err(Ok(Error::PauseTooLong))
+    );
+    assert_eq!(
+        s.plan.try_pause(&s.payer, &number, &(due + 7 * DAY_S + 1)),
+        Err(Ok(Error::PauseTooLong))
+    );
+    // Once the pause is over the charge is made, and nothing the subscriber signs can stop it.
+    later(&s, 2 * DAY_S + 1);
+    let now = s.env.ledger().timestamp();
+    assert_eq!(
+        s.plan.try_pause(&s.payer, &number, &(now + 1)),
+        Err(Ok(Error::PauseTooLong))
+    );
+    assert_eq!(s.plan.bill(&s.payer, &number), PRICE);
+    // The charge opens a new period, and with it room for one more pause.
+    let now = s.env.ledger().timestamp();
+    s.plan.pause(&s.payer, &number, &(now + DAY_S + 7 * DAY_S));
 }
 
 #[test]

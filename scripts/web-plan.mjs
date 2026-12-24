@@ -3,6 +3,8 @@
 // its price, the merchant's own key is refused three times, and the
 // subscriber pauses and takes the charge back whole. Setup is in
 // web-lib.mjs. About three minutes.
+import { readFileSync } from 'node:fs';
+import { depositAddress } from '@berth/sdk';
 import { openSite } from './web-lib.mjs';
 
 const { url, page, errors, shot, check, text, finish } = await openSite();
@@ -51,6 +53,40 @@ try {
     'the merchant took out what was its own',
   );
   await shot(page, 'plan-undone');
+  // The plan outside the demo card: the pages a real subscriber uses read it from the ledger.
+  // The record of the run on testnet names a merchant account owned by a plan and a subscriber billed by it.
+  const record = JSON.parse(readFileSync(new URL('../packages/cli/plan.json', import.meta.url), 'utf8'));
+  const planned = record.expect.find((one) => one.check === 'plan');
+  const subscriber = record.expect.find((one) => one.check === 'subscription' && one.active);
+  await page.goto(
+    `${url}#/subscribe/${depositAddress(record.contract, BigInt(planned.account))}?price=10&every=120`,
+  );
+  const bound = page.locator('[data-bound-by-plan]');
+  await bound.waitFor({ timeout: 60_000 }).catch(() => {});
+  said = (await bound.count()) ? await text(bound) : '';
+  check(/bound itself by a plan/.test(said), 'the subscribe page of a merchant bound by a plan says so');
+  check(
+    /It bills 8 XLM every 2 minutes and nothing else/.test(said),
+    'with the price the plan holds on the ledger',
+  );
+  check(
+    /take the latest charge back in full within/.test(said) && /pause billing for up to/.test(said),
+    'and what it lets a subscriber do: undo and pause',
+  );
+  await page.goto(`${url}#/account/${depositAddress(record.contract, BigInt(subscriber.payer))}`);
+  const onAccount = page.locator('[data-plan]').first();
+  await onAccount.waitFor({ timeout: 60_000 }).catch(() => {});
+  said = (await onAccount.count()) ? await text(onAccount) : '';
+  check(
+    /bound by a plan/.test(said) && /bills 8 XLM every 2 minutes/.test(said),
+    'the subscriber’s account page shows the plan beside the subscription',
+  );
+  check(/The last charge was 8 XLM/.test(said), 'and the last charge the plan made');
+  check(
+    (await onAccount.getAttribute('data-plan')) === planned.plan,
+    'the plan it names is the one in the record',
+  );
+  await shot(page, 'plan-account');
   check(errors.length === 0, `no errors on the page${errors.length ? `: ${errors[0]}` : ''}`);
   await finish();
 } catch (error) {

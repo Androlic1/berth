@@ -14,7 +14,7 @@ import {
   feeOf,
   submitSigned,
   type Network,
-  type OwnerCall,
+  type WalletCall,
 } from '@berth/sdk';
 import { builtOnKnownCode, heldToKnownCode } from './trust';
 
@@ -447,7 +447,7 @@ export async function collectWithWallet(
 export async function callWithWallet(
   from: Connected,
   options: { network: Network; contractId: string },
-  call: OwnerCall,
+  call: WalletCall,
   /** Called after the wallet signed and before the call is sent; throws to call it off. */
   beforeSending?: () => Promise<void>,
   /** Called once the wallet has answered with its signature. */

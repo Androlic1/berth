@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { TransactionBuilder } from '@stellar/stellar-sdk';
-import { buildCall, submitSigned, type OwnerCall } from '@berth/sdk';
+import { buildCall, submitSigned, type WalletCall } from '@berth/sdk';
 import { NETWORK, Sandbox } from './sandbox';
 import { UNUSUAL_FEE, feeText } from './fees';
 import { explain } from './ui';
@@ -33,7 +33,7 @@ export interface Signer {
    * once the signature is there, which for a wallet can be minutes after
    * it was asked.
    */
-  send(call: OwnerCall, beforeSending?: () => Promise<void>, answered?: () => void): Promise<string>;
+  send(call: WalletCall, beforeSending?: () => Promise<void>, answered?: () => void): Promise<string>;
 }
 
 /** The sandbox made in this browser, when the page is about its contract. */

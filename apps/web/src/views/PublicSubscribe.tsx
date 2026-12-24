@@ -1,6 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Berth, WrongSignerError, billingOf, tokenBalance, type Billing, type OwnerCall } from '@berth/sdk';
+import {
+  Berth,
+  WrongSignerError,
+  billingOf,
+  fixedPlanOwning,
+  tokenBalance,
+  type Billing,
+  type FixedPlanTerms,
+  type OwnerCall,
+} from '@berth/sdk';
 import { parsePlanLink, periodText, type LinkedPlan } from '../plan';
+import { PLAN_CODE } from '../plan-code';
 import { NETWORK } from '../sandbox';
 import { SignerClock, SignerPick, SignerSending, type Signer } from '../signer';
 import { useRunsBerth } from '../trust';
@@ -92,6 +102,8 @@ function Subscribe({ plan }: { plan: LinkedPlan }) {
   // Whether there is anybody to pay: undefined while that is being read.
   const [merchant, setMerchant] = useState<boolean>();
   const [unread, setUnread] = useState<string | null>(null);
+  // The plan that binds the merchant, when its account is owned by one: null when it is not, undefined while unread.
+  const [bound, setBound] = useState<FixedPlanTerms | null>();
   useEffect(() => {
     if (genuine !== true) return;
     let live = true;
@@ -101,6 +113,17 @@ function Subscribe({ plan }: { plan: LinkedPlan }) {
           if (!live) return;
           setMerchant(account !== undefined);
           setUnread(null);
+          if (account) {
+            void fixedPlanOwning(NETWORK, {
+              berth: contractId,
+              account: plan.merchant,
+              owner: account.owner,
+              planCode: PLAN_CODE,
+            }).then(
+              (found) => live && setBound(found?.terms ?? null),
+              () => undefined,
+            );
+          }
         },
         (error: unknown) => {
           if (!live) return;
@@ -112,7 +135,7 @@ function Subscribe({ plan }: { plan: LinkedPlan }) {
     return () => {
       live = false;
     };
-  }, [berth, plan.merchant, genuine]);
+  }, [berth, plan.merchant, genuine, contractId]);
 
   const [signer, setSigner] = useState<Signer | null>(null);
   const [mine, setMine] = useState<Mine | null>(null);
@@ -408,6 +431,34 @@ function Subscribe({ plan }: { plan: LinkedPlan }) {
           <li>
             You can end it at any time, and what is in your account stays yours to take out whenever you like.
           </li>
+          {safe && bound && bound.token === token && (
+            <li data-bound-by-plan>
+              This merchant has bound itself by a plan, a contract that owns its account. It bills{' '}
+              <strong>
+                {show(bound.price)} every {periodText(bound.periodSeconds)}
+              </strong>{' '}
+              and nothing else; the merchant’s own key cannot charge you.
+              {bound.undoSeconds > 0
+                ? ` You can take the latest charge back in full within ${periodText(bound.undoSeconds)} of it, without asking.`
+                : ''}
+              {bound.maxPauseSeconds > 0
+                ? ` You can pause billing for up to ${periodText(bound.maxPauseSeconds)}.`
+                : ''}
+              {bound.noticeSeconds > 0
+                ? ` A higher price is charged only ${periodText(bound.noticeSeconds)} after it is announced, and never above the limit you sign here.`
+                : ''}
+              {bound.price > price
+                ? ' The plan’s price is above the limit in this link, so it could not charge you: ask for a new link.'
+                : ''}
+              {bound.closed ? ' The merchant has closed this plan: it bills nobody.' : ''}
+            </li>
+          )}
+          {safe && merchant && bound === null && (
+            <li className="hint">
+              This merchant’s account is owned by a key, not by a plan: within your limit, how much it charges
+              and when is up to the merchant.
+            </li>
+          )}
         </ul>
 
         {safe && merchant && (
