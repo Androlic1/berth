@@ -8,7 +8,7 @@ Subscriptions on Stellar that bind both sides. The customer signs a ceiling. The
 - **Nothing to trust on the side.** Payments to a drop address are credited by the contract itself, which measures what the token moved. One read-only command, or a web page, sets every balance against the ledger with no key, and a daily job runs it against the deployments on testnet and mainnet.
 
 **Live on Stellar testnet: <https://androlic1.github.io/berth/>** — nothing to install. The same contract is
-[deployed on mainnet](#on-mainnet) too, as proof that it runs there and not as a service to put money in, and [docs/demo.mp4](docs/demo.mp4) shows a payment and a subscription on the live site in 84 seconds (it was recorded before the USDC, passkey and plan cards were added). The first button on the
+[deployed on mainnet](#on-mainnet) too, as proof that it runs there and not as a service to put money in, and [docs/demo.mp4](docs/demo.mp4) shows the live site in 105 seconds: a subscription charged in USDC and refused above its limit, a merchant refused three times by its own plan, and a subscriber undoing the last charge. The first button on the
 page charges a live subscription in ten seconds; others pay into the deployed contract and take a subscription through it, with keys the page makes for you.
 
 ![The Berth sandbox: an invoice with a deposit address of its own, on Stellar testnet](docs/img/sandbox.webp)
@@ -172,8 +172,8 @@ deployment's contract id and the attesters' keys as secrets; payments to its `W.
 with nobody's computer on.
 
 Two recordings, both of the real app with real transactions and only the waits shortened:
-[docs/demo.mp4](docs/demo.mp4), 84 seconds with narration, is the public site: a payment and a subscription on the live
-contract, the customer's page, the subscribe button, the audit, and the check of the mainnet deployment.
+[docs/demo.mp4](docs/demo.mp4), 105 seconds with narration, is the public site: a subscription charged in USDC on the live
+contract and refused above its limit, a plan that refuses its own merchant three times, the subscriber's pause and undo, the subscribe button, the audit, and the check of the mainnet deployment.
 [docs/walkthrough.mp4](docs/walkthrough.mp4), three minutes, goes through the sandbox: the shop, a subscription
 from link to charge to its end, a lying attester and the audit.
 
