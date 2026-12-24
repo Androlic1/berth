@@ -336,6 +336,29 @@ test('the reference record is one verify can check, and a misspelt or missing fi
     owned((one) => (one.key = 'x')),
     /has "key", which is not a field of a record/,
   );
+  // A record may say that a merchant account is owned by a plan, and list calls of that plan; the plan record does.
+  const plan = () => JSON.parse(readFileSync(new URL('../plan.json', import.meta.url), 'utf8'));
+  assert.deepEqual(recordProblems(plan()), []);
+  const planned = (change: (record: any, one: any) => void) => {
+    const record = plan();
+    change(
+      record,
+      record.expect.find((one: any) => one.check === 'plan'),
+    );
+    return recordProblems(record)[0]!;
+  };
+  assert.match(
+    planned((_, one) => (one.plan = 'GABC')),
+    /plan is "GABC", expected a contract id/,
+  );
+  assert.match(
+    planned((_, one) => (one.price = '1.5')),
+    /price is "1.5"/,
+  );
+  assert.match(
+    planned((record) => (record.transactions.find((one: any) => one.does?.of).does.of = 'CABC')),
+    /does\.of is "CABC", expected a contract id/,
+  );
   assert.match(recordProblems([])[0]!, /not an object/);
   assert.match(recordProblems(null)[0]!, /not an object/);
 });

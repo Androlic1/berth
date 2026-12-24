@@ -1,0 +1,139 @@
+{
+  "network": "testnet",
+  "contract": "CB375RUL2TJDECUFWPORQYXUPXYZKZ2URAAUCNBMP2VRNMSOWOKPPM4A",
+  "codeHash": "db501e376ce270b41b94589ad4e9aebad9dbd755e024b570bf51666bc67096c4",
+  "dropCodeHash": "38b3ffc7d9364e9c2874f56ee33b83ee3c42794e9967d75c821a1c733e22f1bc",
+  "transactions": [
+    {
+      "what": "A plan is made: 5 XLM every two minutes, 100 seconds to undo, 45 seconds of notice",
+      "hash": "374b9a6a442189f47216e0bd1ba98536054c0daaf9530407a9e238512182590e"
+    },
+    {
+      "what": "A subscriber with a wallet agrees to at most 10 XLM every two minutes",
+      "hash": "076c8a7f6686068f27a7b53d74138123f659e978b5c540584a50b2111a64b560",
+      "does": {
+        "kind": "call",
+        "fn": "subscribe"
+      }
+    },
+    {
+      "what": "The merchant puts 1 XLM of its own into the account",
+      "hash": "cd94c16a5eeddd2a19b1dd97624e00263dc9909594f55f73480c9742276b68c6",
+      "does": {
+        "kind": "call",
+        "fn": "deposit"
+      }
+    },
+    {
+      "what": "A stranger’s key bills the subscriber 5 XLM",
+      "hash": "d35479aa34ef5a5d34a952207e41b4aa2b35601bb16d98012700c7db4286a84d",
+      "does": {
+        "kind": "call",
+        "fn": "bill",
+        "of": "CD3INU23YY2YG4Y22MZWTKBU7XTU23VEXCQBEPQDFNDORLYDRM66YJ25"
+      }
+    },
+    {
+      "what": "The subscriber undoes the charge and gets 5 XLM back",
+      "hash": "1507b21428ad78e97022d3090e4f12f5f77b1a17f00fcaabb5a168f31415f875",
+      "does": {
+        "kind": "call",
+        "fn": "undo",
+        "of": "CD3INU23YY2YG4Y22MZWTKBU7XTU23VEXCQBEPQDFNDORLYDRM66YJ25"
+      }
+    },
+    {
+      "what": "A subscriber with only a passkey agrees to at most 10 XLM every two minutes",
+      "hash": "745c0e3e15027b880b841382d84aea94984a4c72d5ed84766cb1257433c2e18e",
+      "does": {
+        "kind": "call",
+        "fn": "subscribe"
+      }
+    },
+    {
+      "what": "The merchant announces a price of 8 XLM",
+      "hash": "1c723e7e830da1a6c7dfb4c06cc74151a496a6ddd26cc52b1c047bb4e1e38380",
+      "does": {
+        "kind": "call",
+        "fn": "announce_price",
+        "of": "CD3INU23YY2YG4Y22MZWTKBU7XTU23VEXCQBEPQDFNDORLYDRM66YJ25"
+      }
+    },
+    {
+      "what": "Billed at once, the subscriber pays the old price",
+      "hash": "b08b5f8df9bf055e3a7c208a513af7b2ef2185c7ffec2b0cc2d852228fa4e531",
+      "does": {
+        "kind": "call",
+        "fn": "bill",
+        "of": "CD3INU23YY2YG4Y22MZWTKBU7XTU23VEXCQBEPQDFNDORLYDRM66YJ25"
+      }
+    },
+    {
+      "what": "The subscriber pauses with a passkey",
+      "hash": "d22496b30cf014a7f815442f1b1ded03a5f55c3cc0f1be1895f949e11fd744f4",
+      "does": {
+        "kind": "call",
+        "fn": "pause",
+        "of": "CD3INU23YY2YG4Y22MZWTKBU7XTU23VEXCQBEPQDFNDORLYDRM66YJ25"
+      }
+    },
+    {
+      "what": "After the pause and the notice, 8 XLM are billed",
+      "hash": "82feced41c1dd6fd776b5880abc213c7ad8e46632807a6c8c005c0df5652ae2a",
+      "does": {
+        "kind": "call",
+        "fn": "bill",
+        "of": "CD3INU23YY2YG4Y22MZWTKBU7XTU23VEXCQBEPQDFNDORLYDRM66YJ25"
+      }
+    },
+    {
+      "what": "The merchant takes out what can no longer be undone",
+      "hash": "6d94919be3f6a179064c86753ed81248062f01cbaecd27ee9a7205981d6b3ca4",
+      "does": {
+        "kind": "call",
+        "fn": "pay_out",
+        "of": "CD3INU23YY2YG4Y22MZWTKBU7XTU23VEXCQBEPQDFNDORLYDRM66YJ25"
+      }
+    },
+    {
+      "what": "The last charge is freed once its time to undo has passed",
+      "hash": "a63060cde58abbe20fe3990e2078f3c051696923814fc07f4d85a02731e7e0ee",
+      "does": {
+        "kind": "call",
+        "fn": "release",
+        "of": "CD3INU23YY2YG4Y22MZWTKBU7XTU23VEXCQBEPQDFNDORLYDRM66YJ25"
+      }
+    }
+  ],
+  "expect": [
+    {
+      "check": "plan",
+      "account": "299",
+      "plan": "CD3INU23YY2YG4Y22MZWTKBU7XTU23VEXCQBEPQDFNDORLYDRM66YJ25",
+      "price": "80000000",
+      "says": "the merchant account belongs to the plan from its first moment; the price was raised once, after notice"
+    },
+    {
+      "check": "subscription",
+      "payer": "300",
+      "number": 1,
+      "active": false,
+      "chargedTotal": "50000000",
+      "says": "billed once by a stranger’s key, then undone by the subscriber: the 5 XLM went back"
+    },
+    {
+      "check": "subscription",
+      "payer": "301",
+      "number": 1,
+      "active": true,
+      "chargedTotal": "130000000",
+      "says": "a passkey’s subscription, billed 5 XLM and, after a pause and a price rise with notice, 8 XLM"
+    },
+    {
+      "check": "passkey",
+      "account": "301",
+      "owner": "CA6T55DUZD7IA4DCFAXJL5D332UJSTMRD4VJTPNDCZIIRAIDYYBEYTH7",
+      "says": "the second subscriber has no wallet; its pause was signed by a passkey"
+    }
+  ]
+}

@@ -113,12 +113,13 @@ export function Welcome(props: { steps: SetupStep[] | null; error: string | null
             <i aria-hidden /> Live on Stellar testnet · Protocol 30
           </span>
           <h1>
-            Subscriptions with <em>a limit the customer signs</em>. No wallet needed.
+            Subscriptions with <em>a ceiling the customer signs</em> and a plan the merchant cannot break.
           </h1>
           <p className="lead">
             The customer signs one limit, at most this much per period, and the contract refuses anything
-            above it. A passkey can own the account, and money arrives by a plain transfer from an exchange,
-            credited by the contract itself. One Soroban contract, with books anyone can audit.
+            above it. A merchant can bind itself too: a plan contract owns its account, bills only the price,
+            and lets the customer undo the last charge. A passkey can own the customer’s account, so no wallet
+            is needed. Soroban contracts, with books anyone can audit.
           </p>
           {!steps ? (
             <>

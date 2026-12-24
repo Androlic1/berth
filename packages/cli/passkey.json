@@ -17,7 +17,7 @@
       }
     },
     {
-      "what": "30 XLM are sent to the account’s drop address, as an exchange would send them",
+      "what": "30 XLM are sent to the account’s drop address by a plain payment",
       "hash": "441720840ecd9920b9342196e71eb9054102caa70bda86ab2c8b13d6612defc3",
       "does": {
         "kind": "pay",

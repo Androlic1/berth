@@ -110,7 +110,7 @@ async function whenFree<T>(ask: () => Promise<T>): Promise<T> {
 }
 
 /** Simulates, signs with the fee payer, sends and waits. Returns the hash and what the call returned. */
-async function send(
+export async function send(
   network: Network,
   payer: Keypair,
   operation: (auth?: xdr.SorobanAuthorizationEntry[]) => xdr.Operation,
@@ -228,7 +228,7 @@ export async function passkeyOf(network: Network, account: string): Promise<Uint
 }
 
 /** The assertion as the contract's `Signature` type: a map with its fields in order. */
-function signatureValue(assertion: PasskeyAssertion): xdr.ScVal {
+export function signatureValue(assertion: PasskeyAssertion): xdr.ScVal {
   if (assertion.signature.length !== 64) throw new Error('a passkey signature is 64 bytes');
   const field = (name: string, bytes: Uint8Array) =>
     new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol(name), val: xdr.ScVal.scvBytes(Buffer.from(bytes)) });

@@ -160,3 +160,19 @@ export {
   type PasskeyAssertion,
   type PasskeySign,
 } from './passkey.js';
+export {
+  FIXED_PLAN_ERRORS,
+  FixedPlanError,
+  announceFixedPlanPrice,
+  billFixedPlan,
+  deployFixedPlan,
+  fixedPlanBill,
+  fixedPlanDue,
+  fixedPlanHeld,
+  fixedPlanTerms,
+  pauseFixedPlan,
+  payOutFixedPlan,
+  releaseFixedPlanBill,
+  undoFixedPlanBill,
+} from './fixed-plan.js';
+export type { FixedPlanBill, FixedPlanTerms, PlanSigner } from './fixed-plan.js';

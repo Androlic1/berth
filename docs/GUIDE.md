@@ -428,11 +428,54 @@ It keeps only a cursor. Reporting a deposit twice changes nothing, so after a cr
 cursor, and a periodic rescan picks up anything it missed. It reads before it writes, so a restart with empty state
 costs no fees.
 
+### A plan the merchant cannot break
+
+A merchant that wants to be held to its price deploys a plan. The plan opens the merchant account for itself, and
+from then on it is the only thing that can charge.
+
+```ts
+import {
+  deployFixedPlan,
+  billFixedPlan,
+  undoFixedPlanBill,
+  pauseFixedPlan,
+  payOutFixedPlan,
+} from '@berth/sdk';
+
+const { plan } = await deployFixedPlan({
+  network,
+  payer: merchantKey,
+  wasmHash: PLAN_CODE,
+  salt,
+  berth: contractId,
+  token,
+  merchant: merchantKey.publicKey(),
+  price: toUnits('5'),
+  periodSeconds: 30 * 86400,
+  undoSeconds: 3 * 86400,
+  noticeSeconds: 14 * 86400,
+  maxPauseSeconds: 60 * 86400,
+});
+const { account } = await fixedPlanTerms(network, plan); // subscribers subscribe to this merchant account
+
+await billFixedPlan({ network, plan, payer: anyKey, subscriber, number }); // no signature asked
+await undoFixedPlanBill({ network, plan, payer: anyKey, subscriber, number, signer: subscriberKey });
+await pauseFixedPlan({ network, plan, payer: anyKey, subscriber, number, until, signer: subscriberKey });
+await payOutFixedPlan({ network, plan, payer: merchantKey, merchant: merchantKey, to, amount });
+```
+
+`signer` is a wallet's key or `{ account, sign }` for a passkey. The plan's refusals arrive as `FixedPlanError`
+with a `reason` such as `NotDue`, `Paused`, `HeldBack` or `TooLate`; Berth's own, such as `LimitExceeded` when the
+price is above what the subscriber signed, stay `BerthError`. `PLAN_CODE` is the SHA-256 of `contracts/plan` as
+uploaded to the network; `scripts/plan.mjs` uploads it and prints it.
+
 ## Layout
 
 ```
 contracts/berth     the contract (Rust, Soroban SDK 30)
 contracts/drop      the fifty-line contract behind every drop address
+contracts/passkey   an account contract that lets one passkey own a Berth account
+contracts/plan      a plan that owns a merchant account: fixed price, undo, pause, notice
 packages/sdk        TypeScript client: calls, addresses, events, billing state, calls for a wallet
 packages/attester   attester service, audit, notifier and biller
 packages/cli        command line, with the built contract in wasm/ and the reference record

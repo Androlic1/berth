@@ -12,6 +12,7 @@ import {
   depositAddress,
   nativeToken,
   parseDepositAddress,
+  fixedPlanTerms,
   passkeyOf,
   findTransaction,
   rpcServer,
@@ -46,8 +47,8 @@ export interface DemoRecord {
 export type Does =
   /** Creates the contract from the recorded code. */
   | { kind: 'deploy' }
-  /** Calls this function of the contract. */
-  | { kind: 'call'; fn: string }
+  /** Calls this function of the contract, or of the contract `of` names: a plan that bills through it. */
+  | { kind: 'call'; fn: string; of?: string }
   /** Transfers the record's token (XLM unless it names another) to the W address or the drop address of this id. */
   | { kind: 'pay'; id: string; via: 'w' | 'drop' };
 
@@ -67,7 +68,9 @@ export type Expectation =
   /** The guardian key in place, by the hash of its public key, and the admin it left in charge. */
   | { check: 'guardian'; keyHash: string; delayLedgers: number; admin: string; says: string }
   /** An account whose owner is no wallet: a contract that runs the passkey account code and holds a passkey's key. */
-  | { check: 'passkey'; account: string; owner: string; says: string };
+  | { check: 'passkey'; account: string; owner: string; says: string }
+  /** A merchant account whose owner is no key: a contract that runs the plan code, with this price written in it. */
+  | { check: 'plan'; account: string; plan: string; price: string; says: string };
 
 const here = dirname(fileURLToPath(import.meta.url));
 /** The record of the reference deployment the README describes. */
@@ -173,12 +176,12 @@ export function recordProblems(record: unknown): string[] {
     } else if (kind === 'deploy') {
       fields(`${where}.does`, does, { kind: any });
     } else if (kind === 'call') {
-      fields(`${where}.does`, does, { kind: any, fn: fnName });
+      fields(`${where}.does`, does, { kind: any, fn: fnName, of: contract }, ['of']);
     } else {
       fields(`${where}.does`, does, { kind: any, id, via: oneOf('w', 'drop') });
     }
   }
-  const checks = ['invoice', 'rule', 'subscription', 'drop', 'guardian', 'passkey'];
+  const checks = ['invoice', 'rule', 'subscription', 'drop', 'guardian', 'passkey', 'plan'];
   for (const [index, one] of (Array.isArray(record.expect) ? record.expect : []).entries()) {
     const where = `expect[${index}]`;
     const check = isObject(one) ? one.check : undefined;
@@ -221,6 +224,8 @@ export function recordProblems(record: unknown): string[] {
       });
     } else if (check === 'passkey') {
       fields(where, one, { check: any, account: accountId, owner: contract, says: text });
+    } else if (check === 'plan') {
+      fields(where, one, { check: any, account: accountId, plan: contract, price: whole, says: text });
     } else {
       fields(where, one, { check: any, id, address: contract, says: text });
     }
@@ -423,12 +428,12 @@ export async function verify(c: Context, file?: string): Promise<void> {
         : { ok: false, text: 'does not create this contract from the recorded code' };
     }
     if (does.kind === 'call') {
-      const made = asked.some(
-        (one) => one.does === 'call' && one.contract === record.contract && one.fn === does.fn,
-      );
+      const target = does.of ?? record.contract;
+      const whose = does.of ? `the plan ${does.of.slice(0, 6)}…` : 'this contract';
+      const made = asked.some((one) => one.does === 'call' && one.contract === target && one.fn === does.fn);
       return made
-        ? { ok: true, text: `calls ${does.fn} of this contract` }
-        : { ok: false, text: `does not call ${does.fn} of this contract` };
+        ? { ok: true, text: `calls ${does.fn} of ${whose}` }
+        : { ok: false, text: `does not call ${does.fn} of ${whose}` };
     }
     const id = BigInt(does.id);
     const to = does.via === 'w' ? depositAddress(record.contract, id) : berth.dropAddress(id);
@@ -500,7 +505,7 @@ export async function verify(c: Context, file?: string): Promise<void> {
             ? `subscription ${expected.payer}/${expected.number}`
             : expected.check === 'guardian'
               ? 'the guardian key'
-              : expected.check === 'passkey'
+              : expected.check === 'passkey' || expected.check === 'plan'
                 ? `the owner of account ${expected.account}`
                 : `the drop address of ${c.describeId(BigInt(expected.id))}`;
     await attempt(subject, async () => {
@@ -565,6 +570,32 @@ export async function verify(c: Context, file?: string): Promise<void> {
               : `, where the record says ${brief(expected.keyHash)} and ${expected.delayLedgers} ledgers`) +
             `, and the admin is ${admin.slice(0, 6)}…` +
             (admin === expected.admin ? '' : ', where the record names another'),
+          { note: expected.says },
+        );
+      } else if (expected.check === 'plan') {
+        const owner = (await berth.account(BigInt(expected.account)))?.owner;
+        const isContract = owner !== undefined && StrKey.isValidContract(owner);
+        const runs = isContract
+          ? sha256(await rpcServer(network).getContractWasmByContractId(owner))
+          : undefined;
+        const mine = local('berth_plan.wasm');
+        const terms = isContract && runs === mine ? await fixedPlanTerms(network, owner) : undefined;
+        const bound =
+          terms !== undefined &&
+          terms.berth === record.contract &&
+          terms.account === BigInt(expected.account) &&
+          terms.price === BigInt(expected.price);
+        line(
+          owner === expected.plan && runs === mine && bound ? 'ok' : 'FAIL',
+          owner === undefined
+            ? `account ${expected.account} is missing`
+            : owner !== expected.plan
+              ? `account ${expected.account} is owned by ${owner.slice(0, 6)}…, where the record names another`
+              : runs !== mine
+                ? `the owner of account ${expected.account} runs ${runs ? brief(runs) : 'no code'}, the plan in this repository is ${brief(mine)}`
+                : bound
+                  ? `merchant account ${expected.account} is owned by no key: its owner ${owner.slice(0, 6)}… runs the plan in this repository (sha256 ${brief(mine)}), bills through this contract and has the recorded price written in it`
+                  : `the plan that owns account ${expected.account} names another contract, account or price than the record`,
           { note: expected.says },
         );
       } else if (expected.check === 'passkey') {

@@ -2,8 +2,8 @@
 //
 // A passkey is made here in software, as a phone would hold it. An account
 // contract is deployed for it and opens an account on the reference Berth.
-// Money reaches that account at its drop address, the way a withdrawal from
-// an exchange would. The passkey then agrees to a subscription, the shop
+// Money reaches that account at its drop address by a plain payment.
+// The passkey then agrees to a subscription, the shop
 // charges under it, a charge above the limit is refused, and the passkey
 // cancels and takes the rest out. A stranger's passkey is refused on the way.
 //
@@ -11,7 +11,7 @@
 //
 // OUT=<file> writes what happened, for `berth verify`. PASSKEY_WASM_HASH
 // skips the upload when the account code is on the network already.
-import { createHash, generateKeyPairSync, randomBytes, sign as ecdsaSign } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { Keypair, Operation, TransactionBuilder, rpc } from '@stellar/stellar-sdk';
 import {
@@ -24,12 +24,11 @@ import {
   fundWithFriendbot,
   nativeToken,
   passkeyOf,
-  passkeyPublicKeyFromSpki,
-  passkeySignatureFromDer,
   payToAddress,
   toUnits,
   tokenBalance,
 } from '@berth/sdk';
+import { softwarePasskey } from './software-passkey.mjs';
 
 const at = (path) => new URL(`../${path}`, import.meta.url);
 const contract =
@@ -65,36 +64,6 @@ const refused = async (name, run, wanted) => {
     check(name, wanted.test(text), text.slice(0, 140));
   }
 };
-
-/** A passkey as an authenticator holds it: a P-256 key that signs what WebAuthn says it signs. */
-function softwarePasskey(origin = 'https://berth.example') {
-  const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
-  const id = randomBytes(32);
-  let counter = 0;
-  return {
-    id,
-    publicKey: passkeyPublicKeyFromSpki(publicKey.export({ type: 'spki', format: 'der' })),
-    // `flags` 0x05: a person was present and was verified; 0x01: present only, as with a bare touch.
-    sign: async (challenge, flags = 0x05) => {
-      counter += 1;
-      const authenticatorData = Buffer.concat([
-        sha256(new URL(origin).hostname),
-        Buffer.from([flags]),
-        Buffer.from([0, 0, 0, counter]),
-      ]);
-      const clientDataJSON = Buffer.from(
-        JSON.stringify({
-          type: 'webauthn.get',
-          challenge: Buffer.from(challenge).toString('base64url'),
-          origin,
-          crossOrigin: false,
-        }),
-      );
-      const der = ecdsaSign('sha256', Buffer.concat([authenticatorData, sha256(clientDataJSON)]), privateKey);
-      return { authenticatorData, clientDataJSON, signature: passkeySignatureFromDer(der) };
-    },
-  };
-}
 
 /** Puts the account code on the network and returns its hash. */
 async function upload(payer) {
@@ -175,7 +144,7 @@ const id = opened.value;
 check('The passkey opens a Berth account', typeof id === 'bigint', `account ${id}  ${opened.hash}`);
 check('Its owner is the passkey account, not a wallet', (await berth.account(id))?.owner === account);
 
-// Money arrives the way a withdrawal from an exchange does: a plain payment to the account's own address.
+// Money arrives by a plain payment to the account's own address.
 const drop = berth.dropAddress(id);
 const paid = inUsdc
   ? (await berth.as(holder).withdraw(BigInt(process.env.PAYER), token, drop, amount(30))).hash
@@ -291,7 +260,7 @@ if (process.env.OUT && !failed) {
                 'withdraw',
               )
             : {
-                what: `${said(30)} are sent to the account\u2019s drop address, as an exchange would send them`,
+                what: `${said(30)} are sent to the account\u2019s drop address by a plain payment`,
                 hash: paid,
                 does: { kind: 'pay', id: String(id), via: 'drop' },
               },

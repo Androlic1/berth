@@ -144,6 +144,8 @@ builds the site, then runs seven scripts, each of which can be run alone once th
   (`button-demo.html`), through the button to a finished subscription; a broken tag and a hostile plan name
 - `scripts/web-live.mjs`: the landing page reading the reference deployment, a payment into it with no
   sandbox, and a subscription on it that is charged once, refused a second charge and ended
+- `scripts/web-plan.mjs`: the landing page's merchant card: a plan made by the browser's key, billed, the
+  merchant's key refused three times, and the charge paused and undone by the subscriber
 
 Four pages work without the sandbox, for any Berth contract on testnet: `#/audit/<contract id>`,
 `#/pay/<W address>`, `#/subscribe/<merchant W address>?price=..&every=..` and `#/account/<W address>`. For
@@ -155,8 +157,8 @@ example http://localhost:5173/#/audit/ followed by the contract id from the READ
 ## Tests
 
 ```
-npm test             # SDK, attester, audit, biller, command line, plan links, button tag: 233 tests, no network
-cargo test           # contracts: 106 tests, about a minute
+npm test             # SDK, attester, audit, biller, command line, plan links, button tag: 235 tests, no network
+cargo test           # contracts: 126 tests, about a minute
 ```
 
 ## If something fails
@@ -176,6 +178,10 @@ cargo test           # contracts: 106 tests, about a minute
   changing either run `npm run bindings`, which rebuilds both, regenerates `packages/sdk/src/bindings.ts` and
   copies the wasm files into `packages/cli/wasm` (and the drop into `contracts/drop/wasm`, which the contract
   tests read).
+- The plan a merchant binds itself with is in `contracts/plan/src`. It imports the built Berth contract from
+  `packages/cli/wasm/berth.wasm`, and `npm run bindings` copies its own wasm there too. After changing it, upload
+  it and run it on testnet with `OUT=packages/cli/plan.json node scripts/plan.mjs`, then put the hash that run
+  prints into `apps/web/src/plan-code.ts`.
 - `npm run format` formats the TypeScript, `cargo fmt` the Rust.
 - To make a run of the demo the reference deployment: `node scripts/reference.mjs .berth/record.json`. It writes
   `packages/cli/reference.json`, the table in the README with the fee each transaction paid (read from Horizon),

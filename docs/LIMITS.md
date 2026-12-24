@@ -46,6 +46,16 @@ What Berth does not do, where it needs trust, and what was measured. The README 
   needs to be told the address. Someone else pays the network's fees for it, on the landing page the browser's
   own test key. It has been run with Chromium's virtual authenticator and with keys made in software, not yet
   with a phone's or a security key's passkey.
+- A plan (`contracts/plan`) binds a merchant to its terms and to nothing else. The merchant can close it, which
+  ends billing and takes back no charge. The time to undo cannot be longer than the period, so one charge per
+  subscriber is held at most; an earlier charge is final once the next is billed. A subscriber who undoes keeps
+  whatever was delivered for that charge, and can subscribe and undo again: how long an undo is allowed is the
+  merchant's choice, and zero is allowed. Where Berth keeps a fee, the merchant account receives less than the
+  price, so the merchant keeps a float in it and loses the fee on a charge that is undone; without the float the
+  plan bills nobody. A pause moves the next charge and does not stretch what was paid for. The plan has no
+  upgrade and no admin, so its terms other than the price cannot change: a merchant who wants others makes a new
+  plan, and subscribers agree to it anew. The plan's code was written for this submission and has its own tests
+  and a run on testnet; it has not been reviewed by anyone else, and it is not deployed on mainnet.
 - A contract pays for the lifetime of its code. Berth extends it by itself, to 30 days whenever less than 15
   are left, inside an ordinary call; at testnet's price on 22 December that extension would have cost about
   12,900 XLM, more than one transaction can pay, and every call would have failed from then on. Anyone can

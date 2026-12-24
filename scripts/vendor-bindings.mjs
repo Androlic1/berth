@@ -27,3 +27,7 @@ for (const to of ['contracts/drop/wasm/berth_drop.wasm', 'packages/cli/wasm/bert
 // The account a passkey signs for; the page and the checker name it by this copy's hash.
 copyFileSync('target/wasm32v1-none/release/berth_passkey.wasm', 'packages/cli/wasm/berth_passkey.wasm');
 console.log('packages/cli/wasm/berth_passkey.wasm updated');
+
+// The plan a merchant binds itself with; the checker names it by this copy's hash.
+copyFileSync('target/wasm32v1-none/release/berth_plan.wasm', 'packages/cli/wasm/berth_plan.wasm');
+console.log('packages/cli/wasm/berth_plan.wasm updated');

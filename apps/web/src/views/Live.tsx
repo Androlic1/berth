@@ -4,6 +4,16 @@ import {
   Berth,
   BerthError,
   FeeTooHighError,
+  FixedPlanError,
+  TransactionFailedError,
+  WrongSignerError,
+  billFixedPlan,
+  deployFixedPlan,
+  fixedPlanDue,
+  fixedPlanTerms,
+  pauseFixedPlan,
+  payOutFixedPlan,
+  undoFixedPlanBill,
   depositAddress,
   OutcomeUnknownError,
   callAsPasskey,
@@ -18,6 +28,7 @@ import {
   tokenBalance,
 } from '@berth/sdk';
 import { PASSKEY_ACCOUNT_CODE } from '../passkey-code';
+import { PLAN_CODE } from '../plan-code';
 import { REFERENCE_CONTRACT } from '../reference';
 import { SHARED_DEMO } from '../shared-demo';
 import { SHARED_USDC } from '../shared-usdc';
@@ -323,7 +334,8 @@ function showStablecoin(next: Partial<Payment>): void {
   for (const tell of watchers) tell();
 }
 
-const anyBusy = () => payment.busy || subscribing.busy || sharing.busy || stablecoin.busy || passkeying.busy;
+const anyBusy = () =>
+  payment.busy || subscribing.busy || sharing.busy || stablecoin.busy || passkeying.busy || planning.busy;
 
 /**
  * A charge in a stablecoin on the live contract: the demo shop takes 0.01
@@ -515,7 +527,7 @@ const PASSKEY_PLAN = [
   'A passkey made on this device; its key never leaves it',
   'An account contract that only this passkey can sign for',
   'A Berth account owned by the passkey: the device asks you to approve',
-  '5 XLM sent to the account’s own address, as an exchange would send them',
+  '5 XLM sent to the account’s own address by a plain payment',
   'The passkey agrees: the demo shop may take at most 2 XLM a minute',
   'The demo shop charges 1 XLM with its own key; the device is not asked',
 ];
@@ -825,6 +837,229 @@ const SHARED_PLAN = [
 ];
 
 /** The run on the shared accounts; kept outside the component like the payment. */
+const MERCHANT_PLAN = [
+  'A plan is made with you as its merchant: 1 XLM every ten minutes, written in a contract',
+  'A subscriber with a key of their own agrees to at most 3 XLM every ten minutes',
+  'The plan bills 1 XLM; the transaction asks for nobody’s signature',
+  'You, the merchant, try to charge 2 XLM more with your own key',
+  'You try to bill a second time in the same ten minutes',
+  'You try to take the 1 XLM out while it can still be undone',
+];
+const SUBSCRIBER_PLAN = [
+  'The subscriber pauses for five minutes: nothing can be billed until then',
+  'The subscriber undoes the charge instead, with their own key',
+  'The subscription is over; you take out only what was yours',
+];
+const PLAN_PRICE = toUnits('1');
+/** What the merchant puts in so that a charge can be given back whole though Berth kept its fee. */
+const PLAN_FLOAT = toUnits('0.1');
+/** Being the merchant of a plan; kept outside the component like the payment. */
+interface PlanRun extends Payment {
+  /** The plan, its subscriber and the subscription, once the first run is through. */
+  standing?: { plan: string; account: bigint; subscriber: string; payer: bigint; number: number };
+  /** The subscriber undid the charge: the whole way is done. */
+  left?: boolean;
+}
+let planning: PlanRun = { steps: null, busy: false, problem: null };
+function showPlanning(next: Partial<PlanRun>): void {
+  planning = { ...planning, ...next };
+  for (const tell of watchers) tell();
+}
+/** What a step shows when the plan, or Berth, refused what the merchant tried. */
+function refusedByPlan(error: unknown, why: string): Partial<Step> {
+  if (error instanceof FixedPlanError) return { detail: `refused by the plan (${error.reason}): ${why}` };
+  if (error instanceof WrongSignerError) {
+    return { detail: `refused before it was sent: ${why}` };
+  }
+  if (error instanceof TransactionFailedError) {
+    return { detail: `sent, and refused by the ledger: ${why}`, hash: error.hash };
+  }
+  throw error;
+}
+
+/**
+ * The visitor as the merchant of a plan they cannot break: the test key of
+ * this browser makes a plan, a subscriber with another key agrees to a
+ * limit, the plan bills its price, and then the merchant's own key is used
+ * for everything a merchant might try beyond the plan.
+ */
+async function runPlan(): Promise<void> {
+  if (anyBusy()) return;
+  showPlanning({ standing: undefined, left: false });
+  await inSteps(MERCHANT_PLAN, showPlanning, async (run) => {
+    await fundedVisitor();
+    const merchant = Keypair.fromSecret(loadVisitor()!.secret);
+    const subscriber = Keypair.random();
+    const read = new Berth({ contractId: REFERENCE_CONTRACT, network: NETWORK });
+    const asMerchant = read.as(merchant);
+    const asSubscriber = new Berth({
+      contractId: REFERENCE_CONTRACT,
+      network: NETWORK,
+      signer: subscriber,
+      maxFee: MOST_FEE,
+    });
+    let plan = '';
+    let account = 0n;
+    let payer = 0n;
+    let number = 0;
+    await run(0, async () => {
+      const made = await deployFixedPlan({
+        network: NETWORK,
+        payer: merchant,
+        wasmHash: PLAN_CODE,
+        salt: crypto.getRandomValues(new Uint8Array(32)),
+        berth: REFERENCE_CONTRACT,
+        token: XLM,
+        merchant: merchant.publicKey(),
+        price: PLAN_PRICE,
+        periodSeconds: 600,
+        undoSeconds: 600,
+        noticeSeconds: 600,
+        maxPauseSeconds: 600,
+      });
+      plan = made.plan;
+      account = (await fixedPlanTerms(NETWORK, plan)).account;
+      const owner = (await read.account(account))?.owner;
+      if (owner !== plan) throw new Error('the merchant account is not owned by the plan');
+      // Berth keeps its fee from a charge; this lets the plan give the whole price back.
+      await asMerchant.deposit(account, XLM, PLAN_FLOAT);
+      return {
+        detail: `plan ${short(plan)} opened merchant account ${account} for itself: its owner is the plan, not your key. You put 0.1 XLM of your own in`,
+        hash: made.hash,
+      };
+    });
+    await run(1, async () => {
+      await fundWithFriendbot(NETWORK, subscriber.publicKey());
+      payer = (await asSubscriber.openAccount()).value;
+      await asSubscriber.deposit(payer, XLM, toUnits('5'));
+      const agreed = await asSubscriber.subscribe({
+        payer,
+        merchant: account,
+        token: XLM,
+        limit: toUnits('3'),
+        periodSeconds: 600,
+      });
+      number = agreed.value;
+      return {
+        detail: `account ${payer} holds 5 XLM and signed subscription ${payer}/${number} for the plan’s account`,
+        hash: agreed.hash,
+      };
+    });
+    await run(2, async () => {
+      const billed = await billFixedPlan({
+        network: NETWORK,
+        plan,
+        payer: merchant,
+        subscriber: payer,
+        number,
+      });
+      return {
+        detail: `${money(billed.amount, XLM)} moved from account ${payer} to the plan’s account; your key only paid the fee`,
+        hash: billed.hash,
+      };
+    });
+    await run(3, async () => {
+      try {
+        await asMerchant.charge(payer, number, toUnits('2'));
+      } catch (error) {
+        return refusedByPlan(
+          error,
+          'the subscriber’s limit would allow 2 XLM more, but only the plan can charge and it charges its price',
+        );
+      }
+      throw new Error('the merchant’s own charge went through');
+    });
+    await run(4, async () => {
+      try {
+        await billFixedPlan({ network: NETWORK, plan, payer: merchant, subscriber: payer, number });
+      } catch (error) {
+        return refusedByPlan(error, 'one charge a period, whoever asks');
+      }
+      throw new Error('a second bill in the same period went through');
+    });
+    await run(5, async () => {
+      try {
+        await payOutFixedPlan({
+          network: NETWORK,
+          plan,
+          payer: merchant,
+          merchant,
+          to: merchant.publicKey(),
+          amount: PLAN_PRICE,
+        });
+      } catch (error) {
+        return refusedByPlan(error, 'for ten minutes the subscriber can take it back, so it stays');
+      }
+      throw new Error('the charge left while it could still be undone');
+    });
+    showPlanning({ standing: { plan, account, subscriber: subscriber.secret(), payer, number } });
+  });
+}
+
+/** The subscriber's side of the same plan: a pause, then the charge taken back whole. */
+async function endPlan(): Promise<void> {
+  const standing = planning.standing;
+  if (anyBusy() || !standing) return;
+  await inSteps(SUBSCRIBER_PLAN, showPlanning, async (run) => {
+    const { plan, account, payer, number } = standing;
+    const merchant = Keypair.fromSecret(loadVisitor()!.secret);
+    const subscriber = Keypair.fromSecret(standing.subscriber);
+    const read = new Berth({ contractId: REFERENCE_CONTRACT, network: NETWORK });
+    await run(0, async () => {
+      const until = Math.floor(Date.now() / 1000) + 300;
+      const paused = await pauseFixedPlan({
+        network: NETWORK,
+        plan,
+        payer: subscriber,
+        subscriber: payer,
+        number,
+        until,
+        signer: subscriber,
+      });
+      const due = await fixedPlanDue(NETWORK, plan, payer, number);
+      if (due < until) throw new Error('the pause did not move the next charge');
+      return {
+        detail: `the plan will bill nothing before ${new Date(due * 1000).toLocaleTimeString()}; the merchant has no say in it`,
+        hash: paused.hash,
+      };
+    });
+    await run(1, async () => {
+      const undone = await undoFixedPlanBill({
+        network: NETWORK,
+        plan,
+        payer: subscriber,
+        subscriber: payer,
+        number,
+        signer: subscriber,
+      });
+      const balance = await read.balance(payer, XLM);
+      if (balance !== toUnits('5')) throw new Error('the charge did not come back whole');
+      return {
+        detail: `${money(undone.amount, XLM)} came back: account ${payer} holds 5 XLM again, all of it, though Berth kept a fee from the charge`,
+        hash: undone.hash,
+      };
+    });
+    await run(2, async () => {
+      const active = (await read.subscription(payer, number))?.active;
+      if (active !== false) throw new Error('the subscription still stands');
+      const left = await read.balance(account, XLM);
+      const out = await payOutFixedPlan({
+        network: NETWORK,
+        plan,
+        payer: merchant,
+        merchant,
+        to: merchant.publicKey(),
+        amount: left,
+      });
+      return {
+        detail: `subscription ${payer}/${number} is ended; ${money(left, XLM)} of your own 0.1 XLM left the plan’s account for your key. The rest paid Berth’s fee on the charge you gave back`,
+        hash: out.hash,
+      };
+    });
+    showPlanning({ standing: undefined, left: true });
+  });
+}
+
 let sharing: Payment = { steps: null, busy: false, problem: null };
 function showSharing(next: Partial<Payment>): void {
   sharing = { ...sharing, ...next };
@@ -1123,6 +1358,7 @@ export function Live() {
   const [share, setShare] = useState(sharing);
   const [usdc, setUsdc] = useState(stablecoin);
   const [pk, setPk] = useState(passkeying);
+  const [plan, setPlan] = useState(planning);
   const [cost, setCost] = useState(openingCosts);
   const [wanted, setWanted] = useState(false);
   const [mine, setMine] = useState<{ id: bigint; balance: bigint } | null>(null);
@@ -1168,6 +1404,7 @@ export function Live() {
       setShare(sharing);
       setUsdc(stablecoin);
       setPk(passkeying);
+      setPlan(planning);
       setCost(openingCosts);
       if (payment.credited) {
         // Shown once: a later read of the ledger is newer than this.
@@ -1299,7 +1536,7 @@ export function Live() {
           <button
             type="button"
             className="btn btn-primary"
-            disabled={busy || sub.busy || share.busy || usdc.busy || pk.busy}
+            disabled={busy || sub.busy || share.busy || usdc.busy || pk.busy || plan.busy}
             aria-busy={busy}
             data-testid="live-pay"
             onClick={() => void pay()}
@@ -1410,7 +1647,7 @@ export function Live() {
             <button
               type="button"
               className="btn btn-primary"
-              disabled={busy || sub.busy || share.busy || usdc.busy || pk.busy}
+              disabled={busy || sub.busy || share.busy || usdc.busy || pk.busy || plan.busy}
               aria-busy={share.busy}
               data-testid="live-shared"
               onClick={() => void runShared()}
@@ -1449,7 +1686,7 @@ export function Live() {
             <button
               type="button"
               className="btn btn-primary"
-              disabled={busy || sub.busy || share.busy || usdc.busy || pk.busy}
+              disabled={busy || sub.busy || share.busy || usdc.busy || pk.busy || plan.busy}
               aria-busy={usdc.busy}
               data-testid="live-usdc"
               onClick={() => void runStablecoin()}
@@ -1460,6 +1697,75 @@ export function Live() {
           </div>
         </article>
       )}
+      <article className="live-card live-try live-subscribe live-shared" data-live-plan>
+        <header>
+          <span className="eyebrow">Be the merchant</span>
+          <Chip tone="info">about a minute</Chip>
+        </header>
+        {!plan.steps && (
+          <p>
+            A subscriber’s limit says how much a merchant can take. A plan says what the merchant will take,
+            and here the merchant cannot break it. You are the merchant: the test key of this browser makes a
+            plan of 1 XLM every ten minutes, in a contract that opens the merchant account for itself. A
+            subscriber agrees to at most 3 XLM every ten minutes and is billed 1 XLM. Then your own key tries
+            what a merchant might: to charge more, to charge twice, and to take the money out while the
+            subscriber can still undo the charge.
+          </p>
+        )}
+        {plan.steps && <StepList steps={plan.steps} />}
+        {plan.standing && !plan.busy && !plan.problem && (
+          <p>
+            Three refusals, and none of them came from the subscriber’s limit: 3 XLM every ten minutes would
+            have allowed more. They came from the plan, which is the only owner the merchant account ever had.
+            Now take the other side.
+          </p>
+        )}
+        {plan.left && !plan.busy && (
+          <p>
+            The subscriber paused and then took the last charge back in full, with no one’s leave. The
+            merchant lost nothing but the fee on a charge it did not keep. Each line above links to its
+            transaction.
+          </p>
+        )}
+        {plan.problem === ELSEWHERE ? (
+          <p className="error">{plan.problem}</p>
+        ) : (
+          plan.problem && (
+            <p className="error">That did not go through: {plan.problem} Press the button to start again.</p>
+          )
+        )}
+        <div className="hero-cta">
+          {plan.standing && !plan.problem ? (
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={busy || sub.busy || share.busy || usdc.busy || pk.busy || plan.busy}
+              aria-busy={plan.busy}
+              data-testid="live-plan-end"
+              onClick={() => void endPlan()}
+            >
+              {plan.busy && <span className="spinner" aria-hidden />}
+              Now be the subscriber: pause, then undo the charge
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={busy || sub.busy || share.busy || usdc.busy || pk.busy || plan.busy}
+              aria-busy={plan.busy}
+              data-testid="live-plan"
+              onClick={() => void runPlan()}
+            >
+              {plan.busy && <span className="spinner" aria-hidden />}
+              {plan.problem && plan.problem !== ELSEWHERE
+                ? 'Start again'
+                : plan.left
+                  ? 'Be the merchant once more'
+                  : 'Be the merchant and try to overcharge'}
+            </button>
+          )}
+        </div>
+      </article>
       {SHARED_DEMO.contract === REFERENCE_CONTRACT && (
         <article className="live-card live-try live-subscribe live-shared" data-live-passkey>
           <header>
@@ -1470,10 +1776,10 @@ export function Live() {
             <p>
               A subscriber who has no wallet and no seed phrase. Your device makes a passkey, and a small
               contract that holds its public key becomes the owner of a new account on the live contract.
-              Money reaches the account at its own address, as a withdrawal from an exchange would. The
-              passkey then agrees that the demo shop takes at most 2 XLM a minute, and the shop charges 1 XLM.
-              The device asks you three times: to make the passkey, to open the account and to agree to the
-              limit. The test key of this browser pays the network’s fees and can decide nothing.
+              Money reaches the account at its own address by a plain payment. The passkey then agrees that
+              the demo shop takes at most 2 XLM a minute, and the shop charges 1 XLM. The device asks you
+              three times: to make the passkey, to open the account and to agree to the limit. The test key of
+              this browser pays the network’s fees and can decide nothing.
             </p>
           )}
           {pk.steps && <StepList steps={pk.steps} />}
@@ -1497,7 +1803,7 @@ export function Live() {
               <button
                 type="button"
                 className="btn btn-primary"
-                disabled={busy || sub.busy || share.busy || usdc.busy || pk.busy}
+                disabled={busy || sub.busy || share.busy || usdc.busy || pk.busy || plan.busy}
                 aria-busy={pk.busy}
                 data-testid="live-passkey-end"
                 onClick={() => void endPasskey()}
@@ -1509,7 +1815,7 @@ export function Live() {
               <button
                 type="button"
                 className="btn btn-primary"
-                disabled={busy || sub.busy || share.busy || usdc.busy || pk.busy}
+                disabled={busy || sub.busy || share.busy || usdc.busy || pk.busy || plan.busy}
                 aria-busy={pk.busy}
                 data-testid="live-passkey"
                 onClick={() => void (pk.standing ? endPasskey() : runPasskey())}
