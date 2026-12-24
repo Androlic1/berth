@@ -3,4 +3,4 @@
  * to the test network by scripts/passkey.mjs. An account made from it lets
  * one passkey, and nothing else, sign as the owner of a Berth account.
  */
-export const PASSKEY_ACCOUNT_CODE = '0e426d4e76f846c701f251ef065098307661886c46a81781c1c22ad66e725ad9';
+export const PASSKEY_ACCOUNT_CODE = 'a124b7b465c9e8e85278f837484614cded5ee1a06dc07fad64d473a18d1d7188';

@@ -19,6 +19,7 @@ use soroban_sdk::{
 
 const KEY: Symbol = symbol_short!("key");
 const VERIFIED: Symbol = symbol_short!("verified");
+const SITE: Symbol = symbol_short!("site");
 
 /// A conservative ledger count for one day (5 second ledgers).
 const DAY: u32 = 17_280;
@@ -48,6 +49,8 @@ pub enum Error {
     NobodyPresent = 2,
     /// This account asks for a fingerprint, a face or a PIN, and the authenticator does not say it checked one.
     NotVerified = 3,
+    /// The signature was made for another site than the one this account was made on.
+    WrongSite = 4,
 }
 
 #[contract]
@@ -61,10 +64,20 @@ impl PasskeyAccount {
     /// checked who the person is (a fingerprint, a face or a PIN), so that a
     /// phone or a security key in somebody else's hands signs nothing. An
     /// authenticator that cannot check that needs an account made without it.
-    /// Neither can be changed afterwards.
-    pub fn __constructor(env: Env, key: BytesN<65>, verified: bool) {
+    ///
+    /// `site` is the SHA-256 of the site's name the passkey was made on (its
+    /// relying party id), which the authenticator puts first in everything it
+    /// signs. Every signature must carry it.
+    /// None of the three can be changed afterwards.
+    pub fn __constructor(env: Env, key: BytesN<65>, verified: bool, site: BytesN<32>) {
         env.storage().instance().set(&KEY, &key);
+        env.storage().instance().set(&SITE, &site);
         env.storage().instance().set(&VERIFIED, &verified);
+    }
+
+    /// The hash of the site's name every signature must carry.
+    pub fn site(env: Env) -> BytesN<32> {
+        env.storage().instance().get(&SITE).unwrap()
     }
 
     /// Whether every signature must say that the person was verified.
@@ -132,6 +145,12 @@ impl CustomAccountInterface for PasskeyAccount {
             return Err(Error::WrongChallenge);
         }
         // Byte 32 of the authenticator's data holds its flags; bit 0 says a person was present.
+        // The first 32 bytes of the authenticator's data are the hash of the site it signed for.
+        let site: BytesN<32> = env.storage().instance().get(&SITE).unwrap();
+        let data = &signature.authenticator_data;
+        if data.len() < 37 || data.slice(0..32) != Bytes::from_array(&env, &site.to_array()) {
+            return Err(Error::WrongSite);
+        }
         // Bit 2 says the authenticator verified who that person is.
         let flags = match signature.authenticator_data.get(32) {
             Some(flags) if flags & 1 == 1 => flags,

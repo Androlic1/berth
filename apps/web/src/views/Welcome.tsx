@@ -16,7 +16,7 @@ const FEATURES = [
     text: 'Every id also has a contract address of its own. A transfer to it is credited by the contract itself, exactly as much as arrived, with no attester at all.',
   },
   {
-    mark: '2/3',
+    mark: 'k/n',
     title: 'Several attesters must agree',
     text: 'A deposit to a W address is credited only when enough independent attesters report the same event. One that lies gets nowhere, and the contract never credits more than it holds.',
   },
@@ -276,7 +276,20 @@ export function Welcome(props: { steps: SetupStep[] | null; error: string | null
       </section>
 
       <footer className="landing-foot">
-        Open source, Apache-2.0. Runs on Stellar testnet. Built for Stellar Hacks: Full Orbit.
+        Open source, Apache-2.0:{' '}
+        <a className="link" href="https://github.com/Androlic1/berth" target="_blank" rel="noreferrer">
+          the code
+        </a>
+        . Runs on Stellar testnet, and the same contract is{' '}
+        <a
+          className="link"
+          href="https://stellar.expert/explorer/public/contract/CD7FV6KL2WPISAR75NSZS3RJZSD7OHL7TYARSBGOJE4G6ZNHT7RU2D7P"
+          target="_blank"
+          rel="noreferrer"
+        >
+          on mainnet
+        </a>
+        . Built for Stellar Hacks: Full Orbit.
       </footer>
     </div>
   );

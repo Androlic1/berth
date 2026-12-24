@@ -19,6 +19,9 @@ struct Setup {
     passkey: SigningKey,
 }
 
+/// The hash of the site's name the test passkey was made on.
+const SITE: [u8; 32] = [3u8; 32];
+
 fn setup() -> Setup {
     setup_with(false)
 }
@@ -28,7 +31,10 @@ fn setup_with(verified: bool) -> Setup {
     let passkey = SigningKey::from_slice(&[7u8; 32]).unwrap();
     let public = passkey.verifying_key().to_encoded_point(false);
     let key = BytesN::<65>::from_array(&env, public.as_bytes().try_into().unwrap());
-    let account = env.register(PasskeyAccount, (key, verified));
+    let account = env.register(
+        PasskeyAccount,
+        (key, verified, BytesN::<32>::from_array(&env, &SITE)),
+    );
     Setup {
         env,
         account,
@@ -45,6 +51,7 @@ fn signed(
     json: Option<String>,
 ) -> Signature {
     let mut authenticator_data = [0u8; 37];
+    authenticator_data[..32].copy_from_slice(&SITE);
     authenticator_data[32] = flags;
     let json = json.unwrap_or_else(|| {
         format!(
@@ -135,6 +142,35 @@ fn changed_authenticator_data_is_refused() {
     data[36] = 1;
     signature.authenticator_data = Bytes::from_slice(&s.env, &data);
     assert!(check(&s, &payload, signature).is_err());
+}
+
+#[test]
+fn a_signature_made_for_another_site_is_refused() {
+    let s = setup();
+    let payload = [10u8; 32];
+    // The passkey's own signature, over data that names another site.
+    let mut data = [0u8; 37];
+    data[..32].copy_from_slice(&[4u8; 32]);
+    data[32] = 0x05;
+    let good = signed(&s, &s.passkey, &payload, 0x05, None);
+    let mut message = data.to_vec();
+    let mut json = [0u8; 512];
+    let len = good.client_data_json.len() as usize;
+    good.client_data_json.copy_into_slice(&mut json[..len]);
+    message.extend_from_slice(&Sha256::digest(&json[..len]));
+    let signature: P256Signature = s.passkey.sign(&message);
+    let signature = signature.normalize_s().unwrap_or(signature);
+    let elsewhere = Signature {
+        authenticator_data: Bytes::from_slice(&s.env, &data),
+        client_data_json: good.client_data_json.clone(),
+        signature: BytesN::from_array(&s.env, &signature.to_bytes().into()),
+    };
+    assert_eq!(check(&s, &payload, elsewhere), Err(Ok(Error::WrongSite)));
+    assert_eq!(check(&s, &payload, good), Ok(()));
+    assert_eq!(
+        PasskeyAccountClient::new(&s.env, &s.account).site(),
+        BytesN::from_array(&s.env, &SITE)
+    );
 }
 
 #[test]

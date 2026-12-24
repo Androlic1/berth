@@ -175,11 +175,13 @@ export async function deployPasskeyAccount(options: {
   publicKey: Uint8Array;
   /** Have the account refuse a signature made without a fingerprint, a face or a PIN. For a passkey whose device checks one. */
   verified?: boolean;
+  /** SHA-256 of the name of the site the passkey was made on (its relying party id): the account takes signatures made for that site only. */
+  site: Uint8Array;
   salt: Uint8Array;
 }): Promise<{ account: string; hash?: string }> {
   const { network, payer } = options;
-  if (options.publicKey.length !== 65 || options.salt.length !== 32)
-    throw new Error('a passkey account needs a 65-byte key and a 32-byte salt');
+  if (options.publicKey.length !== 65 || options.salt.length !== 32 || options.site.length !== 32)
+    throw new Error('a passkey account needs a 65-byte key, a 32-byte salt and the 32-byte hash of its site');
   const account = contractCreatedBy(network, payer.publicKey(), Buffer.from(options.salt).toString('hex'));
   try {
     await rpcServer(network).getContractData(account, xdr.ScVal.scvLedgerKeyContractInstance());
@@ -195,6 +197,7 @@ export async function deployPasskeyAccount(options: {
       constructorArgs: [
         xdr.ScVal.scvBytes(Buffer.from(options.publicKey)),
         xdr.ScVal.scvBool(options.verified === true),
+        xdr.ScVal.scvBytes(Buffer.from(options.site)),
       ],
     }),
   );

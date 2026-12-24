@@ -38,7 +38,8 @@ What Berth does not do, where it needs trust, and what was measured. The README 
 - A passkey account (`contracts/passkey`) authorizes whatever its passkey signed. The device's prompt names the
   site and not the call, so the person relies on the page to ask for the call it shows; a passkey answers only
   the site it was made on. The contract checks that a person was present and, for an account made as verified,
-  that the device verified who they are; it does not check which site asked or the device's signature counter.
+  that the device verified who they are, and that the signature was made for the site the account was made on; it
+  does not check the device's signature counter.
   An account made for a device that cannot verify a person accepts a bare touch. Its key cannot be changed and there is no recovery: a passkey kept in a synced
   keychain survives a lost device, one kept on a single device does not. The address of the account depends on
   the key that deployed it, so the page keeps it in the browser; another browser with the same synced passkey
@@ -119,7 +120,7 @@ What Berth does not do, where it needs trust, and what was measured. The README 
   payment (`berth pay`, the payment page) is not marked: two identical payments from one account in the same
   moment are one transaction and the money moves once. A key per program is still the better setup.
 - Wallets on the payment page. The page builds the transaction and the wallet only signs it, so what a wallet
-  can pay depends on what it can read. Tried on testnet on 19 December 2026:
+  can pay depends on what it can read. Tried on testnet between 19 and 21 December 2026:
   - Varial 5.54.0 (the browser extension) pays a `W...` address, tried on 21 December 2026: transaction
     `ab5b71b9572abbc4c5de99ceeb26c209f7bddff3a255e693903a0024d33060ee`. A request declined in the wallet, a
     wallet window closed without an answer, a reload while the payment was on its way and a wallet set to the
@@ -225,9 +226,10 @@ What Berth does not do, where it needs trust, and what was measured. The README 
   An invoice that lives for an hour pays for the same weeks of storage as one that is kept. A shorter first
   lifetime for invoices would make them cheaper and is not done: an entry that outlives its paid time is
   archived, and the audit and the receipts read invoices long after they are paid. Mainnet's rates are its
-  own; nothing here was measured there. The price of storage itself moves: the network raises it steeply once it
+  own; what the run on mainnet paid is in the README's mainnet table. The price of storage itself moves: the network raises it steeply once it
   holds more contract data than its target. Testnet passed its target of 7 GB on 22 December 2026, and the
-  same account opening then cost 5.48 XLM where it had cost 0.18 the evening before; the fees in the README are
+  same account opening then cost 5.48 XLM where it had cost 0.18 the evening before, and rose through that day
+  to 25, 49 and 60 XLM, the figures other paragraphs here give for midday and later; the fees in the README are
   from before that. A merchant who opens accounts for customers carries that risk on any network, and the
   contract does nothing to soften it: it always pays for the full 30 to 60 days at once.
 - The guardian key. It guards two things: replacing the code, and replacing or removing itself. Pausing,

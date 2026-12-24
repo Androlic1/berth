@@ -581,6 +581,10 @@ async function runPasskey(): Promise<void> {
         wasmHash: PASSKEY_ACCOUNT_CODE,
         publicKey: fromHex(kept.key),
         verified: kept.verified === true,
+        // A passkey signs for the site it was made on; the account takes no signature made for another.
+        site: new Uint8Array(
+          await crypto.subtle.digest('SHA-256', new TextEncoder().encode(location.hostname)),
+        ),
         salt: new Uint8Array(digest),
       });
       savePasskey({ ...loadPasskey()!, account: made.account });

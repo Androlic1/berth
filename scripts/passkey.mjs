@@ -136,6 +136,7 @@ const made = await deployPasskeyAccount({
   payer: fees,
   wasmHash,
   publicKey: passkey.publicKey,
+  site: sha256('berth.example'),
   verified: true,
   salt: sha256(passkey.id),
 });
@@ -156,6 +157,7 @@ const again = await deployPasskeyAccount({
   payer: fees,
   wasmHash,
   publicKey: passkey.publicKey,
+  site: sha256('berth.example'),
   salt: sha256(passkey.id),
 });
 check(
