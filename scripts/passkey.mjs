@@ -74,11 +74,12 @@ function softwarePasskey(origin = 'https://berth.example') {
   return {
     id,
     publicKey: passkeyPublicKeyFromSpki(publicKey.export({ type: 'spki', format: 'der' })),
-    sign: async (challenge) => {
+    // `flags` 0x05: a person was present and was verified; 0x01: present only, as with a bare touch.
+    sign: async (challenge, flags = 0x05) => {
       counter += 1;
       const authenticatorData = Buffer.concat([
         sha256(new URL(origin).hostname),
-        Buffer.from([0x05]), // a person was present and was verified
+        Buffer.from([flags]),
         Buffer.from([0, 0, 0, counter]),
       ]);
       const clientDataJSON = Buffer.from(
@@ -135,11 +136,17 @@ const made = await deployPasskeyAccount({
   payer: fees,
   wasmHash,
   publicKey: passkey.publicKey,
+  verified: true,
   salt: sha256(passkey.id),
 });
 const account = made.account;
 console.log(`passkey account ${account}  ${made.hash}`);
-const held = await passkeyOf(network, account);
+// A node can take a moment to show an account that was made a second ago.
+let held = await passkeyOf(network, account);
+for (let tries = 0; !held && tries < 5; tries += 1) {
+  await new Promise((resolve) => setTimeout(resolve, 2000));
+  held = await passkeyOf(network, account);
+}
 check(
   'The account contract holds the passkey’s public key',
   !!held && Buffer.from(held).equals(Buffer.from(passkey.publicKey)),
@@ -210,6 +217,14 @@ const stranger = softwarePasskey();
 await refused(
   'A stranger’s passkey cannot take the money out',
   () => as({ call: 'withdraw', id, token, to: home, amount: amount(1) }, stranger.sign),
+  /Auth/,
+);
+await refused(
+  'The owner’s own passkey, touched but with no fingerprint or PIN, is refused: this account asks for one',
+  () =>
+    as({ call: 'withdraw', id, token, to: home, amount: amount(1) }, (challenge) =>
+      passkey.sign(challenge, 0x01),
+    ),
   /Auth/,
 );
 await refused(

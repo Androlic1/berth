@@ -20,11 +20,15 @@ struct Setup {
 }
 
 fn setup() -> Setup {
+    setup_with(false)
+}
+
+fn setup_with(verified: bool) -> Setup {
     let env = Env::default();
     let passkey = SigningKey::from_slice(&[7u8; 32]).unwrap();
     let public = passkey.verifying_key().to_encoded_point(false);
     let key = BytesN::<65>::from_array(&env, public.as_bytes().try_into().unwrap());
-    let account = env.register(PasskeyAccount, (key,));
+    let account = env.register(PasskeyAccount, (key, verified));
     Setup {
         env,
         account,
@@ -131,6 +135,34 @@ fn changed_authenticator_data_is_refused() {
     data[36] = 1;
     signature.authenticator_data = Bytes::from_slice(&s.env, &data);
     assert!(check(&s, &payload, signature).is_err());
+}
+
+#[test]
+fn an_account_that_asks_for_verification_refuses_a_bare_touch() {
+    let s = setup_with(true);
+    let payload = [8u8; 32];
+    // Present, not verified: a security key that was only touched.
+    assert_eq!(
+        check(&s, &payload, signed(&s, &s.passkey, &payload, 0x01, None)),
+        Err(Ok(Error::NotVerified))
+    );
+    // Present and verified: a fingerprint, a face or a PIN.
+    assert_eq!(
+        check(&s, &payload, signed(&s, &s.passkey, &payload, 0x05, None)),
+        Ok(())
+    );
+    assert!(PasskeyAccountClient::new(&s.env, &s.account).verified());
+}
+
+#[test]
+fn an_account_that_does_not_ask_accepts_a_touch() {
+    let s = setup();
+    let payload = [9u8; 32];
+    assert_eq!(
+        check(&s, &payload, signed(&s, &s.passkey, &payload, 0x01, None)),
+        Ok(())
+    );
+    assert!(!PasskeyAccountClient::new(&s.env, &s.account).verified());
 }
 
 #[test]

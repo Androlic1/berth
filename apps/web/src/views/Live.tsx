@@ -381,6 +381,8 @@ interface Passkey {
   credential: string;
   /** The passkey's public key, hex. */
   key: string;
+  /** Whether the device checked a fingerprint, a face or a PIN when it made the passkey; the account then asks for that every time. */
+  verified?: boolean;
   /** The account contract made for it. */
   account?: string;
   /** The Berth account it owns, as text. */
@@ -411,6 +413,7 @@ function loadPasskey(): Passkey | undefined {
           contract: found.contract,
           credential: found.credential,
           key: found.key,
+          verified: found.verified === true,
           account:
             typeof found.account === 'string' && /^C[A-Z2-7]{55}$/.test(found.account)
               ? found.account
@@ -446,7 +449,7 @@ const passkeysHere = () =>
   typeof navigator.credentials?.create === 'function';
 
 /** Asks the device for a new passkey with a P-256 key and returns its id and public key. */
-async function makePasskey(): Promise<{ credential: string; key: string }> {
+async function makePasskey(): Promise<{ credential: string; key: string; verified: boolean }> {
   const made = (await navigator.credentials.create({
     publicKey: {
       challenge: crypto.getRandomValues(new Uint8Array(32)),
@@ -464,20 +467,25 @@ async function makePasskey(): Promise<{ credential: string; key: string }> {
   })) as PublicKeyCredential | null;
   const spki = (made?.response as AuthenticatorAttestationResponse | undefined)?.getPublicKey?.();
   if (!made || !spki) throw new Error('the device made no passkey with a P-256 key');
+  // Byte 32 of the authenticator's data holds its flags; bit 2 says it verified who the person is.
+  const data = new Uint8Array(
+    (made.response as AuthenticatorAttestationResponse).getAuthenticatorData?.() ?? [],
+  );
   return {
     credential: toBase64Url(new Uint8Array(made.rawId)),
     key: toHex(passkeyPublicKeyFromSpki(new Uint8Array(spki))),
+    verified: ((data[32] ?? 0) & 4) === 4,
   };
 }
 
 /** Signing with the passkey: the device asks the person, and signs the 32 bytes as its challenge. */
-function signWithPasskey(credential: string): PasskeySign {
+function signWithPasskey(credential: string, verified: boolean): PasskeySign {
   return async (challenge) => {
     const got = (await navigator.credentials.get({
       publicKey: {
         challenge: challenge as BufferSource,
         allowCredentials: [{ type: 'public-key', id: fromBase64Url(credential) }],
-        userVerification: 'preferred',
+        userVerification: verified ? 'required' : 'discouraged',
       },
     })) as PublicKeyCredential | null;
     if (!got) throw new Error('the device returned no signature');
@@ -562,7 +570,7 @@ async function runPasskey(): Promise<void> {
       savePasskey({ contract: REFERENCE_CONTRACT, ...made });
       return { detail: `a P-256 key; the page holds only its public half, ${made.key.slice(2, 14)}…` };
     });
-    const sign = signWithPasskey(loadPasskey()!.credential);
+    const sign = signWithPasskey(loadPasskey()!.credential, loadPasskey()!.verified === true);
     await run(1, async () => {
       const kept = loadPasskey()!;
       if (kept.account) return { detail: `${short(kept.account)}, made before` };
@@ -572,6 +580,7 @@ async function runPasskey(): Promise<void> {
         payer: fees,
         wasmHash: PASSKEY_ACCOUNT_CODE,
         publicKey: fromHex(kept.key),
+        verified: kept.verified === true,
         salt: new Uint8Array(digest),
       });
       savePasskey({ ...loadPasskey()!, account: made.account });
@@ -677,7 +686,7 @@ async function endPasskey(): Promise<void> {
         contractId: REFERENCE_CONTRACT,
         payer: fees,
         account: kept.account!,
-        sign: signWithPasskey(kept.credential),
+        sign: signWithPasskey(kept.credential, kept.verified === true),
         call,
       }).catch(passkeyProblem);
     await run(0, async () => {

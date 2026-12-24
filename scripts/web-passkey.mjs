@@ -142,6 +142,12 @@ try {
     (await plain.locator('.step-done').count()) === 6,
     'a security key with no fingerprint reader gets through the six steps as well',
   );
+  const keptPlain = await second.evaluate(() => JSON.parse(localStorage.getItem('berth.passkey.v1')));
+  const keptVerified = await page.evaluate(() => JSON.parse(localStorage.getItem('berth.passkey.v1')));
+  check(
+    keptVerified.verified === true && keptPlain.verified === false,
+    'the account asks for a fingerprint where the device checked one, and for a touch where it cannot',
+  );
   await other.close();
 
   check(errors.length === 0, `no errors on the page${errors.length ? `: ${errors[0]}` : ''}`);

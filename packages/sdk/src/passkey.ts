@@ -173,6 +173,8 @@ export async function deployPasskeyAccount(options: {
   payer: Keypair;
   wasmHash: string;
   publicKey: Uint8Array;
+  /** Have the account refuse a signature made without a fingerprint, a face or a PIN. For a passkey whose device checks one. */
+  verified?: boolean;
   salt: Uint8Array;
 }): Promise<{ account: string; hash?: string }> {
   const { network, payer } = options;
@@ -190,7 +192,10 @@ export async function deployPasskeyAccount(options: {
       address: Address.fromString(payer.publicKey()),
       wasmHash: Buffer.from(options.wasmHash, 'hex'),
       salt: Buffer.from(options.salt),
-      constructorArgs: [xdr.ScVal.scvBytes(Buffer.from(options.publicKey))],
+      constructorArgs: [
+        xdr.ScVal.scvBytes(Buffer.from(options.publicKey)),
+        xdr.ScVal.scvBool(options.verified === true),
+      ],
     }),
   );
   return { account, hash };

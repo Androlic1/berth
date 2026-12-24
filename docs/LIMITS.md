@@ -37,8 +37,9 @@ What Berth does not do, where it needs trust, and what was measured. The README 
   not an independent merchant.
 - A passkey account (`contracts/passkey`) authorizes whatever its passkey signed. The device's prompt names the
   site and not the call, so the person relies on the page to ask for the call it shows; a passkey answers only
-  the site it was made on. The contract checks that a person was present, not which site asked and not the
-  device's signature counter. Its key cannot be changed and there is no recovery: a passkey kept in a synced
+  the site it was made on. The contract checks that a person was present and, for an account made as verified,
+  that the device verified who they are; it does not check which site asked or the device's signature counter.
+  An account made for a device that cannot verify a person accepts a bare touch. Its key cannot be changed and there is no recovery: a passkey kept in a synced
   keychain survives a lost device, one kept on a single device does not. The address of the account depends on
   the key that deployed it, so the page keeps it in the browser; another browser with the same synced passkey
   needs to be told the address. Someone else pays the network's fees for it, on the landing page the browser's

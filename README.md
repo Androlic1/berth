@@ -2,7 +2,7 @@
 
 Subscriptions on Stellar that a customer cannot be overcharged on, and can take without owning a wallet.
 
-- **One signed limit.** The customer signs "at most this much per period" once. The merchant then charges with its own key, and the contract refuses a charge above the limit or twice in a period. No allowance is handed over and the biller keeps no database.
+- **One signed limit.** The customer signs "at most this much per period" once. The merchant then charges with its own key, and the contract refuses a charge above the limit or twice in a period. A subscription hands over no token allowance, and the biller keeps no database.
 - **No wallet needed.** A passkey, the fingerprint or face that signs in to websites, owns the customer's account through a small contract that checks its signature on chain. Money arrives by a plain withdrawal from an exchange.
 - **Payments credited by nobody.** Every customer and invoice has a drop address. Whatever is sent there the contract credits by measuring what the token moved: no server, no attester, nothing to forge.
 - **Books anyone can check.** One read-only command, or a web page, sets every balance against the ledger with no key. A daily job runs it against the deployments on testnet and mainnet.
@@ -24,7 +24,7 @@ page pay into the deployed contract and take a subscription through it, with key
 | Working product | The live site on testnet; an invoice, a drop payment and a subscription in Circle's test USDC; an account opened, subscribed, cancelled and emptied by a passkey; the same code on mainnet with an invoice, a drop payment, a subscription and a charge in real XLM; one read-only command that confirms both                        | [Try it](#try-it), [On mainnet](#on-mainnet), [What is finished](#what-is-finished-and-how-to-confirm-it)         |
 | Innovation      | Drop addresses: a payment the contract credits by itself, with no attester and no server. A subscriber with no wallet: a passkey owns the account and money arrives from an exchange. A signed spending limit the contract enforces, so a subscription needs no allowance and no merchant database. An audit anyone runs with no key | [What is new here](#what-exists-already-and-what-is-new-here)                                                     |
 | Market fit      | Who has the problem, what they do today, and what each step costs on the network, measured                                                                                                                                                                                                                                           | [Who it is for](#who-it-is-for), [docs/COSTS.md](docs/COSTS.md)                                                   |
-| Code quality    | 103 contract tests with a randomised solvency invariant, 233 tests of the SDK and services, a load test and a billing race test against testnet, CI, a threat table with the test for each row, known limits written down                                                                                                            | [Tests](#tests), [docs/THREATS.md](docs/THREATS.md), [docs/LIMITS.md](docs/LIMITS.md), [SECURITY.md](SECURITY.md) |
+| Code quality    | 105 contract tests with a randomised solvency invariant, 233 tests of the SDK and services, a load test and a billing race test against testnet, CI, a threat table with the test for each row, known limits written down                                                                                                            | [Tests](#tests), [docs/THREATS.md](docs/THREATS.md), [docs/LIMITS.md](docs/LIMITS.md), [SECURITY.md](SECURITY.md) |
 
 ## What exists already, and what is new here
 
@@ -338,22 +338,24 @@ A customer who has no Stellar wallet can still subscribe. Their phone or compute
 
 Money reaches the account at its drop address, the way a withdrawal from an exchange does. So the whole path needs no wallet: buy on an exchange, withdraw to the address, approve the limit with a fingerprint. The key that pays the network's fee is the merchant's or anyone's; it can decide nothing about the account.
 
-This run on testnet used a passkey made in software, the same way a device makes one:
+The account can be made to ask for more than a touch: created as verified, it refuses any signature that does not say the device checked a fingerprint, a face or a PIN, so a phone or a security key in somebody else's hands signs nothing. The live page makes such an account whenever the device checked one while making the passkey.
+
+This run on testnet used a passkey made in software, the same way a device makes one, on a verified account; in it the owner's own passkey, touched but not verified, is refused:
 
 | Step                                                                          | Transaction                                                                                                                |
 | ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| An account contract is made for a passkey                                     | [`9f0f7449…`](https://stellar.expert/explorer/testnet/tx/9f0f74498aca652a78a41ee672b8152340106a62c2a061152f8d945afb64c1e9) |
-| The passkey opens an account; a key that is not its own pays the fee          | [`f8d1c36c…`](https://stellar.expert/explorer/testnet/tx/f8d1c36c5b7bbc51cc398ec1ac053339dcd6f64493768bbbfd35bf7c7954f21a) |
-| 30 XLM are sent to the account’s drop address, as an exchange would send them | [`e8c79cd4…`](https://stellar.expert/explorer/testnet/tx/e8c79cd4c66c748d205edd7cb22d7a9a61e8e38a7e9d91a50a558661c11286cf) |
-| They are collected                                                            | [`fc5c0a61…`](https://stellar.expert/explorer/testnet/tx/fc5c0a617f3ae955dc2ed003b025d09669fa56a066d29347401c1d417bc5d4d9) |
-| The passkey agrees to at most 10 XLM an hour                                  | [`ccd2852e…`](https://stellar.expert/explorer/testnet/tx/ccd2852e7e50c75c94329db50cab8eb04b7c517dd34c0fef896a65139cd4cd21) |
-| The shop charges 4 XLM under it                                               | [`74d6c015…`](https://stellar.expert/explorer/testnet/tx/74d6c01575f82dd2205f832160b36770b535be55ac03e7db9141503e1bacf467) |
-| The passkey cancels                                                           | [`5bce16ae…`](https://stellar.expert/explorer/testnet/tx/5bce16ae691c9798227dcfe56fa4fdb7d6004182fc1f3d36c552e530d1787868) |
-| The passkey takes the remaining 26 XLM out                                    | [`23aab618…`](https://stellar.expert/explorer/testnet/tx/23aab61815faf3252ecb55aa95b70916f98b3b8943b394fcb5ff07a216b007b8) |
+| An account contract is made for a passkey                                     | [`54fb1b49…`](https://stellar.expert/explorer/testnet/tx/54fb1b49520e287782ea2bd257d9c70fa2a7f7be880c8f53cc131c37b9a6a201) |
+| The passkey opens an account; a key that is not its own pays the fee          | [`8ffbd2eb…`](https://stellar.expert/explorer/testnet/tx/8ffbd2eb314ac3b0d494922bedbc8ca169da692a5ce20acd9977b905ea5071a1) |
+| 30 XLM are sent to the account’s drop address, as an exchange would send them | [`d1d839aa…`](https://stellar.expert/explorer/testnet/tx/d1d839aa7b28e52e1610ab2a9255274e486554c5649276add31e8790174c901f) |
+| They are collected                                                            | [`bfcb3f2c…`](https://stellar.expert/explorer/testnet/tx/bfcb3f2c0d8cfe35bde3e6ab133032bc94d5e0bd7faa8c0efcfc1a38ad60833c) |
+| The passkey agrees to at most 10 XLM an hour                                  | [`9e61b237…`](https://stellar.expert/explorer/testnet/tx/9e61b2374ceec57a06004eb4fdb570164e9fd778c2e76ab9637203506454c662) |
+| The shop charges 4 XLM under it                                               | [`9f20f4e2…`](https://stellar.expert/explorer/testnet/tx/9f20f4e2f33f813cdc8fff5180cda0532d531b277b2090d820541c41b1751cda) |
+| The passkey cancels                                                           | [`e836302d…`](https://stellar.expert/explorer/testnet/tx/e836302d957ade87dd1c3ece2d1bf28c98d375986703b00303d46364ead453d8) |
+| The passkey takes the remaining 26 XLM out                                    | [`e3eddc7e…`](https://stellar.expert/explorer/testnet/tx/e3eddc7ece025ba7e12107bfb8d21f7482196eb33b9e63b139b2cd0110ba49d9) |
 
-Account 259 is owned by `CDCJPI2PB5XSOTBFEUVVXWMO3PUBNWKCM3OHLNL2JA5AGDP4LAYKP7WZ`, which is that contract and not a wallet. `npm run verify:passkey` reads all of this from the network: that each transaction did what the table says, that the owner runs the passkey account code in this repository, and that it holds a P-256 key. `node scripts/passkey.mjs` runs the whole flow again on testnet with a new passkey, and also shows a stranger's passkey and a signature for another call refused. In a browser, the fourth card on the first page does it with a passkey of your own device; `node scripts/web-passkey.mjs` drives that card with Chromium's virtual authenticator.
+Account 277 is owned by `CC3D5M2Y6QWFNDR6WRVWPHQVNEJNZQVUS2CVVC3CPIVCWQAFELQNX2BC`, which is that contract and not a wallet. `npm run verify:passkey` reads all of this from the network: that each transaction did what the table says, that the owner runs the passkey account code in this repository, and that it holds a P-256 key. `node scripts/passkey.mjs` runs the whole flow again on testnet with a new passkey, and also shows a stranger's passkey and a signature for another call refused. In a browser, the fourth card on the first page does it with a passkey of your own device; `node scripts/web-passkey.mjs` drives that card with Chromium's virtual authenticator.
 
-The same run was repeated in Circle's test USDC, which is what a customer coming from an exchange would hold: account 269 is owned by the passkey account `CAJXVO74TBGO47YKEOFZCGMSVGKMNA3CZWYEKJ5V27PP4ZWCTWBTLRNV`, received 3 USDC at its drop address, agreed to at most 1 USDC an hour, was [charged 0.4 USDC](https://stellar.expert/explorer/testnet/tx/1adbdcfaa19d9d0b7d61b8c3d904eaa47ca8bbf72e1be2348cc7f8ddd656e897) by the shop's key alone, and [took the remaining 2.6 USDC out](https://stellar.expert/explorer/testnet/tx/6b2340e793b774f8ba7e5eb7f5e5798ca10a1167f04cedef60833da3a42b5569). That record is [`packages/cli/passkey-usdc.json`](packages/cli/passkey-usdc.json), and `npm run judge` checks it with the rest.
+The same run was repeated in Circle's test USDC, which is what a customer coming from an exchange would hold: account 275 is owned by the passkey account `CARFL7XJ42J3SP6O74QSGL7GKCNBACOKKD2YCB2PO72B466KOF2GG6WD`, received 3 USDC at its drop address, agreed to at most 1 USDC an hour, was [charged 0.4 USDC](https://stellar.expert/explorer/testnet/tx/d692b5cd65ea3f0e7acbf674ace9d9526a3502da37cb633c18c71f922723846c) by the shop's key alone, and [took the remaining 2.6 USDC out](https://stellar.expert/explorer/testnet/tx/c206f02821c00926892140c5738667fae85d0767a9651e22bf3a0cb741a7c88e). That record is [`packages/cli/passkey-usdc.json`](packages/cli/passkey-usdc.json), and `npm run judge` checks it with the rest.
 
 The device's prompt does not show what is being signed, as a wallet's does: the page tells the passkey what to sign. The limits of that are in [docs/LIMITS.md](docs/LIMITS.md).
 
@@ -364,7 +366,7 @@ The device's prompt does not show what is being signed, as a wallet's does: the 
 ## Tests
 
 ```
-cargo test          103 contract tests: 92 of Berth, including a randomised solvency invariant, and 11 of the passkey account
+cargo test          105 contract tests: 92 of Berth, including a randomised solvency invariant, and 13 of the passkey account
 npm test            233 tests of the SDK, the attester, the audit, the notifier, the biller, the command line, plan links and the button's tag
 npm run demo        the whole flow against testnet
 npm run verify      what this README says about the reference deployment, against the network
