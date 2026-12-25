@@ -3,12 +3,14 @@
 // and the subscribe page behind it, on which the sandbox's customer key
 // signs in place of a wallet. Then what a broken tag and a hostile plan name
 // turn into. Setup is in web-lib.mjs. About two minutes.
-import { openSite } from './web-lib.mjs';
+import { openSite, openTry } from './web-lib.mjs';
 
 const { url, context, page, errors, watch, shot, check, text, finish } = await openSite();
 const button = (name) => page.getByRole('button', { name });
 try {
   await page.goto(url);
+  // The sandbox is one of the things under “Try more” on the first page.
+  await openTry(page, 'sandbox');
   await button('Start the sandbox').click();
   await button('Create invoice').waitFor({ timeout: 180_000 });
   await page

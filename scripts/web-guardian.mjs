@@ -2,7 +2,7 @@
 // with the operator key alone refused, upgrade with both signatures, run a
 // recovery through its delay, remove the key and set it again.
 // Setup is in web-lib.mjs. About three minutes.
-import { openSite } from './web-lib.mjs';
+import { openSite, openTry } from './web-lib.mjs';
 
 const { url, page, errors, shot, check, text, finish } = await openSite();
 const button = (name) => page.getByRole('button', { name });
@@ -28,6 +28,8 @@ const shown = (locator, timeout = 30_000) =>
 
 try {
   await page.goto(url);
+  // The sandbox is one of the things under “Try more” on the first page.
+  await openTry(page, 'sandbox');
   await button('Start the sandbox').click();
   await button('Create invoice').waitFor({ timeout: 240_000 });
   await tab('Settings');

@@ -3,7 +3,7 @@
 // period and a reload. Every period must be charged once.
 // Setup is in web-lib.mjs. About five minutes, two of them waiting for the
 // next period.
-import { openSite } from './web-lib.mjs';
+import { openSite, openTry } from './web-lib.mjs';
 
 const { url, page, errors, shot, check, finish } = await openSite();
 const button = (name) => page.getByRole('button', { name });
@@ -11,6 +11,8 @@ const row = () => page.locator('.billing-rows li').first();
 const total = async () => (await page.locator('.sub .facts').first().innerText()).replace(/\s+/g, ' ');
 try {
   await page.goto(url);
+  // The sandbox is one of the things under “Try more” on the first page.
+  await openTry(page, 'sandbox');
   await button('Start the sandbox').click();
   await button('Create invoice').waitFor({ timeout: 180_000 });
   await page

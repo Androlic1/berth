@@ -5,13 +5,16 @@
 // web-lib.mjs. About three minutes.
 import { readFileSync } from 'node:fs';
 import { depositAddress } from '@berth/sdk';
-import { openSite } from './web-lib.mjs';
+import { openSite, openTry } from './web-lib.mjs';
 
 const { url, page, errors, shot, check, text, finish } = await openSite();
 
 try {
   await page.goto(url);
   const card = page.locator('[data-live-plan]');
+  await page.locator('[data-try-toggle="plan"]').waitFor({ timeout: 60_000 });
+  check(!(await card.isVisible()), 'the merchant card is closed until it is asked for');
+  await openTry(page, 'plan');
   await card.waitFor({ timeout: 60_000 });
   check(/You are the merchant/.test(await text(card)), 'the card says who the visitor is');
   await page.getByTestId('live-plan').click();

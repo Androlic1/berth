@@ -4,7 +4,7 @@ Every way to run Berth, what is finished with the command that shows it, and the
 
 ## Try it
 
-With nothing installed: open <https://androlic1.github.io/berth/> and press the first button, **Subscribe, be charged, cancel, get the rest back**, then open **My subscriptions**.
+With nothing installed: open <https://androlic1.github.io/berth/> and press its one button, **Subscribe, be charged, cancel, get the rest back**, then open **My subscriptions**. Everything else on the page is under **Try more**, closed until opened.
 
 From a copy of this repository there are three ways, from the quickest. None needs a key, an account or a
 secret: every demo makes its own keys and funds them from the testnet faucet.
@@ -50,18 +50,20 @@ npm run web
 ```
 
 Open the address it prints (http://localhost:5173). The first page reads the reference deployment the moment it
-opens: how many accounts it has, what it holds and what it owes. It is the same page as the live site. Its
-cards, from the top:
+opens: how many accounts it has, what it holds and what it owes. It is the same page as the live site. One
+card is open, the first below; the others are listed under **Try more**, each with a title, one sentence and how
+long it takes, and open when pressed. From the top:
 
 - **One subscription, start to refund, about 50 seconds on a first visit and 15 after.** The test key of the browser subscribes to a plan
   that stands on testnet (2 XLM every ten minutes), is billed once by a transaction nobody signs for, a second
   charge in the same period is refused by the plan, and the key cancels: the share of the period not used comes
-  back in that transaction, and the card shows the plan's own record. The first button of the page starts it.
+  back in that transaction, and the card shows the plan's own record. Its button is the one button of the page.
   **My subscriptions** (`#/mine`) then lists what that key, or a connected wallet, is subscribed to across
   merchants, with what cancelling now would return, each plan's record, the budget of the wallet and what is
-  used of it, a button to cancel each and **Stop all**. A visitor with nothing yet gets one subscription made
-  with one press.
-  ![My subscriptions: a plan with what cancelling now would return and its record, two subscriptions paid from the wallet, and the wallet's budget with what is used](img/mine.webp)
+  used of it, a button to cancel each and **Stop all**. A visitor with nothing yet sees one button, **Try it
+  with a test wallet**, which makes one subscription; connecting a wallet of one's own is the smaller choice
+  under it.
+  ![My subscriptions: a plan with what cancelling now would return and its record, a subscription paid from the wallet, the wallet's budget with what is used, and Stop all](img/mine.webp)
 
 - **Charge a subscription, in USDC, 15 seconds.** A standing subscription in Circle's test USDC is charged
   0.01 with the demo shop's key and no signature of the payer, a charge above the limit of a minute is refused
@@ -77,30 +79,30 @@ cards, from the top:
   gives it an allowance. The shop charges 2 XLM, which leave the wallet in that transaction while the account's
   balance in the contract stays at 0. A second charge, above the limit, is refused and the wallet does not
   change.
-- **Pay into it yourself, then subscribe, under a minute.** One button makes a test key in the browser, opens
+- **Open an account of your own, pay in, subscribe, under a minute.** One button makes a test key in the browser, opens
   an account of your own on the reference deployment and pays 5 test XLM into it through a drop address: the
   faucet funds the key, then three transactions follow, each with a link to the explorer, no wallet and no
-  sandbox. The next card runs a subscription on that same contract: your account agrees to pay a shop (a second
+  sandbox. A second card under it runs a subscription on that same contract: your account agrees to pay a shop (a second
   test key of the browser) at most 1 XLM a day, the shop charges 1 XLM with no signature of yours, tries to
   take a second XLM the same day and is refused by the contract, and you end it. The account's public page and
   the public audit of the contract then show all of it.
 - **With no wallet, about a minute.** A passkey of this device, or a software one the page makes, owns a new
   account, subscribes, is charged, cancels and takes the money out.
 
-  ![The first page after a payment and a subscription: the payment and the subscription on the live contract, each step with its transaction](img/live.webp)
+  ![The card of an account of your own, opened under Try more, after a payment and a subscription: each step with its transaction](img/live.webp)
 
   When testnet's price for storage is high, opening an account there costs tens or hundreds of XLM (see
-  [What it costs](COSTS.md)); the page shows the price before you press. For that case it offers a
-  run on **shared demo accounts** that opens nothing: your test key pays 5 XLM into a demo account every
+  [What it costs](COSTS.md)); the page shows the price under the first card before you press. For that case
+  **Use the shared demo accounts**, which then opens by itself, is a run that opens nothing: your test key pays 5 XLM into a demo account every
   visitor shares, and a demo shop charges a standing subscription once and is refused a second time. The same
   contract, real transactions, a fraction of a cent each.
 
-- **Buy something in the demo shop.** Three products, a button, and about half a minute while the page makes
+- **Buy from the demo shop.** Three products, a button, and about half a minute while the page makes
   its own keys and deploys its own copy of the contract. Every order is an exact invoice with an address of its
   own; "Pay from the demo wallet" sends a plain transfer to the order's drop address and the contract credits it
   with no attester; the page hands over the download when the ledger says the order is paid. The same order can
   be paid from Varial, xBull or Albedo, or by scanning a QR code.
-- **Start the sandbox** and play merchant, customer, partner, attester and operator. A list of things to try is
+- **Run every role in a sandbox**: press **Start the sandbox** there and play merchant, customer, partner, attester and operator. A list of things to try is
   on the right. Under Subscriptions the merchant sets a plan and runs the biller, and the panel gives the link a
   customer with a wallet of their own would open, and the script tag that puts a subscribe button for the plan on
   any other site, with a sample shop page that carries it.

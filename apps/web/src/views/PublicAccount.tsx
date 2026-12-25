@@ -391,11 +391,10 @@ function Owned({ address, contractId, id }: { address: string; contractId: strin
           </div>
         </dl>
         <p className="hint">
-          Money comes in through the account’s own address:{' '}
           <a className="link" href={`#/pay/${address}`}>
-            add money from any wallet ↗
-          </a>
-          . Only the owner’s wallet can take it out or agree to a subscription.
+            Add money from any wallet ↗
+          </a>{' '}
+          Only the owner’s wallet can take it out or agree to a subscription.
         </p>
 
         <h2 className="pub-h2">Subscriptions</h2>
@@ -441,11 +440,11 @@ function Owned({ address, contractId, id }: { address: string; contractId: strin
                 {active && row.plan && (
                   <div className="account-plan" data-plan={row.plan.plan}>
                     <p className="hint">
-                      This merchant is bound by a plan, a contract that owns its account: it bills{' '}
+                      This merchant is bound by a plan: it bills{' '}
                       <b>
                         {show(row.plan.terms.price)} every {periodText(row.plan.terms.periodSeconds)}
                       </b>{' '}
-                      and nothing else, and its own key cannot charge.
+                      and nothing else.
                       {row.plan.terms.nextFrom
                         ? ` From ${when(BigInt(row.plan.terms.nextFrom))} the price is ${show(row.plan.terms.nextPrice ?? 0n)}.`
                         : ''}
@@ -455,7 +454,7 @@ function Owned({ address, contractId, id }: { address: string; contractId: strin
                       {row.plan.undoUntil
                         ? ` You can take it back in full until ${when(BigInt(row.plan.undoUntil))}.`
                         : row.plan.refund > 0n
-                          ? ` If you cancel now, about ${show(row.plan.refund)} of it comes back to this account: the share that pays for time you have not used. It grows smaller as the period passes.`
+                          ? ` If you cancel now, about ${show(row.plan.refund)} comes back to this account, for the time you have not used.`
                           : ''}
                       {row.plan.bill.pausedUntil * 1000 > Date.now()
                         ? ` Billing is paused until ${when(BigInt(row.plan.bill.pausedUntil))}.`

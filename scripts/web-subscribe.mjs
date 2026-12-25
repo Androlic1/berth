@@ -4,13 +4,15 @@
 // money out, ending the subscription, links that do not work and a phone
 // screen. Setup is in web-lib.mjs. About six minutes.
 import { TESTNET, depositAddress, invoiceId, nativeToken } from '@berth/sdk';
-import { STORE, openSite } from './web-lib.mjs';
+import { STORE, openSite, openTry } from './web-lib.mjs';
 
 const { url, context, page, errors, watch, shot, check, text, finish } = await openSite();
 const button = (name) => page.getByRole('button', { name });
 let sub;
 try {
   await page.goto(url);
+  // The sandbox is one of the things under “Try more” on the first page.
+  await openTry(page, 'sandbox');
   await button('Start the sandbox').click();
   await button('Create invoice').waitFor({ timeout: 180_000 });
   await page

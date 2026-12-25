@@ -183,8 +183,8 @@ export function SignerPick(props: {
         )}
       </div>
       <p className="hint">
-        Choosing a wallet only asks it for an address. Nothing is signed until you press a button below, and
-        the wallet shows every call before it signs.
+        Choosing a wallet only shares its address. Nothing is signed until you press a button, and the wallet
+        shows every call first.
       </p>
       {problem && <p className="error">{problem}</p>}
     </div>

@@ -16,7 +16,7 @@ import {
   toUnits,
 } from '@berth/sdk';
 import { readFileSync } from 'node:fs';
-import { STORE, openSite } from './web-lib.mjs';
+import { STORE, openSite, openTry } from './web-lib.mjs';
 
 const { url, context, page, errors, watch, shot, check, text, finish } = await openSite();
 const network = TESTNET;
@@ -26,6 +26,8 @@ const planCode = /PLAN_CODE = '([0-9a-f]{64})'/.exec(
 )[1];
 try {
   await page.goto(url);
+  // The sandbox is one of the things under “Try more” on the first page.
+  await openTry(page, 'sandbox');
   await page.getByRole('button', { name: 'Start the sandbox' }).click();
   await page.getByRole('button', { name: 'Create invoice' }).waitFor({ timeout: 180_000 });
   const contractId = await page.evaluate((key) => JSON.parse(localStorage.getItem(key)).contractId, STORE);

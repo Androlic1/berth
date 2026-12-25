@@ -96,3 +96,14 @@ export async function openSite(options = {}) {
 
   return { url, browser, context, page, errors, watch, shot, check, text, finish, server };
 }
+
+/**
+ * Opens one of the things under "Try more" on the first page, which are
+ * closed until asked for. One that is open already is left open.
+ */
+export async function openTry(page, id) {
+  const head = page.locator(`[data-try-toggle="${id}"]`);
+  await head.waitFor({ timeout: 60_000 });
+  if ((await head.getAttribute('aria-expanded')) !== 'true') await head.click();
+  await page.locator(`#try-${id}`).waitFor({ timeout: 10_000 });
+}

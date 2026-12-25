@@ -124,8 +124,9 @@ README has the two commands; both use keys the demo left in `.berth/keys`.
 npm run web
 ```
 
-Serves the app on http://localhost:5173. "Try the demo shop" opens a shop that is paid on testnet;
-"Start the sandbox" opens every role side by side. Either takes about half a minute to set up, because the page
+Serves the app on http://localhost:5173. The first page has one open card and a list, "Try more", of others
+that open when pressed. There "Buy from the demo shop" opens a shop that is paid on testnet, and "Run every
+role in a sandbox" has the button "Start the sandbox", which opens every role side by side. Either takes about half a minute to set up, because the page
 makes its own keys and deploys its own contract.
 
 To check it without a person, `npm run web:e2e` drives the pages in a browser with Playwright, which is not a

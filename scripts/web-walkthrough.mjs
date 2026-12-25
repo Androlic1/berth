@@ -2,7 +2,7 @@
 // any step does not show the expected result. Setup is in web-lib.mjs.
 //
 // Takes about seven minutes, most of it waiting for ledgers to close.
-import { STORE, openSite } from './web-lib.mjs';
+import { STORE, openSite, openTry } from './web-lib.mjs';
 
 const { url, browser, context, page, errors, server } = await openSite();
 // What the browser says about a request that failed on the way is the
@@ -27,6 +27,8 @@ const seen = (text, timeout = 120_000) => page.getByText(text).first().waitFor({
 
 try {
   await page.goto(url);
+  // The sandbox is one of the things under “Try more” on the first page.
+  await openTry(page, 'sandbox');
   await button('Start the sandbox').click();
   await button('Create invoice').waitFor({ timeout: 180_000 });
   step('sandbox deployed its own contract');

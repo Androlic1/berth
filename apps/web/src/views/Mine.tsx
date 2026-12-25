@@ -34,7 +34,18 @@ import { PURSE_CODE, REFERENCE_CONTRACT, REFERENCE_PURSE } from '../reference';
 import { NETWORK, XLM } from '../sandbox';
 import { SignerClock, SignerPick, SignerSending, type Signer } from '../signer';
 import { STORY } from '../story';
-import { Chip, TokenSelect, Tx, explain, money, parseAmount, short, tokenName, useTokenNames } from '../ui';
+import {
+  Chip,
+  How,
+  TokenSelect,
+  Tx,
+  explain,
+  money,
+  parseAmount,
+  short,
+  tokenName,
+  useTokenNames,
+} from '../ui';
 import { fundedVisitor, loadVisitor, visitorAccount } from './Live';
 import { PublicShell } from './PublicPay';
 import { when } from './PublicSubscribe';
@@ -219,6 +230,8 @@ export function Mine() {
   const [limit, setLimit] = useState('5');
   const [every, setEvery] = useState(86_400);
   const [token, setToken] = useState(XLM);
+  // Whether the visitor asked for the wallet chooser in place of the test wallet.
+  const [picking, setPicking] = useState(false);
   const owner = signer?.address;
   useTokenNames(state?.tokens ?? [XLM]);
 
@@ -366,6 +379,12 @@ export function Mine() {
       const key = Keypair.fromSecret(loadVisitor()!.secret);
       const mine = demoSigner(key);
       setSigner(mine);
+      // A test wallet that is subscribed to the demo plan already is shown as it is; nothing is sent.
+      const has = await readAll(key.publicKey());
+      if (has.rows.some((r) => r.subscription.merchant === STORY.account)) {
+        setState(has);
+        return;
+      }
       const asKey = new Berth({ contractId: REFERENCE_CONTRACT, network: NETWORK, signer: key });
       setMaking('Opening an account in the contract and paying 5 XLM into it…');
       const { id } = await visitorAccount(asKey);
@@ -412,6 +431,11 @@ export function Mine() {
   const demo = signer !== null && !signer.asks;
   const merchants = new Set(state?.rows.map((r) => r.subscription.merchant)).size;
   const budgets = state ? state.tokens.filter((t) => state.purse.budgets[t]) : [];
+  // The test wallet with nothing in it yet is offered the same one button as a visitor with no wallet.
+  const empty =
+    demo && state !== undefined && state.rows.length === 0 && budgets.length === 0 && !state.purse.stopped;
+  const start = !signer || empty || (busy === 'make' && (state?.rows.length ?? 0) === 0);
+  const hasDemoPlan = state?.rows.some((r) => r.subscription.merchant === STORY.account) === true;
 
   return (
     <PublicShell contractId={REFERENCE_CONTRACT}>
@@ -419,36 +443,57 @@ export function Mine() {
         <span className="eyebrow">Stellar testnet</span>
         <h1>My subscriptions</h1>
         <p className="lead">
-          Everything one wallet is subscribed to in the Berth contract, across merchants, read from the ledger
-          just now. There is no login and no server: the page asks the contract what the address has.
+          Everything one wallet is subscribed to, across merchants, read from the ledger. No login.
         </p>
 
-        <SignerPick
-          contractId={REFERENCE_CONTRACT}
-          signer={signer}
-          onChange={(next) => {
-            setNote(null);
-            setSigner(next);
-          }}
-          locked={busy !== null}
-        />
-        {!signer && (
-          <div className="account-sub-act">
+        {start && !picking && (
+          <div className="mine-start" data-mine-start>
             <button
               type="button"
-              className="btn btn-primary"
+              className="btn btn-primary mine-try"
               data-action="mine-make"
               disabled={busy !== null}
               aria-busy={busy === 'make'}
               onClick={() => void makeOne()}
             >
               {busy === 'make' && <span className="spinner" aria-hidden />}
-              No wallet? Make a test wallet with one subscription
+              Try it with a test wallet
             </button>
             <span className="hint">
-              Up to a minute: a test key made in this browser subscribes to a demo plan and is billed once.
+              Up to a minute: a test wallet made in this browser subscribes to a demo plan and is billed{' '}
+              {money(STORY.price, XLM)} of test money once.
             </span>
+            <button
+              type="button"
+              className="link mine-connect"
+              data-action="mine-connect"
+              disabled={busy !== null}
+              onClick={() => {
+                setNote(null);
+                setSigner(null);
+                setPicking(true);
+              }}
+            >
+              Connect your own wallet
+            </button>
           </div>
+        )}
+        {(picking || (signer && !start && (state !== undefined || !demo))) && (
+          <SignerPick
+            contractId={REFERENCE_CONTRACT}
+            signer={signer}
+            onChange={(next) => {
+              setNote(null);
+              setSigner(next);
+              setPicking(false);
+            }}
+            locked={busy !== null}
+          />
+        )}
+        {picking && !signer && (
+          <button type="button" className="link mine-connect" onClick={() => setPicking(false)}>
+            Back to the test wallet
+          </button>
         )}
 
         {note && (
@@ -464,14 +509,14 @@ export function Mine() {
             {making}
           </p>
         )}
-        {signer && !state && !making && (
+        {signer && !state && !making && !start && (
           <p className="hint">
             Reading what {short(signer.address)} has in the contract…
             {problem && ` Could not read it, trying again: ${problem}`}
           </p>
         )}
 
-        {signer && state && (
+        {signer && state && !start && (
           <>
             <p className="mine-summary" data-mine-summary>
               {state.rows.length === 0 ? (
@@ -492,26 +537,6 @@ export function Mine() {
               )}
               {state.ended > 0 && ` ${state.ended} ended earlier.`}
             </p>
-
-            {demo && !state.rows.some((r) => r.subscription.merchant === STORY.account) && (
-              <div className="account-sub-act">
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  data-action="mine-make"
-                  disabled={busy !== null}
-                  aria-busy={busy === 'make'}
-                  onClick={() => void makeOne()}
-                >
-                  {busy === 'make' && <span className="spinner" aria-hidden />}
-                  Subscribe the test wallet to the demo plan
-                </button>
-                <span className="hint">
-                  It is billed {money(STORY.price, XLM)} once. For a subscription paid straight from the
-                  wallet, run “Pay from your own wallet” on <a href="#">the first page</a>.
-                </span>
-              </div>
-            )}
 
             <ul className="account-subs mine-subs">
               {state.rows.map((row) => {
@@ -542,9 +567,9 @@ export function Mine() {
                         <dt>Merchant</dt>
                         <dd>
                           account {s.merchant.toString()}
-                          {row.plan && (
+                          {row.plan ? (
                             <>
-                              , owned by the plan contract{' '}
+                              , owned by the plan{' '}
                               <a
                                 className="mono link"
                                 href={`https://stellar.expert/explorer/testnet/contract/${row.plan.plan}`}
@@ -553,18 +578,18 @@ export function Mine() {
                               >
                                 {short(row.plan.plan, 4, 4)}
                               </a>
-                              : it bills exactly the price and its own key cannot charge
+                              : it bills exactly the price
                             </>
+                          ) : (
+                            ': inside your ceiling, what it charges is up to the merchant'
                           )}
-                          {!row.plan &&
-                            ': within your limit, how much it charges and when is up to the merchant'}
                         </dd>
                       </div>
                       <div>
                         <dt>Your ceiling</dt>
                         <dd>
-                          at most {show(s.limit, s.token)} every {periodText(Number(s.period))}, signed by
-                          you; the contract refuses anything above it
+                          at most {show(s.limit, s.token)} every {periodText(Number(s.period))}; anything
+                          above is refused
                         </dd>
                       </div>
                       <div>
@@ -595,11 +620,10 @@ export function Mine() {
                             refund > 0n ? (
                               <>
                                 <strong>{show(refund, s.token)}</strong> comes back to{' '}
-                                {row.fromWallet ? 'your wallet' : `account ${row.account}`} in the same
-                                transaction
+                                {row.fromWallet ? 'your wallet' : `account ${row.account}`} at once
                                 {whole
                                   ? `: the whole last charge, until ${when(BigInt(row.plan.bill.at + row.plan.terms.undoSeconds))}`
-                                  : ': the share of the last charge that pays for time you have not used'}
+                                  : ', for the time you have not used'}
                                 . The merchant is not asked.
                               </>
                             ) : row.plan.bill.at === 0 ? (
@@ -608,7 +632,7 @@ export function Mine() {
                               'the period you paid for has passed, so nothing comes back'
                             )
                           ) : (
-                            'nothing more can be charged. A refund of what was charged is up to the merchant, who is not bound by a plan'
+                            'nothing more can be charged; a refund is up to the merchant, who is not bound by a plan'
                           )}
                         </dd>
                       </div>
@@ -645,61 +669,69 @@ export function Mine() {
               })}
             </ul>
 
-            <h2 className="pub-h2">One budget and one switch for everything paid from this wallet</h2>
+            {demo && !hasDemoPlan && (
+              <div className="account-sub-act">
+                <button
+                  type="button"
+                  className="btn btn-plain"
+                  data-action="mine-make"
+                  disabled={busy !== null}
+                  aria-busy={busy === 'make'}
+                  onClick={() => void makeOne()}
+                >
+                  {busy === 'make' && <span className="spinner" aria-hidden />}
+                  Subscribe the test wallet to the demo plan
+                </button>
+                <span className="hint">It is billed {money(STORY.price, XLM)} of test money once.</span>
+              </div>
+            )}
+
             <div className="mine-purse" data-mine-purse>
-              {state.purse.stopped ? (
-                <p className="mine-stopped" data-mine-stopped>
-                  <Chip tone="bad">stopped</Chip> Nothing is paid from this wallet through the purse, for any
-                  merchant. The subscriptions themselves stand, and go on when you resume.
-                </p>
-              ) : (
+              <section data-mine-budgets>
+                <h2 className="pub-h2">Budget</h2>
                 <p className="hint">
-                  {state.purse.accounts.length === 0
-                    ? 'No account of this wallet is paid through the purse yet. A budget set now holds from the first charge.'
-                    : `${state.purse.accounts.length === 1 ? 'Account' : 'Accounts'} ${state.purse.accounts.join(', ')} ${state.purse.accounts.length === 1 ? 'is' : 'are'} paid from this wallet at the moment of each charge, through the purse contract ${short(REFERENCE_PURSE, 4, 4)}.`}
+                  The most that may leave this wallet for all its subscriptions together. A charge above it is
+                  refused whole.
                 </p>
-              )}
-              {budgets.map((of) => {
-                const budget = state.purse.budgets[of]!;
-                const share = budget.limit > 0n ? Number((budget.used * 100n) / budget.limit) : 100;
-                return (
-                  <div key={of} className="mine-budget" data-mine-budget={tokenName(of)}>
-                    <div className="mine-budget-line">
-                      <span>
-                        <strong>
-                          {show(budget.used, of)} of {show(budget.limit, of)}
-                        </strong>{' '}
-                        used in this {periodText(budget.periodSeconds)}, by all subscriptions together
-                      </span>
-                      <button
-                        type="button"
-                        className="link"
-                        data-action="mine-budget-clear"
-                        disabled={busy !== null}
-                        onClick={() => void clearBudget(of)}
+                {budgets.map((of) => {
+                  const budget = state.purse.budgets[of]!;
+                  const share = budget.limit > 0n ? Number((budget.used * 100n) / budget.limit) : 100;
+                  return (
+                    <div key={of} className="mine-budget" data-mine-budget={tokenName(of)}>
+                      <div className="mine-budget-line">
+                        <span>
+                          <strong>
+                            {show(budget.used, of)} of {show(budget.limit, of)}
+                          </strong>{' '}
+                          used in this {periodText(budget.periodSeconds)}, by all subscriptions together
+                        </span>
+                        <button
+                          type="button"
+                          className="link"
+                          data-action="mine-budget-clear"
+                          disabled={busy !== null}
+                          onClick={() => void clearBudget(of)}
+                        >
+                          remove
+                        </button>
+                      </div>
+                      <div
+                        className="mine-meter"
+                        role="meter"
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-valuenow={Math.min(100, share)}
+                        aria-label={`Share of the budget in ${tokenName(of)} that is used`}
                       >
-                        remove
-                      </button>
+                        <i style={{ width: `${Math.min(100, share)}%` }} />
+                      </div>
+                      <span className="hint">
+                        A new period begins {when(BigInt(budget.from + budget.periodSeconds))}.
+                      </span>
                     </div>
-                    <div
-                      className="mine-meter"
-                      role="meter"
-                      aria-valuemin={0}
-                      aria-valuemax={100}
-                      aria-valuenow={Math.min(100, share)}
-                      aria-label={`Share of the budget in ${tokenName(of)} that is used`}
-                    >
-                      <i style={{ width: `${Math.min(100, share)}%` }} />
-                    </div>
-                    <span className="hint">
-                      A new period begins {when(BigInt(budget.from + budget.periodSeconds))}. A charge that
-                      would go above the budget is refused whole, in the transaction of the charge.
-                    </span>
-                  </div>
-                );
-              })}
-              {signer.sendPurse && (
-                <>
+                  );
+                })}
+                {signer.sendPurse && (
                   <div className="mine-set">
                     <label>
                       At most
@@ -740,6 +772,24 @@ export function Mine() {
                       {state.purse.budgets[token] ? 'Change the budget' : 'Set the budget'}
                     </button>
                   </div>
+                )}
+              </section>
+
+              <section data-mine-switch>
+                <h2 className="pub-h2">Stop all</h2>
+                {state.purse.stopped ? (
+                  <p className="mine-stopped" data-mine-stopped>
+                    <Chip tone="bad">stopped</Chip> Nothing is paid from this wallet, for any merchant. The
+                    subscriptions themselves stand, and go on when you resume.
+                  </p>
+                ) : (
+                  <p className="hint">
+                    One transaction stops every charge paid from this wallet, for all merchants at once. A
+                    subscription paid from a balance kept in the contract is not stopped by it: cancel that
+                    one above.
+                  </p>
+                )}
+                {signer.sendPurse && (
                   <div className="account-sub-act">
                     {state.purse.stopped ? (
                       <button
@@ -766,27 +816,43 @@ export function Mine() {
                         Stop all
                       </button>
                     )}
-                    <span className="hint">
-                      One transaction, signed by the wallet, for every merchant at once. It covers what is
-                      paid from the wallet through the purse. A subscription paid from a balance kept in the
-                      contract is not stopped by it: cancel it above, or take the balance out.
-                    </span>
                   </div>
-                </>
+                )}
+              </section>
+
+              {state.tokens.some((of) => (state.purse.allowances[of] ?? 0n) > 0n) && (
+                <p className="hint" data-mine-allowance>
+                  {state.tokens
+                    .filter((of) => (state.purse.allowances[of] ?? 0n) > 0n)
+                    .map(
+                      (of) =>
+                        `The purse may take up to ${show(state.purse.allowances[of]!, of)} from this wallet`,
+                    )
+                    .join('. ')}
+                  : an ordinary token allowance, which expires and is then signed again.
+                </p>
               )}
-              <p className="hint">
-                {state.tokens
-                  .filter((of) => (state.purse.allowances[of] ?? 0n) > 0n)
-                  .map(
-                    (of) =>
-                      `The purse may take up to ${show(state.purse.allowances[of]!, of)} from this wallet`,
-                  )
-                  .join('. ')}
-                {state.tokens.some((of) => (state.purse.allowances[of] ?? 0n) > 0n) ? '. ' : ''}
-                An allowance is an ordinary token allowance: it expires (the pages here ask for 90 days) and
-                is then signed again. The budget and the switch are kept by the purse contract and can be
-                changed only by this wallet.
-              </p>
+              <How>
+                <p>
+                  A subscription marked “paid from your wallet” keeps nothing in the contract: at the moment
+                  of each charge a small contract, the purse ({short(REFERENCE_PURSE, 4, 4)}), moves the
+                  amount from the wallet, inside the limit you signed.{' '}
+                  {state.purse.accounts.length === 0
+                    ? 'No account of this wallet is paid through the purse yet; a budget set now holds from the first charge.'
+                    : `${state.purse.accounts.length === 1 ? 'Account' : 'Accounts'} ${state.purse.accounts.join(', ')} ${state.purse.accounts.length === 1 ? 'is' : 'are'} paid this way.`}
+                </p>
+                <p>
+                  The budget and the switch cover what is paid through the purse. They are kept by the purse
+                  contract, enforced in the transaction of the charge, and can be changed only by this wallet.
+                  The allowance the purse rests on is an ordinary token allowance: the pages here ask for 90
+                  days, after which it is signed again.
+                </p>
+                <p>
+                  A subscription bound by a plan is billed exactly the price, once a period; the merchant’s
+                  own key cannot charge it. Cancelling returns the share of the last charge that pays for time
+                  not used, in the same transaction.
+                </p>
+              </How>
             </div>
           </>
         )}

@@ -44,13 +44,13 @@ there and not as a service to put money in; the plan and the purse are on testne
 
 ## For judges
 
-**In under a minute, with nothing installed.** Open <https://androlic1.github.io/berth/> and press the first
+**In under a minute, with nothing installed.** Open <https://androlic1.github.io/berth/> and press its one
 button, **Subscribe, be charged, cancel, get the rest back**: the story above, each step linked to its
 transaction. Then open [My subscriptions](https://androlic1.github.io/berth/#/mine): what the wallet has across
-merchants, what cancelling now would return, the budget, and **Stop all**. Further cards charge a
-standing subscription in Circle's test USDC (15 seconds), make **you the merchant** of a plan whose own key is
-refused three times (80 seconds), charge a subscription **from your own wallet** with nothing paid in ahead (a
-minute), and subscribe with **no wallet**, only a passkey (a minute).
+merchants, what cancelling now would return, the budget, and **Stop all**. Under **Try more**, each closed
+until opened, further cards charge a standing subscription in Circle's test USDC (15 seconds), make **you the
+merchant** of a plan whose own key is refused three times (80 seconds), charge a subscription **from your own
+wallet** with nothing paid in ahead (a minute), and subscribe with **no wallet**, only a passkey (a minute).
 
 **In two minutes, from a clone.** `npm install && npm run judge`. It reads only and needs no key. It compares the
 contract code in this repository with the code deployed on testnet and on mainnet, looks up every transaction

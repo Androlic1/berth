@@ -266,6 +266,16 @@ export function Chip(props: { tone: 'ok' | 'wait' | 'bad' | 'mute' | 'info'; chi
 }
 
 /** The choice of token for an amount. */
+/** The longer explanation of a card or a control, closed until asked for. */
+export function How(props: { children: ReactNode; label?: string }) {
+  return (
+    <details className="how">
+      <summary>{props.label ?? 'How this works'}</summary>
+      <div className="how-body">{props.children}</div>
+    </details>
+  );
+}
+
 export function TokenSelect(props: {
   tokens: string[];
   value: string;

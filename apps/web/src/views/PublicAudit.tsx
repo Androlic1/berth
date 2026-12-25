@@ -84,8 +84,8 @@ export function PublicAudit({ contract }: { contract: string }) {
         <span className="eyebrow">Public audit</span>
         <h1>Check any Berth contract against the ledger</h1>
         <p className="lead">
-          This does not ask the contract whether it is honest. It reads every transfer the token recorded,
-          works out what each deposit should have become, and compares that with what the contract did.
+          Every transfer the token recorded, set against what the contract did with it. The contract is not
+          asked whether it is honest.
         </p>
         <form
           className="pub-form"

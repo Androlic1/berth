@@ -101,198 +101,185 @@ export function Welcome(props: { steps: SetupStep[] | null; error: string | null
           <strong>Berth</strong>
         </div>
         <nav>
+          <a className="link" href="#/mine">
+            My subscriptions
+          </a>
           <a className="link" href={`#/audit/${REFERENCE_CONTRACT}`}>
-            Audit a live contract
+            Audit
           </a>
         </nav>
       </header>
 
       <section className="hero">
-        <div className="hero-text">
-          <span className="badge">
-            <i aria-hidden /> Live on Stellar testnet · Protocol 30
-          </span>
-          <h1>
-            Subscriptions the merchant <em>cannot overcharge</em>, that give back the days you did not use,
-            under one budget you set.
-          </h1>
-          <p className="lead">
-            A plan is a contract that owns the merchant’s account: it bills exactly the price, once a period,
-            and when you cancel in the middle of a period it returns the unused share at once, without asking
-            the merchant. Your wallet sets one budget across everything it subscribes to and has one switch
-            that stops it all. Every plan shows its own record before you sign. Soroban contracts on Stellar,
-            with books anyone can audit.
-          </p>
-          {!steps ? (
-            <>
-              <div className="hero-cta">
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  data-action="hero-charge"
-                  onClick={() => {
-                    const card = document.querySelector('[data-live-story], [data-live-usdc]');
-                    card?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                    // The card's own button starts the charge, so one press here is enough.
-                    card?.querySelector<HTMLButtonElement>('button.btn-primary:not(:disabled)')?.click();
-                  }}
-                >
-                  Subscribe, be charged, cancel, get the rest back
-                </button>
-                <Button kind="plain" onClick={props.onStart}>
-                  Start the sandbox
-                </Button>
-                <a className="btn btn-plain" href="#/mine">
-                  My subscriptions
-                </a>
-                <a className="btn btn-plain" href="#/shop">
-                  Try the demo shop
-                </a>
-                <a className="btn btn-plain" href={`#/audit/${REFERENCE_CONTRACT}`}>
-                  See a public audit
-                </a>
-              </div>
-              <p className="note">
-                The first button takes about 50 seconds on a first visit, 15 after that, and needs nothing:
-                one subscription from start to refund, in five real transactions. The sandbox takes about half
-                a minute: the page creates seven test keys in this browser, funds them from the testnet
-                faucet, deploys its own copy of the contract and issues a test USDC of its own. You then play
-                merchant, customer, partner, attester and operator. Nothing here touches real money.
-              </p>
-              {props.error && <p className="error">Setup failed: {props.error} Try again.</p>}
-            </>
-          ) : (
-            <ol className="steps">
-              {steps.map((step) => (
-                <li key={step.title} className={`step step-${step.state}`}>
-                  <span className="step-mark" aria-hidden>
-                    {step.state === 'done' ? (
-                      '✓'
-                    ) : step.state === 'running' ? (
-                      <span className="spinner" />
-                    ) : (
-                      ''
-                    )}
-                  </span>
-                  <span>
-                    {step.title}
-                    {step.detail && <small>{step.detail}</small>}
-                  </span>
-                </li>
-              ))}
-            </ol>
-          )}
-        </div>
-
-        <div className="flow" aria-label="How a subscription is held to its terms">
-          <div className="flow-node">
-            <small>the customer signs once</small>
-            <strong>at most 5 USDC every 30 days</strong>
-          </div>
-          <div className="flow-line" aria-hidden>
-            <i />
-          </div>
-          <div className="flow-node flow-address">
-            <small>a plan owns the merchant account</small>
-            <strong>bills the price, once a period</strong>
-          </div>
-          <div className="flow-line" aria-hidden>
-            <i />
-          </div>
-          <div className="flow-node">
-            <small>the contract refuses</small>
-            <strong>more than the limit · twice · off the plan</strong>
-          </div>
-          <div className="flow-line" aria-hidden>
-            <i />
-          </div>
-          <div className="flow-node flow-end">
-            <small>the customer cancels</small>
-            <strong>
-              <span className="tick">✓</span> the unused days come back, without asking
-            </strong>
-          </div>
-        </div>
-      </section>
-
-      <h2 className="section-title">Live on testnet right now</h2>
-      <Live />
-
-      <section className="numbers" aria-label="Berth in four numbers">
-        {NUMBERS.map((n) => (
-          <div key={n.text} className="number">
-            <strong>{n.value}</strong>
-            <span>{n.text}</span>
-          </div>
-        ))}
-      </section>
-
-      <h2 className="section-title">Two ways in, for every id</h2>
-      <section className="two-ways">
-        <article className="way">
-          <small>W address · one plain transfer</small>
-          <h3>Pay like you pay a person</h3>
-          <p>
-            The token moves the money and writes the id into its event. Attesters read the ledger and report
-            it; the contract credits it when enough of them agree and it holds the money.
-          </p>
-          <code>
-            WAD3U5GPYL…BIVVU7HHWMCETMTZ<b>HAAAAAAAAAAAAG3VS</b>
-          </code>
-        </article>
-        <article className="way way-drop">
-          <small>Drop address · no attester</small>
-          <h3>Trust nobody at all</h3>
-          <p>
-            A contract address that belongs to one id. Whatever is sent there is brought in by anyone with one
-            call, and the contract credits exactly what the token moved. Nothing to forge, nobody to ask.
-          </p>
-          <code>
-            <b>C</b>BVCLHCCNZGRAG3OMVFIZSDOD3PCNKRLPH3TC5KHCXRCJ5BV7I52IDPP
-          </code>
-        </article>
-      </section>
-
-      <h2 className="section-title">Who it is for</h2>
-      <section className="who-for">
-        {PERSONAS.map((p) => (
-          <div key={p.who} className="persona">
-            <strong>{p.who}</strong>
-            <span>{p.why}</span>
-          </div>
-        ))}
-      </section>
-
-      <h2 className="section-title">How a W address is built</h2>
-      <section className="anatomy" aria-label="How a deposit address is built">
-        <div className="anatomy-row">
-          <span className="anatomy-part anatomy-contract">
-            <small>the contract, 32 bytes</small>
-            WAD3U5GPYLTIQDOIU3OGADSP2BYVNILXOJEHBIVVU7HHWMCETMTZ
-          </span>
-          <span className="anatomy-part anatomy-id">
-            <small>the id, 8 bytes</small>
-            HAAAAAAAAAAAAG3VS
-          </span>
-        </div>
-        <p>
-          Two billion accounts per contract and four billion invoices for each of them, none of which costs
-          anything until it is paid.
+        <span className="badge">
+          <i aria-hidden /> Live on Stellar testnet · Protocol 30
+        </span>
+        <h1>
+          Subscriptions the merchant <em>cannot overcharge</em>
+        </h1>
+        <p className="lead">
+          Cancel in the middle of a period and the days you did not use come back at once. One budget covers
+          everything your wallet subscribes to. See it happen below.
         </p>
       </section>
 
-      <h2 className="section-title">What is in the box</h2>
-      <section className="features">
-        {FEATURES.map((f) => (
-          <article key={f.title} className="feature">
-            <span className="feature-mark" aria-hidden>
-              {f.mark}
-            </span>
-            <h3>{f.title}</h3>
-            <p>{f.text}</p>
-          </article>
-        ))}
+      <Live
+        sandboxOpen={steps !== null}
+        sandbox={
+          <div className="live-card" data-live-sandbox>
+            {!steps ? (
+              <>
+                <p>
+                  The page makes seven test keys in this browser, deploys its own copy of the contract and
+                  issues a test USDC of its own. Nothing here touches real money.
+                </p>
+                {props.error && <p className="error">Setup failed: {props.error} Try again.</p>}
+                <div className="hero-cta">
+                  <Button kind="primary" onClick={props.onStart}>
+                    Start the sandbox
+                  </Button>
+                </div>
+              </>
+            ) : (
+              <ol className="steps">
+                {steps.map((step) => (
+                  <li key={step.title} className={`step step-${step.state}`}>
+                    <span className="step-mark" aria-hidden>
+                      {step.state === 'done' ? (
+                        '✓'
+                      ) : step.state === 'running' ? (
+                        <span className="spinner" />
+                      ) : (
+                        ''
+                      )}
+                    </span>
+                    <span>
+                      {step.title}
+                      {step.detail && <small>{step.detail}</small>}
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </div>
+        }
+      />
+
+      <section className="explain">
+        <div>
+          <h2 className="section-title">How it works</h2>
+          <div className="flow" aria-label="How a subscription is held to its terms">
+            <div className="flow-node">
+              <small>the customer signs once</small>
+              <strong>at most 5 USDC every 30 days</strong>
+            </div>
+            <div className="flow-line" aria-hidden>
+              <i />
+            </div>
+            <div className="flow-node flow-address">
+              <small>a plan owns the merchant account</small>
+              <strong>bills the price, once a period</strong>
+            </div>
+            <div className="flow-line" aria-hidden>
+              <i />
+            </div>
+            <div className="flow-node">
+              <small>the contract refuses</small>
+              <strong>more than the limit · twice · off the plan</strong>
+            </div>
+            <div className="flow-line" aria-hidden>
+              <i />
+            </div>
+            <div className="flow-node flow-end">
+              <small>the customer cancels</small>
+              <strong>
+                <span className="tick">✓</span> the unused days come back, without asking
+              </strong>
+            </div>
+          </div>
+        </div>
+        <div>
+          <h2 className="section-title">Who it is for</h2>
+          <section className="who-for">
+            {PERSONAS.map((p) => (
+              <div key={p.who} className="persona">
+                <strong>{p.who}</strong>
+                <span>{p.why}</span>
+              </div>
+            ))}
+          </section>
+        </div>
       </section>
+
+      <details className="box">
+        <summary>Everything else in the box: addresses, attesters, invoices, audit, SDK</summary>
+        <section className="numbers" aria-label="Berth in four numbers">
+          {NUMBERS.map((n) => (
+            <div key={n.text} className="number">
+              <strong>{n.value}</strong>
+              <span>{n.text}</span>
+            </div>
+          ))}
+        </section>
+
+        <h2 className="section-title">Two ways in, for every id</h2>
+        <section className="two-ways">
+          <article className="way">
+            <small>W address · one plain transfer</small>
+            <h3>Pay like you pay a person</h3>
+            <p>
+              The token moves the money and writes the id into its event. Attesters read the ledger and report
+              it; the contract credits it when enough of them agree and it holds the money.
+            </p>
+            <code>
+              WAD3U5GPYL…BIVVU7HHWMCETMTZ<b>HAAAAAAAAAAAAG3VS</b>
+            </code>
+          </article>
+          <article className="way way-drop">
+            <small>Drop address · no attester</small>
+            <h3>Trust nobody at all</h3>
+            <p>
+              A contract address that belongs to one id. Whatever is sent there is brought in by anyone with
+              one call, and the contract credits exactly what the token moved. Nothing to forge, nobody to
+              ask.
+            </p>
+            <code>
+              <b>C</b>BVCLHCCNZGRAG3OMVFIZSDOD3PCNKRLPH3TC5KHCXRCJ5BV7I52IDPP
+            </code>
+          </article>
+        </section>
+
+        <h2 className="section-title">How a W address is built</h2>
+        <section className="anatomy" aria-label="How a deposit address is built">
+          <div className="anatomy-row">
+            <span className="anatomy-part anatomy-contract">
+              <small>the contract, 32 bytes</small>
+              WAD3U5GPYLTIQDOIU3OGADSP2BYVNILXOJEHBIVVU7HHWMCETMTZ
+            </span>
+            <span className="anatomy-part anatomy-id">
+              <small>the id, 8 bytes</small>
+              HAAAAAAAAAAAAG3VS
+            </span>
+          </div>
+          <p>
+            Two billion accounts per contract and four billion invoices for each of them, none of which costs
+            anything until it is paid.
+          </p>
+        </section>
+
+        <h2 className="section-title">What is in the box</h2>
+        <section className="features">
+          {FEATURES.map((f) => (
+            <article key={f.title} className="feature">
+              <span className="feature-mark" aria-hidden>
+                {f.mark}
+              </span>
+              <h3>{f.title}</h3>
+              <p>{f.text}</p>
+            </article>
+          ))}
+        </section>
+      </details>
 
       <footer className="landing-foot">
         Open source, Apache-2.0:{' '}

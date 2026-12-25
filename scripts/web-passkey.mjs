@@ -5,7 +5,7 @@
 // checks. Setup is in web-lib.mjs. About two minutes.
 import { readFileSync } from 'node:fs';
 import { depositAddress } from '@berth/sdk';
-import { openSite } from './web-lib.mjs';
+import { openSite, openTry } from './web-lib.mjs';
 
 const { url, page, context, browser, watch, errors, shot, check, text, finish } = await openSite();
 const contract = /REFERENCE_CONTRACT = '(C[A-Z2-7]{55})'/.exec(
@@ -29,6 +29,9 @@ try {
 
   await page.goto(url);
   const card = page.locator('[data-live-passkey]');
+  await page.locator('[data-try-toggle="passkey"]').waitFor({ timeout: 60_000 });
+  check(!(await card.isVisible()), 'the passkey card is closed until it is asked for');
+  await openTry(page, 'passkey');
   await card.waitFor({ timeout: 60_000 });
   check(/no wallet and no seed phrase/.test(await text(card)), 'the card says who it is for');
   await page.getByTestId('live-passkey').click();
@@ -89,6 +92,7 @@ try {
 
   // A second run in the same browser uses the same passkey and account, and signs a new limit.
   await page.goto(url);
+  await openTry(page, 'passkey');
   await page.getByTestId('live-passkey').click();
   await page
     .getByTestId('live-passkey-end')
@@ -133,6 +137,7 @@ try {
   });
   await second.goto(url);
   const plain = second.locator('[data-live-passkey]');
+  await openTry(second, 'passkey');
   await second.getByTestId('live-passkey').click();
   await second
     .getByTestId('live-passkey-end')

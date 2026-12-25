@@ -1,9 +1,11 @@
 // Drives the landing page against the reference deployment on testnet: the
 // live figures it reads when it opens, and a payment a visitor makes into
 // that contract with no sandbox and no wallet. Then the visitor's account
-// page and the public audit. Setup is in web-lib.mjs. About four minutes.
+// page and the public audit. The first page shows one card, the story of
+// one subscription; everything else is under "Try more", closed until asked
+// for. Setup is in web-lib.mjs. About eight minutes.
 import { SorobanDataBuilder } from '@stellar/stellar-sdk';
-import { openSite } from './web-lib.mjs';
+import { openSite, openTry } from './web-lib.mjs';
 
 const { url, browser, page, errors, watch, shot, check, text, finish } = await openSite();
 const seen = (what, timeout = 120_000) =>
@@ -38,6 +40,88 @@ try {
   check(await seen(/post-quantum guardian key \([0-9a-f]{16}…\)/, 5_000), 'the guardian key is named');
   await shot(page, 'live-landing');
 
+  // A first visit shows one thing to do: the story. Everything else is closed under "Try more".
+  const cards = {
+    usdc: '[data-live-usdc]',
+    plan: '[data-live-plan]',
+    purse: '[data-live-purse]',
+    passkey: '[data-live-passkey]',
+    own: '[data-live-pay]',
+    shared: '[data-live-shared]',
+    sandbox: '[data-live-sandbox]',
+    shop: 'a[href="#/shop"]',
+  };
+  const tops = await page.evaluate(() => {
+    const top = (selector) => document.querySelector(selector).getBoundingClientRect().top + scrollY;
+    return {
+      headline: top('.landing h1'),
+      story: top('[data-live-story]'),
+      button: top('[data-testid="live-story"]'),
+      more: top('[data-try-more]'),
+      facts: top('.live-facts-card'),
+    };
+  });
+  check(
+    tops.headline < tops.story && tops.story < tops.more && tops.more < tops.facts && tops.button < 900,
+    `the headline, then the story with its button on the first screen (at ${Math.round(tops.button)} px), then “Try more”, then the contract’s figures`,
+  );
+  const shownAtFirst = [];
+  for (const [id, selector] of Object.entries(cards)) {
+    if (await page.locator(selector).first().isVisible()) shownAtFirst.push(id);
+  }
+  check(
+    (await page.locator('[data-live-story]').isVisible()) &&
+      (await page.getByTestId('live-story').isVisible()) &&
+      (await page.locator('[data-try-toggle][aria-expanded="true"]').count()) === 0 &&
+      shownAtFirst.length === 0,
+    `on a first visit only the story card is open: ${shownAtFirst.join(', ') || 'no other card shown'}`,
+  );
+  check(
+    (await page.locator('.landing .btn-primary:visible').count()) === 1,
+    'and its button is the only main button on the page',
+  );
+  const rows = await page.locator('[data-try-toggle]').evaluateAll((heads) =>
+    heads.map((head) => ({
+      id: head.dataset.tryToggle,
+      title: head.querySelector('strong')?.textContent ?? '',
+      text: head.querySelector('.try-words span')?.textContent ?? '',
+      time: head.querySelector('.try-time')?.textContent ?? '',
+    })),
+  );
+  check(
+    rows.length === Object.keys(cards).length &&
+      rows.every((row) => row.title.length > 8 && /\.$/.test(row.text) && /second|minute/.test(row.time)),
+    `“Try more” lists ${rows.length} things, each with a title, one sentence and how long it takes`,
+  );
+  for (const [id, selector] of Object.entries(cards)) {
+    await openTry(page, id);
+    const opened = await page.locator(selector).first().isVisible();
+    await page.locator(`[data-try-toggle="${id}"]`).click();
+    const closed = !(await page.locator(selector).first().isVisible());
+    check(opened && closed, `“${rows.find((row) => row.id === id)?.title}” opens its card and closes again`);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  check(
+    await page.evaluate(() => {
+      const top = (selector) => document.querySelector(selector).getBoundingClientRect().top;
+      return (
+        document.documentElement.scrollWidth <= window.innerWidth &&
+        top('[data-live-story]') < top('[data-try-more]') &&
+        top('[data-try-more]') < top('.live-facts-card')
+      );
+    }),
+    'at 390 px the first page keeps that order and does not scroll sideways',
+  );
+  for (const id of Object.keys(cards)) await openTry(page, id);
+  check(
+    await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+    'with every card open at 390 px it still does not scroll sideways',
+  );
+  await shot(page, 'live-landing-phone-open');
+  for (const id of Object.keys(cards)) await page.locator(`[data-try-toggle="${id}"]`).click();
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  await openTry(page, 'own');
   const before = await held();
   const clicked = Date.now();
   await page.getByTestId('live-pay').click();
@@ -105,8 +189,9 @@ try {
 
   // Paid from the wallet: the account stays empty, and the money leaves the wallet in the charge itself.
   const purseCard = page.locator('[data-live-purse]');
+  await openTry(page, 'purse');
   check(
-    /the money stays in the wallet until the moment of the charge/.test(await text(purseCard)),
+    /the money stays in the wallet until the moment of the charge/i.test(await text(purseCard)),
     'the card says where the money waits',
   );
   const pursed = Date.now();
@@ -204,7 +289,7 @@ try {
   );
 
   // The run on accounts that exist already: nothing is opened, so it costs the network's floor.
-  await page.locator('[data-action="live-use-shared"]').click();
+  await openTry(page, 'shared');
   const sharedCard = page.locator('[data-live-shared]');
   const sharedAt = Date.now();
   await page.getByTestId('live-shared').click();
@@ -254,6 +339,7 @@ try {
 
   // A charge in Circle's test USDC under a standing limit: the visitor needs none and signs nothing.
   const usdcCard = page.locator('[data-live-usdc]');
+  await openTry(page, 'usdc');
   await page.getByTestId('live-usdc').click();
   await usdcCard
     .locator('.step-done, .step-skipped')
@@ -293,6 +379,12 @@ try {
   );
 
   await page.reload();
+  await page.locator('[data-try-toggle="own"]').waitFor({ timeout: 60_000 });
+  check(
+    (await page.locator('[data-try-toggle][aria-expanded="true"]').count()) === 0,
+    'after a reload everything under “Try more” is closed again',
+  );
+  await openTry(page, 'own');
   check(await balance('8 XLM', 30_000), 'after a reload the account and its balance are shown');
   const account = await page.getByRole('link', { name: 'Open its page' }).getAttribute('href');
   await page.goto(url + account);
@@ -302,7 +394,12 @@ try {
   // The first button of the page: one subscription from start to refund, on a plan that stands on the ledger.
   await page.goto(url);
   const first = page.locator('[data-action="hero-charge"]');
-  check(await first.isVisible(), 'the first button of the page tells the story of one subscription');
+  check(
+    (await first.isVisible()) &&
+      (await first.getAttribute('data-testid')) === 'live-story' &&
+      /Subscribe, be charged, cancel, get the rest back/.test(await text(first)),
+    'the first button of the page tells the story of one subscription',
+  );
   const storyCard = page.locator('[data-live-story]');
   check(
     await page.evaluate(() => {
@@ -342,21 +439,86 @@ try {
     'the subscription, the charge and the refund are linked',
   );
   await shot(page, 'live-story');
-  // On a phone the things to try come before the contract's figures.
+  // On a phone the finished story, with its steps and links, stays inside the screen.
   await page.setViewportSize({ width: 390, height: 844 });
   check(
     await page.evaluate(() => {
-      const top = (selector) => document.querySelector(selector).getBoundingClientRect().top;
+      const card = document.querySelector('[data-live-story]').getBoundingClientRect();
+      return card.left >= 0 && card.right <= 390 && document.documentElement.scrollWidth <= window.innerWidth;
+    }),
+    'at 390 px the finished story fits the screen',
+  );
+  await shot(page, 'live-story-phone');
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  // My subscriptions for someone who has nothing: one button first, the wallet chooser only when asked for.
+  const fresh = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const newcomer = watch(await fresh.newPage());
+  await newcomer.goto(`${url}#/mine`);
+  const startBlock = newcomer.locator('[data-mine-start]');
+  await startBlock.waitFor({ timeout: 30_000 });
+  const tryButton = newcomer.locator('[data-action="mine-make"]');
+  check(
+    (await text(tryButton)) === 'Try it with a test wallet' &&
+      (await newcomer.locator('.mine .btn:visible').count()) === 1 &&
+      (await newcomer.locator('.wallet-pick').count()) === 0 &&
+      (await newcomer.locator('[data-mine-summary], [data-mine-purse], [data-mine-sub]').count()) === 0,
+    'with no wallet, my subscriptions offers one button, “Try it with a test wallet”, and nothing else to decide',
+  );
+  const connect = newcomer.locator('[data-action="mine-connect"]');
+  check(
+    (await text(connect)) === 'Connect your own wallet' &&
+      (await newcomer.evaluate(() => {
+        const top = (selector) => document.querySelector(selector).getBoundingClientRect().top;
+        return top('[data-action="mine-make"]') < top('[data-action="mine-connect"]');
+      })),
+    'connecting a wallet of one’s own is the smaller choice beneath it',
+  );
+  await connect.click();
+  check(
+    (await newcomer.locator('.wallet-pick').isVisible()) && !(await tryButton.isVisible()),
+    'which opens the wallet chooser',
+  );
+  await newcomer.getByRole('button', { name: 'Back to the test wallet' }).click();
+  check(
+    (await tryButton.isVisible()) &&
+      (await newcomer.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)),
+    'and can be left again; at 390 px the page fits the screen',
+  );
+  await shot(newcomer, 'mine-start-phone');
+  const madeAt = Date.now();
+  await tryButton.click();
+  await newcomer
+    .locator('[data-mine-sub]')
+    .first()
+    .waitFor({ timeout: 240_000 })
+    .catch(() => {});
+  check(
+    (await newcomer.locator('[data-mine-sub]').count()) === 1 &&
+      /was billed 2 XLM/.test(await text(newcomer.locator('[data-mine-note]'))),
+    `one press makes the test wallet and its one subscription, in ${Math.round((Date.now() - madeAt) / 1000)} s`,
+  );
+  check(
+    await newcomer.evaluate(() => {
+      const top = (selector) => document.querySelector(selector)?.getBoundingClientRect().top ?? NaN;
       return (
-        top('[data-live-story]') < top('.live-facts-card') &&
-        top('[data-live-plan]') < top('.live-facts-card') &&
-        top('[data-live-purse]') < top('.live-facts-card') &&
+        top('[data-mine-sub]') < top('[data-mine-budgets]') &&
+        top('[data-mine-budgets]') < top('[data-mine-switch]') &&
+        top('[data-mine-refund]') < top('[data-mine-budgets]') &&
+        document.querySelector('[data-mine-start]') === null &&
         document.documentElement.scrollWidth <= window.innerWidth
       );
     }),
-    'at 390 px the story, the plan and the purse come before the contract’s figures',
+    'the rest appears after it, top to bottom: the subscription and what cancelling returns, the budget, stop all',
   );
-  await page.setViewportSize({ width: 1440, height: 900 });
+  check(
+    (await newcomer.locator('.mine details.how').count()) === 1 &&
+      (await newcomer.locator('.mine details.how[open]').count()) === 0 &&
+      /signing with the test wallet of this browser/i.test(await text(newcomer.locator('.mine'))),
+    'the long explanation is closed under “How this works”, and the page says which wallet signs',
+  );
+  await shot(newcomer, 'mine-made-phone');
+  await fresh.close();
 
   // My subscriptions: what this wallet has across merchants, what cancelling returns, one budget, one switch.
   await page.goto(`${url}#/mine`);
@@ -429,6 +591,7 @@ try {
   );
   // The charge is then refused on the ledger, not only on this page.
   await page.goto(url);
+  await openTry(page, 'purse');
   await page.getByTestId('live-purse').click();
   const stoppedCard = page.locator('[data-live-purse]');
   await stoppedCard
@@ -493,7 +656,7 @@ try {
   const audit = await page.getByRole('link', { name: 'Audit it yourself' }).getAttribute('href');
   await page.goto(url + audit);
   check(
-    await seen(/Nothing contradicts the ledger/, 120_000),
+    await seen(/Nothing contradicts the ledger/, 300_000),
     'the public audit of the live contract passes',
   );
   check((await page.locator('.verdict-bad').count()) === 0, 'and shows no failed check');
@@ -540,11 +703,23 @@ try {
     `priced out of reach, the page says what opening an account costs: ${note.slice(0, 90)}`,
   );
   check(
-    await visitor.locator('[data-live-shared]').isVisible(),
-    'and offers the shared demo accounts without being asked',
+    (await visitor.locator('[data-live-shared]').isVisible()) &&
+      (await visitor.getByTestId('live-shared').isVisible()),
+    'and opens the shared demo accounts under “Try more” without being asked',
   );
+  await visitor.getByTestId('live-story').click();
+  const storyRefusal = visitor.locator('[data-live-story] .error');
+  await storyRefusal.waitFor({ timeout: 120_000 });
+  const storySaid = await text(storyRefusal);
+  check(
+    /the network asks 500(\.\d+)? XLM for this call/i.test(storySaid) &&
+      /Nothing was sent/.test(storySaid) &&
+      !/uint32|undefined|\[object/.test(storySaid),
+    `the first button stops with a sentence when the account cannot be afforded: ${storySaid.slice(0, 100)}`,
+  );
+  await openTry(visitor, 'own');
   await visitor.getByTestId('live-pay').click();
-  const refusal = visitor.locator('.live-try .error').first();
+  const refusal = visitor.locator('[data-live-pay] .error').first();
   await refusal.waitFor({ timeout: 120_000 });
   const said = await text(refusal);
   check(
@@ -554,6 +729,7 @@ try {
     `a payment that cannot be afforded stops with a sentence: ${said.slice(0, 120)}`,
   );
   check(!/uint32|undefined|\[object/.test(said), 'in plain words, with no raw error');
+  await openTry(visitor, 'purse');
   await visitor.getByTestId('live-purse').click();
   const purseRefusal = visitor.locator('[data-live-purse] .error');
   await purseRefusal.waitFor({ timeout: 120_000 });

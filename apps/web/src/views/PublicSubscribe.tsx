@@ -436,18 +436,15 @@ function Subscribe({ plan }: { plan: LinkedPlan }) {
             <strong>
               at most {show(price)} every {every}
             </strong>{' '}
-            from an account you own in this contract. The contract refuses anything above that, whoever asks.
+            from your account in this contract. Anything above that is refused, whoever asks.
           </li>
           <li>
-            You sign once. A period is charged once, and nothing is owed later for a period that was not
-            charged.
+            You sign once. A period is charged once, and a period that was not charged is never owed later.
           </li>
-          <li>
-            You can end it at any time, and what is in your account stays yours to take out whenever you like.
-          </li>
+          <li>You can end it at any time and take your money out whenever you like.</li>
           {safe && bound && bound.token === token && (
             <li data-bound-by-plan>
-              This merchant has bound itself by a plan, a contract that owns its account. It bills{' '}
+              This merchant has bound itself by a plan. It bills{' '}
               <strong>
                 {show(bound.price)} every {periodText(bound.periodSeconds)}
               </strong>{' '}
@@ -455,8 +452,8 @@ function Subscribe({ plan }: { plan: LinkedPlan }) {
               {bound.undoSeconds > 0 && bound.maxUndos > 0
                 ? ` You can take the latest charge back in full within ${periodText(bound.undoSeconds)} of it, without asking${bound.maxUndos === 1 ? ', once' : `, ${bound.maxUndos} times`}.`
                 : ''}{' '}
-              If you cancel in the middle of a period, the plan returns the share of the charge that pays for
-              the time you have not used, at once and without asking the merchant.
+              Cancel in the middle of a period and the unused share comes back at once, without asking the
+              merchant.
               {bound.trialSeconds > 0
                 ? ` Nothing is billed for the first ${periodText(bound.trialSeconds)}, once for an account.`
                 : ''}
@@ -464,7 +461,7 @@ function Subscribe({ plan }: { plan: LinkedPlan }) {
                 ? ` You can pause billing for up to ${periodText(bound.maxPauseSeconds)}.`
                 : ''}
               {bound.noticeSeconds > 0
-                ? ` A higher price is charged only ${periodText(bound.noticeSeconds)} after it is announced, and never above the limit you sign here.`
+                ? ` A higher price applies only ${periodText(bound.noticeSeconds)} after it is announced, never above the limit you sign here.`
                 : ''}
               {bound.price > price
                 ? ' The plan’s price is above the limit in this link, so it could not charge you: ask for a new link.'
@@ -480,8 +477,8 @@ function Subscribe({ plan }: { plan: LinkedPlan }) {
           )}
           {safe && merchant && bound === null && (
             <li className="hint">
-              This merchant’s account is owned by a key, not by a plan: within your limit, how much it charges
-              and when is up to the merchant.
+              This merchant is not bound by a plan: within your limit, how much it charges and when is up to
+              the merchant.
             </li>
           )}
         </ul>
@@ -502,8 +499,7 @@ function Subscribe({ plan }: { plan: LinkedPlan }) {
                       ? 'An account of your own in this contract'
                       : `Account ${mine.account.toString()} is yours`}
                     <small>
-                      It holds the money the plan is paid from. Only your wallet can take money out of it or
-                      agree to anything.
+                      It holds the money the plan is paid from. Only your wallet can take money out of it.
                     </small>
                     {step === 1 && (
                       <span className="sub-act">
@@ -531,8 +527,8 @@ function Subscribe({ plan }: { plan: LinkedPlan }) {
                       ? 'Money in the account'
                       : `The account holds ${show(mine.balance)}`}
                     <small>
-                      Each period’s {show(price)} is taken from it. If it holds less when a period starts, the
-                      plan is past due until you add money; nothing else of yours can be touched.
+                      Each period’s {show(price)} is taken from it. If it holds less, the plan is past due
+                      until you add money; nothing else of yours can be touched.
                     </small>
                     {(step === 2 || step === 3) && (
                       <span className="sub-act">
@@ -628,7 +624,7 @@ function Subscribe({ plan }: { plan: LinkedPlan }) {
                 </p>
                 <p className="hint">
                   Keep the link: it shows what was charged and lets you end the subscription or take your
-                  money out, with the same wallet.
+                  money out.
                 </p>
               </div>
             )}
