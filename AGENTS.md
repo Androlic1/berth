@@ -21,7 +21,7 @@ npm run demo
 ```
 
 `npm run verify` takes half a minute and only reads. It compares the contract code in this repository with the
-code of the reference deployment on testnet, looks up every transaction the README lists, reads what each one
+code of the reference deployment on testnet, looks up every transaction `docs/DEPLOYMENTS.md` lists, reads what each one
 asks for (that it creates this very contract from that code, calls the named function of this contract, or pays
 an address this contract gives) and reads the state they left. It prints one line per claim, `ok`, `FAIL` or `?` (could not be checked), and ends with
 `Everything listed holds.` Exit code 0 means every claim was confirmed, 2 that one failed, 3 that one could not
@@ -163,7 +163,7 @@ example http://localhost:5173/#/audit/ followed by the contract id from the READ
 ## Tests
 
 ```
-npm test             # SDK, attester, audit, biller, command line, plan links, button tag: 248 tests, no network
+npm test             # SDK, attester, audit, biller, command line, plan links, button tag: 250 tests, no network
 cargo test           # contracts: 155 tests, about a minute
 ```
 
@@ -195,7 +195,7 @@ cargo test           # contracts: 155 tests, about a minute
   `apps/web/src/reference.ts`. `npm run verify:purse` checks that record.
 - `npm run format` formats the TypeScript, `cargo fmt` the Rust.
 - To make a run of the demo the reference deployment: `node scripts/reference.mjs .berth/record.json`. It writes
-  `packages/cli/reference.json`, the table in the README with the fee each transaction paid (read from Horizon),
+  `packages/cli/reference.json`, the table in `docs/DEPLOYMENTS.md` with the fee each transaction paid (read from Horizon),
   the two tables on cost and the contract the landing page reads.
   Then `node scripts/shared-demo.mjs` opens the shared demo accounts of the landing page on that deployment and
   writes `apps/web/src/shared-demo.ts`; the shop key in that file is a public testnet key on purpose, the one

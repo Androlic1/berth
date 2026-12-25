@@ -20,7 +20,7 @@ happen, or to make the audit pass on books that are wrong.
 
 ## What it does not guarantee
 
-The trust that remains is listed in the README under "What attesters can and cannot do" and "Limits". In short:
+The trust that remains is listed in [docs/GUIDE.md](docs/GUIDE.md#what-attesters-can-and-cannot-do) and [docs/LIMITS.md](docs/LIMITS.md). In short:
 attesters at the threshold can credit an arrived deposit to the wrong id, the operator can upgrade the code, and
 a token that misbehaves can only hurt balances kept in that token.
 

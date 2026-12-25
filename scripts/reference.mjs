@@ -7,7 +7,7 @@
 // It copies the record to packages/cli/reference.json (with any further
 // transactions named on the command line, each a charge under a
 // subscription made by one of the examples), rewrites the table between the
-// two markers in README.md and sets the contract in apps/web/src/reference.ts.
+// two markers in docs/DEPLOYMENTS.md and sets the contract in apps/web/src/reference.ts.
 // With no argument it only rewrites the table from the record already there.
 import { readFileSync, writeFileSync } from 'node:fs';
 
@@ -54,7 +54,7 @@ const table = [
   ...rows.map(([what, value, fee]) => `| ${what} | ${value} | ${fee} |`),
 ].join('\n');
 
-// The same fees as a merchant meets them, for the README's section on cost.
+// The same fees as a merchant meets them, for the tables in docs/COSTS.md.
 const feeOf = (what) => {
   const found = record.transactions.find((one) => one.what === what);
   if (!found) throw new Error(`the record has no transaction called "${what}"`);
@@ -92,10 +92,11 @@ const perUse = [
 
 const START = '<!-- reference:start -->';
 const END = '<!-- reference:end -->';
-const readme = readFileSync(at('README.md'), 'utf8');
+const LIST = 'docs/DEPLOYMENTS.md';
+const readme = readFileSync(at(LIST), 'utf8');
 const from = readme.indexOf(START);
 const to = readme.indexOf(END);
-if (from < 0 || to < from) throw new Error('README.md has lost the markers around the reference table');
+if (from < 0 || to < from) throw new Error(`${LIST} has lost the markers around the reference table`);
 let next = `${readme.slice(0, from + START.length)}\n\n${table}\n\n${readme.slice(to)}`;
 // The tables on cost, between their own markers, in docs/COSTS.md.
 const COSTS_START = '<!-- costs:start -->';
@@ -112,7 +113,12 @@ writeFileSync(
 // The commands under the table name the contract too.
 const before = next.match(/BERTH_CONTRACT=(C[A-Z2-7]{55})/)?.[1];
 if (before) next = next.replaceAll(before, record.contract);
-writeFileSync(at('README.md'), next);
+writeFileSync(at(LIST), next);
+// The README names the contract as well.
+if (before) {
+  const front = readFileSync(at('README.md'), 'utf8');
+  writeFileSync(at('README.md'), front.replaceAll(before, record.contract));
+}
 
 const source = at('apps/web/src/reference.ts');
 writeFileSync(

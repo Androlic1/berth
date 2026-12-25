@@ -432,7 +432,7 @@ What is stored. `Guardian { key_hash, delay_ledgers }` in instance storage, 36 b
 pending `Recovery { new_admin, ready_ledger }` beside it. The first version stored the 1,952-byte key in an
 entry of its own, and setting it cost 1.6 XLM on testnet, nearly all of it rent. Now a call that needs the
 guardian carries `GuardianProof { key, signature }`, the contract compares the SHA-256 of the key with the hash
-it keeps (`WrongGuardianKey` if they differ) and only then verifies. Setting a guardian costs a few hundredths of an XLM (the README's cost table has the measured fee),
+it keeps (`WrongGuardianKey` if they differ) and only then verifies. Setting a guardian costs a few hundredths of an XLM ([COSTS.md](COSTS.md) has the measured fee),
 nothing has a lifetime of its own to extend, and the key is not on the ledger until its first use. All zeros is
 how "no key" is written in the message and in the `guardian_changed` event, so it is refused as a hash.
 
@@ -529,7 +529,7 @@ it closed. The SDK gave up on a signed payment before the network could no longe
 credit a collection to the wrong transfer when another of the same amount sat in the same operation. Those are
 fixed and have tests.
 
-A load test on testnet came after the first review; the README describes it. It found that shared id counters made
+A load test on testnet came after the first review; [TRY.md](TRY.md#under-load) describes it. It found that shared id counters made
 concurrent creations fail and that the SDK mishandled a transaction that failed on the ledger. Both are fixed.
 
 ## What was left out on purpose

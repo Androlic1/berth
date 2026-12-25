@@ -254,14 +254,14 @@ What Berth does not do, where it needs trust, and what was measured. The README 
 - Cost. Creating something costs far more than using it, because the network charges rent for every new
   entry and the contract pays for 30 to 60 days of it at once: on testnet on 21 December 2026, about 0.18 XLM to
   open an account, 0.35 to create an invoice and 0.44 to sign a subscription limit, against about 0.001 for a
-  charge or a withdrawal (the README has the table, written from the reference deployment's own transactions).
+  charge or a withdrawal ([COSTS.md](COSTS.md) has the table, written from the reference deployment's own transactions).
   An invoice that lives for an hour pays for the same weeks of storage as one that is kept. A shorter first
   lifetime for invoices would make them cheaper and is not done: an entry that outlives its paid time is
   archived, and the audit and the receipts read invoices long after they are paid. Mainnet's rates are its
-  own; what the run on mainnet paid is in the README's mainnet table. The price of storage itself moves: the network raises it steeply once it
+  own; what the run on mainnet paid is in [DEPLOYMENTS.md](DEPLOYMENTS.md#on-mainnet). The price of storage itself moves: the network raises it steeply once it
   holds more contract data than its target. Testnet passed its target of 7 GB on 22 December 2026, and the
   same account opening then cost 5.48 XLM where it had cost 0.18 the evening before, and rose through that day
-  to 25, 49 and 60 XLM, the figures other paragraphs here give for midday and later; the fees in the README are
+  to 25, 49 and 60 XLM, the figures other paragraphs here give for midday and later; the fees in COSTS.md are
   from before that. A merchant who opens accounts for customers carries that risk on any network, and the
   contract does nothing to soften it: it always pays for the full 30 to 60 days at once.
 - The guardian key. It guards two things: replacing the code, and replacing or removing itself. Pausing,

@@ -6,7 +6,7 @@ has to keep. A Berth account is a number in one contract. It is not free either:
 new entry a contract stores, and that charge is most of each fee below.
 
 Every fee in these tables is what a transaction of the reference deployment paid on testnet. Each of those
-transactions is in the list under [On testnet](../README.md#on-testnet) with a link to the explorer, and
+transactions is in the list under [On testnet](DEPLOYMENTS.md#on-testnet) with a link to the explorer, and
 `node scripts/reference.mjs` writes the tables from them.
 
 <!-- costs:start -->
@@ -41,7 +41,7 @@ cost 5.48 XLM, thirty times the table's figure (transaction
 `a36350e04b8990a69e627ad2bc0218f34d510794f05c6f562eaa21f65df38ab4`); whoever runs the demos while that lasts will
 see fees like that, paid in test XLM from the faucet. Mainnet's numbers are its own: read the same day, it held
 1.63 GB against a target of 3 GB, so by the same rule its price for storage was below what testnet charged when
-the table was measured. The table is testnet's; what the same calls paid on mainnet on 23 December is under [On mainnet](../README.md#on-mainnet):
+the table was measured. The table is testnet's; what the same calls paid on mainnet on 23 December is under [On mainnet](DEPLOYMENTS.md#on-mainnet):
 first-time calls there cost between a fifth and a half of the table's figures. The first time
 costs more than every time after, and both are shown: the first call of a kind on a new deployment, the first
 payment to an address and the first collection from a drop address each set something up on the ledger. That
@@ -55,8 +55,8 @@ it is used, and the network charges for that time when the entry is written.
 ## Paid from the wallet
 
 A subscriber who uses a purse ([`contracts/purse`](../contracts/purse/src/lib.rs)) pays nothing in ahead: each
-charge moves its amount from the wallet. These are the fees of the run listed in the README under
-[Paid from the wallet](../README.md#paid-from-the-wallet-nothing-paid-in-ahead), with two calls of the way
+charge moves its amount from the wallet. These are the fees of the run listed under
+[Paid from the wallet](DEPLOYMENTS.md#paid-from-the-wallet-nothing-paid-in-ahead), with two calls of the way
 without a purse made in the same run for comparison.
 
 | What happens                                                                | Who pays the network | Fee, XLM  |

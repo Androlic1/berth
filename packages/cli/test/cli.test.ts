@@ -625,3 +625,72 @@ test('a fee limit is read in XLM from the flag or the environment, and a wrong o
   assert.throws(() => context({ 'max-fee': '-1' }).c.maxFee, UsageError);
   assert.ok(KNOWN_FLAGS.has('max-fee'));
 });
+
+// The README and the list of deployments are prose; these hold them to the records `berth verify` checks.
+const page = (path: string) => readFileSync(new URL(`../../../${path}`, import.meta.url), 'utf8');
+const recorded = (name: string) =>
+  JSON.parse(readFileSync(new URL(`../${name}.json`, import.meta.url), 'utf8')) as {
+    contract: string;
+    codeHash: string;
+    transactions: { hash: string }[];
+    expect: { check: string; purse?: string }[];
+  };
+
+test('the README names the contracts and the code the records are checked against', () => {
+  const readme = page('README.md');
+  const testnet = recorded('reference');
+  const mainnet = recorded('mainnet');
+  // Every contract id the README gives is one of the two deployments, and both are given.
+  const named = new Set(readme.match(/\bC[A-Z2-7]{55}\b/g) ?? []);
+  assert.deepEqual([...named].sort(), [testnet.contract, mainnet.contract].sort());
+  assert.ok(readme.includes(`explorer/testnet/contract/${testnet.contract}`));
+  assert.ok(readme.includes(`explorer/public/contract/${mainnet.contract}`));
+  // It says that both run the same code, and gives its hash.
+  assert.equal(testnet.codeHash, mainnet.codeHash);
+  assert.deepEqual(readme.match(/\b[0-9a-f]{64}\b/g), [testnet.codeHash]);
+  // The section links it gives into the list exist there.
+  const list = page('docs/DEPLOYMENTS.md');
+  const anchors = new Set(
+    [...list.matchAll(/^#+ (.+)$/gm)].map(([, title]) =>
+      title!
+        .toLowerCase()
+        .replace(/[^a-z0-9 -]/g, '')
+        .replace(/ /g, '-'),
+    ),
+  );
+  const links = [...readme.matchAll(/docs\/DEPLOYMENTS\.md#([a-z0-9-]+)/g)].map(([, anchor]) => anchor!);
+  assert.ok(links.length >= 6);
+  for (const anchor of links) assert.ok(anchors.has(anchor), `docs/DEPLOYMENTS.md has no section ${anchor}`);
+});
+
+test('the list of deployments links every recorded transaction, and no transaction that is in no record', () => {
+  const list = page('docs/DEPLOYMENTS.md');
+  const linked = (network: string) =>
+    new Set(
+      [...list.matchAll(new RegExp(`explorer/${network}/tx/([0-9a-f]{64})`, 'g'))].map(([, hash]) => hash!),
+    );
+  const onTestnet = linked('testnet');
+  const onMainnet = linked('public');
+  const known = new Set<string>();
+  for (const name of ['reference', 'usdc', 'passkey', 'plan', 'purse']) {
+    const record = recorded(name);
+    assert.ok(list.includes(record.contract), `${name}: the list does not name its contract`);
+    for (const { hash } of record.transactions) {
+      known.add(hash);
+      assert.ok(onTestnet.has(hash), `${name}: transaction ${hash} is not in the list`);
+    }
+  }
+  // The run in USDC with a passkey is told in a sentence that links two of its transactions.
+  for (const { hash } of recorded('passkey-usdc').transactions) known.add(hash);
+  for (const hash of onTestnet) assert.ok(known.has(hash), `the list links ${hash}, which no record has`);
+  const mainnet = recorded('mainnet');
+  for (const { hash } of mainnet.transactions) {
+    assert.ok(onMainnet.has(hash), `mainnet: transaction ${hash} is not in the list`);
+  }
+  // On mainnet the list also links the two uploads of code, which create no contract and are in no record.
+  const extra = [...onMainnet].filter((hash) => !mainnet.transactions.some((one) => one.hash === hash));
+  assert.equal(extra.length, 2);
+  // The purse the list names is the one the record checks.
+  const purse = recorded('purse').expect.find((one) => one.check === 'purse')?.purse;
+  assert.ok(purse && list.includes(purse));
+});
