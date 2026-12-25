@@ -63,7 +63,7 @@ long it takes, and open when pressed. From the top:
   used of it, a button to cancel each and **Stop all**. A visitor with nothing yet sees one button, **Try it
   with a test wallet**, which makes one subscription; connecting a wallet of one's own is the smaller choice
   under it.
-  ![My subscriptions: a plan with what cancelling now would return and its record, a subscription paid from the wallet, the wallet's budget with what is used, and Stop all](img/mine.webp)
+  ![My subscriptions after the one button, with its tabs for testnet and mainnet: a plan with what cancelling now would return and its record, the form that sets the wallet's budget, and Stop all](img/mine.webp)
 
 - **Charge a subscription, in USDC, 15 seconds.** A standing subscription in Circle's test USDC is charged
   0.01 with the demo shop's key and no signature of the payer, a charge above the limit of a minute is refused
@@ -188,13 +188,13 @@ Everything in this table runs on testnet today; the first two rows are checked o
 | A stolen admin key cannot replace the code, and a lost one is replaced by the guardian key                                                                                                                                                                                                                     | `npm run demo`, its last step but one; `cargo test guardian`                           | 4 minutes         |
 
 Not finished, and not claimed: none of the five contracts has been audited; the mainnet deployment is a proof that it runs there, not a service; attesters are a program
-anyone can run, not a network that exists today; the xBull browser extension has not been tried, only its web wallet; the button has been run in Chromium only; the passkey account has been run with Chromium's virtual authenticator and with keys made in software, not yet with a phone's passkey. [docs/LIMITS.md](LIMITS.md) lists every limit that is known.
+anyone can run, not a network that exists today; the xBull browser extension has not been tried, only its web wallet; the button has been run in Chromium only; the passkey account has been run with Chromium's virtual authenticator and with keys made in software, and once by hand with an Android phone's passkey, not yet with an iPhone's or a security key's. [docs/LIMITS.md](LIMITS.md) lists every limit that is known.
 
 ## Tests
 
 ```
 cargo test          184 contract tests: 92 of Berth, including a randomised solvency invariant (a 93rd, the long run of it, is run on request), 14 of the passkey account, 38 of the plan and 40 of the purse; the last of each of those two is a property test of 64 random sequences of calls
-npm test            254 tests of the SDK, the attester, the audit, the notifier, the biller, the command line, plan links and the button's tag
+npm test            261 tests of the SDK, the attester, the audit, the notifier, the biller, the command line, plan links and the button's tag
 npm run demo        the whole flow against testnet
 npm run verify      what DEPLOYMENTS.md says about the reference deployment, against the network
 npm run billing:test  billing against testnet: the race for a period, short accounts, notices; five minutes

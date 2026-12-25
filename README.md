@@ -73,7 +73,7 @@ On the testnet deployment the author runs both attesters and holds the admin key
 ```
 npm install
 npm run judge     # two minutes, reads only: checks the listed deployments against testnet and mainnet
-npm test          # two minutes: 254 tests of the SDK and the services
+npm test          # two minutes: 261 tests of the SDK and the services
 cargo test        # nine minutes on a first build: 184 contract tests, two of them property tests
 npm run web       # the site on http://localhost:5173, the same as the live one
 ```
@@ -178,11 +178,11 @@ cargo test            184 contract tests: 92 of Berth with a randomised solvency
                       account, 38 of the plan, 40 of the purse. The plan and the purse each have a property
                       test: random sequences of calls with the rules checked after every call, 64 sequences
                       here, and 1,500 each passed with BERTH_CASES=1500 (docs/THREATS.md lists the rules)
-npm test              254 tests of the SDK, the attester, the audit, the notifier, the biller and the command line
+npm test              261 tests of the SDK, the attester, the audit, the notifier, the biller and the command line
 npm run judge         every listed deployment and transaction, against testnet and mainnet
 npm run billing:test  billing against testnet: six billers racing for a period, short accounts, notices
 npm run load          a load test against testnet: nothing lost or doubled when many pay and collect at once
-npm run web:e2e       the site driven in a browser by Playwright, ten scripts, about 40 minutes
+npm run web:e2e       the site driven in a browser by Playwright, eleven scripts, about 40 minutes
 ```
 
 [docs/TRY.md](docs/TRY.md#tests) has each of them in full, the last results of the load test, and
@@ -197,7 +197,7 @@ npm run web:e2e       the site driven in a browser by Playwright, ten scripts, a
 - Attesters at the threshold can misdirect a deposit that is not credited yet (never create money), which is
   why drop addresses and direct deposits exist.
 - The public RPC keeps a week of events, and the audit can only check what it can still read.
-- The passkey account has not been run with a phone's passkey.
+- The passkey account was run by hand once with an Android phone's passkey (account 562 on testnet), and otherwise with Chromium's virtual authenticator; not with a security key or an iPhone.
 - A plan remembers a paying account, not a person: a new account gets a new trial. Its record counts activity
   and is not a recommendation. The budget and the switch cover what is paid from the wallet through the purse,
   not a balance kept in the contract.

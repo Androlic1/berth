@@ -67,8 +67,9 @@ What Berth does not do, where it needs trust, and what was measured. The README 
   keychain survives a lost device, one kept on a single device does not. The address of the account depends on
   the key that deployed it, so the page keeps it in the browser; another browser with the same synced passkey
   needs to be told the address. Someone else pays the network's fees for it, on the landing page the browser's
-  own test key. It has been run with Chromium's virtual authenticators (one built into the device, one a plain USB key) and with keys made in software, not yet
-  with a phone's or a security key's passkey.
+  own test key. It has been run with Chromium's virtual authenticators (one built into the device, one a plain USB key) and with keys made in software,
+  and by hand once with the passkey of an Android phone in Chrome (account 562 on testnet, 25 December 2026); not yet
+  with an iPhone's or a security key's passkey.
 - A plan (`contracts/plan`) binds a merchant to its terms and to nothing else. The merchant can close it, which
   ends billing and takes back no charge. Every charge is set aside whole and earned by time: a cancellation
   returns `amount - floor(amount * seconds used / period)`, so a share that does not divide is rounded to the

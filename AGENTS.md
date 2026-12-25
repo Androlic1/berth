@@ -131,7 +131,7 @@ makes its own keys and deploys its own contract.
 
 To check it without a person, `npm run web:e2e` drives the pages in a browser with Playwright, which is not a
 dependency of this repository (the first lines of `scripts/web-lib.mjs` have the command that installs it). It
-builds the site, then runs ten scripts, each of which can be run alone once the site is built and prints
+builds the site, then runs eleven scripts, each of which can be run alone once the site is built and prints
 `PASSED`:
 
 - `scripts/web-walkthrough.mjs`: the sandbox through the whole flow, in XLM and in its test USDC
@@ -155,6 +155,8 @@ builds the site, then runs ten scripts, each of which can be run alone once the 
   subscribe and account pages reading the recorded plan
 - `scripts/web-plan-wallet.mjs`: a plan on the sandbox's contract, subscribed to through its link and paused,
   resumed and undone from the account page with the sandbox's customer key
+- `scripts/web-mainnet.mjs`: the mainnet page (`#/mainnet`): that it asks no wallet for anything while no plan is
+  recorded there, and its five steps rehearsed against testnet with a stand-in for the wallet
 
 Four pages work without the sandbox, for any Berth contract on testnet: `#/audit/<contract id>`,
 `#/pay/<W address>`, `#/subscribe/<merchant W address>?price=..&every=..` and `#/account/<W address>`.
@@ -168,7 +170,7 @@ example http://localhost:5173/#/audit/ followed by the contract id from the READ
 ## Tests
 
 ```
-npm test             # SDK, attester, audit, biller, command line, plan links, button tag: 254 tests, no network
+npm test             # SDK, attester, audit, biller, command line, plan links, button tag: 261 tests, no network
 cargo test           # contracts: 184 tests, about three minutes once built (two property tests take most of it)
 ```
 
