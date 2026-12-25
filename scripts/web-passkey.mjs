@@ -103,6 +103,25 @@ try {
   check(/opened before/.test(said), 'and the account it opened');
   check(/subscription \d+\/2, signed by the passkey alone/.test(said), 'and signs a second subscription');
 
+  // The page opened again: it reads from the ledger that the passkey is subscribed, offers the way
+  // out and charges nothing. Opening a page is not agreeing to a charge.
+  await page.reload();
+  await openTry(page, 'passkey');
+  await page
+    .locator('[data-passkey-standing]')
+    .waitFor({ timeout: 60_000 })
+    .catch(() => {});
+  said = await text(card);
+  check(
+    /subscribed already: account \d+, charged 1 XLM so far/.test(said),
+    'a page opened again says the passkey is subscribed and what was charged',
+  );
+  check(
+    (await page.getByTestId('live-passkey-end').count()) === 1 &&
+      (await page.getByTestId('live-passkey').count()) === 0,
+    'and offers only the way out: no button that would charge again',
+  );
+
   // A person who closes the device's prompt: the browser answers NotAllowedError. Nothing is sent and the page says so.
   await page.evaluate(() => {
     navigator.credentials.get = () =>

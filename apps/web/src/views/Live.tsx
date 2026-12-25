@@ -741,6 +741,8 @@ interface PasskeyRun extends Payment {
   standing?: { id: bigint; number: number };
   /** The account was emptied by the passkey: the whole way in and out is done. */
   left?: boolean;
+  /** What the ledger says the standing subscription was charged so far, read when the page opens. */
+  charged?: bigint;
 }
 let passkeying: PasskeyRun = { steps: null, busy: false, problem: null };
 function showPasskeying(next: Partial<PasskeyRun>): void {
@@ -765,7 +767,7 @@ const demoShop = () =>
  */
 async function runPasskey(): Promise<void> {
   if (anyBusy() || !passkeysHere()) return;
-  showPasskeying({ standing: undefined, left: false });
+  showPasskeying({ standing: undefined, left: false, charged: undefined });
   await inSteps(PASSKEY_PLAN, showPasskeying, async (run) => {
     await fundedVisitor();
     const fees = Keypair.fromSecret(loadVisitor()!.secret);
@@ -848,6 +850,8 @@ async function runPasskey(): Promise<void> {
     });
     const shop = BigInt(SHARED_DEMO.shop);
     let number = 0;
+    // A subscription is charged once when it begins. One that stands already was charged then.
+    let chargedBefore = 0n;
     await run(4, async () => {
       const running = (await berth.subscriptions(id)).filter(
         (found) =>
@@ -857,7 +861,9 @@ async function runPasskey(): Promise<void> {
           found.subscription.limit === PASSKEY_LIMIT,
       );
       if (running.length > 0) {
-        number = running[running.length - 1]!.number;
+        const last = running[running.length - 1]!;
+        number = last.number;
+        chargedBefore = last.subscription.charged_total;
         return { detail: `subscription ${id}/${number} already stands on the ledger` };
       }
       const agreed = await asPasskey({
@@ -872,6 +878,11 @@ async function runPasskey(): Promise<void> {
       return { detail: `subscription ${id}/${number}, signed by the passkey alone`, hash: agreed.hash };
     });
     await run(5, async () => {
+      if (chargedBefore > 0n) {
+        return {
+          detail: `${money(chargedBefore, XLM)} was charged when this subscription began; nothing is charged again`,
+        };
+      }
       try {
         const charged = await demoShop().charge(id, number, PASSKEY_PRICE);
         return {
@@ -884,6 +895,28 @@ async function runPasskey(): Promise<void> {
     });
     showPasskeying({ standing: { id, number } });
   });
+}
+
+/**
+ * A page opened again asks the ledger whether this device's passkey is subscribed already. If it
+ * is, the page offers the way out and charges nothing: opening a page is not agreeing to a charge.
+ */
+async function recallPasskey(): Promise<void> {
+  const kept = loadPasskey();
+  if (!kept?.id || passkeying.steps !== null || passkeying.standing || anyBusy()) return;
+  const id = BigInt(kept.id);
+  const shop = BigInt(SHARED_DEMO.shop);
+  const berth = new Berth({ contractId: REFERENCE_CONTRACT, network: NETWORK });
+  const running = (await berth.subscriptions(id)).filter(
+    (found) =>
+      found.subscription.active &&
+      found.subscription.merchant === shop &&
+      found.subscription.token === XLM &&
+      found.subscription.limit === PASSKEY_LIMIT,
+  );
+  const last = running[running.length - 1];
+  if (!last || passkeying.steps !== null || passkeying.standing) return;
+  showPasskeying({ standing: { id, number: last.number }, charged: last.subscription.charged_total });
 }
 
 /** The way out, by the passkey alone: it cancels, the shop is refused, and what is left goes where the passkey says. */
@@ -1832,6 +1865,7 @@ export function Live(props: { sandbox?: ReactNode; sandboxOpen?: boolean }) {
     };
     watchers.add(tell);
     tell();
+    if (SHARED_DEMO.contract === REFERENCE_CONTRACT) void recallPasskey().catch(() => undefined);
     return () => {
       alive.current = false;
       clearInterval(timer);
@@ -2150,7 +2184,7 @@ export function Live(props: { sandbox?: ReactNode; sandboxOpen?: boolean }) {
             'A passkey of this device owns the account: no wallet and no seed phrase.',
             'a minute',
             <article className="live-card live-try live-shared" data-live-passkey>
-              {!pk.steps && (
+              {!pk.steps && !pk.standing && (
                 <p>
                   For a subscriber with no wallet and no seed phrase: your device makes a passkey, which opens
                   an account, agrees that a demo shop takes at most 2 XLM a minute, and is charged 1 XLM. The
@@ -2158,6 +2192,12 @@ export function Live(props: { sandbox?: ReactNode; sandboxOpen?: boolean }) {
                 </p>
               )}
               {pk.steps && <StepList steps={pk.steps} />}
+              {pk.standing && pk.charged !== undefined && !pk.busy && !pk.left && (
+                <p data-passkey-standing>
+                  This device’s passkey is subscribed already: account {String(pk.standing.id)}, charged{' '}
+                  {money(pk.charged, XLM)} so far. Opening this page charges nothing more.
+                </p>
+              )}
               {pk.left && !pk.busy && (
                 <p>
                   Everything the account did was signed by the passkey: it was opened, it agreed to a limit,
