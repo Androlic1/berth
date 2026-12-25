@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Mine } from './views/Mine';
+import { Real } from './views/Real';
 import { PublicAccount } from './views/PublicAccount';
 import { PublicAudit } from './views/PublicAudit';
 import { PublicPay, PublicShell } from './views/PublicPay';
@@ -66,6 +67,7 @@ export function App() {
   if (hash === '/shop') return <Shop />;
   // Everything one wallet is subscribed to, across merchants.
   if (hash === '/mine') return <Mine />;
+  if (hash === '/mainnet') return <Real />;
   // An address this site has no page for is said to be that; it is not answered with the first page.
   if (hash.startsWith('/')) return <NotFound path={hash} />;
   return <Home />;

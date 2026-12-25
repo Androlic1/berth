@@ -102,6 +102,15 @@ long it takes, and open when pressed. From the top:
   own; "Pay from the demo wallet" sends a plain transfer to the order's drop address and the contract credits it
   with no attester; the page hands over the download when the ledger says the order is paid. The same order can
   be paid from Varial, xBull or Albedo, or by scanning a QR code.
+- **On mainnet, with real XLM.** The last item under **Try more**, and the second tab of **My subscriptions**
+  (`#/mainnet`). It works once a plan is recorded on mainnet
+  ([docs/DEPLOYMENTS.md](DEPLOYMENTS.md#a-plan-on-mainnet) says whether one is); until then the item reads "not
+  available yet" and the page asks no wallet for anything. With a plan there, connect a wallet of your own that
+  is on mainnet (Varial, xBull or Albedo) and make five signatures: open an account, pay 0.1 XLM in, subscribe,
+  have the plan bill 0.1 XLM, cancel. The plan sends the unused part of the 30 days back to the wallet in the
+  cancelling transaction. Before each signature the page says what it moves and shows the network's fee; the fees
+  come to more than the 0.1 XLM. This is real money and the contracts are not audited: the page asks for 0.1 XLM
+  and no more, no test key is used there, and what else limits it is in [docs/LIMITS.md](LIMITS.md).
 - **Run every role in a sandbox**: press **Start the sandbox** there and play merchant, customer, partner, attester and operator. A list of things to try is
   on the right. Under Subscriptions the merchant sets a plan and runs the biller, and the panel gives the link a
   customer with a wallet of their own would open, and the script tag that puts a subscribe button for the plan on

@@ -234,4 +234,19 @@ it cost 0.59 XLM in all for the ten transactions that follow in the table; a cha
 
 This deployment shows that the contract works on the public network with real XLM. It is not a service to put
 money in: the code has not been audited, one key is admin, one attester reports deposits, and no guardian key is
-set there. The web app reads and writes testnet only.
+set there. The web app reads and writes testnet, with one exception: its page `#/mainnet`, which works with the
+visitor's own wallet and with the plan described next, when there is one.
+
+### A plan on mainnet
+
+<!-- mainnet-plan:start -->
+
+No plan is on mainnet yet, and the page `#/mainnet` of the site says so and asks no wallet for anything.
+`node scripts/mainnet-plan.mjs` shows what making one would cost without sending anything; with `--send` it
+makes a plan of 0.1 XLM every 30 days, runs it once, writes `packages/cli/mainnet-plan.json` and replaces this
+paragraph with the plan's address and its transactions. `npm run verify:mainnet` checks that record once it
+exists.
+
+<!-- mainnet-plan:end -->
+
+What the page does there and what it refuses is in [docs/LIMITS.md](LIMITS.md).

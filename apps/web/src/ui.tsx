@@ -9,7 +9,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from 'react';
-import { BerthError, PurseError, errorText, toUnits } from '@berth/sdk';
+import { BerthError, PurseError, errorText, toUnits, type Network } from '@berth/sdk';
 import { NETWORK } from './sandbox';
 import { learnTokens, tokenKnowledge, tokenName } from './tokens';
 
@@ -324,9 +324,14 @@ export function useTokenNames(tokens: string[]): void {
   }, [wanted]);
 }
 
-export function Tx(props: { hash: string }) {
+export function Tx(props: { hash: string; network?: Network }) {
   return (
-    <a className="mono link" href={NETWORK.explorerTx(props.hash)} target="_blank" rel="noreferrer">
+    <a
+      className="mono link"
+      href={(props.network ?? NETWORK).explorerTx(props.hash)}
+      target="_blank"
+      rel="noreferrer"
+    >
       {props.hash.slice(0, 8)}↗
     </a>
   );

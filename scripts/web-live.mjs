@@ -88,10 +88,16 @@ try {
       time: head.querySelector('.try-time')?.textContent ?? '',
     })),
   );
+  // The last one is mainnet, which is no card of this page: it says how many signatures, or that it is not there yet.
+  const onTestnet = rows.filter((row) => row.id !== 'mainnet');
+  const mainnet = rows.find((row) => row.id === 'mainnet');
   check(
-    rows.length === Object.keys(cards).length &&
-      rows.every((row) => row.title.length > 8 && /\.$/.test(row.text) && /second|minute/.test(row.time)),
-    `“Try more” lists ${rows.length} things, each with a title, one sentence and how long it takes`,
+    onTestnet.length === Object.keys(cards).length &&
+      rows.every((row) => row.title.length > 8 && /\.$/.test(row.text)) &&
+      onTestnet.every((row) => /second|minute/.test(row.time)) &&
+      rows.at(-1) === mainnet &&
+      /^(five signatures|not available yet)$/.test(mainnet?.time ?? ''),
+    `“Try more” lists ${rows.length} things, each with a title, one sentence and how long it takes; mainnet is the last`,
   );
   for (const [id, selector] of Object.entries(cards)) {
     await openTry(page, id);

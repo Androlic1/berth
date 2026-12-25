@@ -47,6 +47,7 @@ import { periodText } from '../plan';
 import { labelToken } from '../tokens';
 import { NETWORK, XLM } from '../sandbox';
 import { Chip, How, Tx, explain, money, short } from '../ui';
+import { MAINNET_OFFERED, MainnetCard } from './Real';
 
 /** What the page reads from the live contract when it opens. Nothing here needs a key. */
 interface Facts {
@@ -2390,6 +2391,13 @@ export function Live(props: { sandbox?: ReactNode; sandboxOpen?: boolean }) {
               </a>
             </div>
           </div>,
+        )}
+        {item(
+          'mainnet',
+          'On mainnet, with real XLM',
+          'With your own wallet: subscribe to a tiny plan, be billed, cancel and get the unused part back.',
+          MAINNET_OFFERED ? 'five signatures' : 'not available yet',
+          <MainnetCard />,
         )}
       </div>
 

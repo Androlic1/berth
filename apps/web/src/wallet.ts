@@ -18,6 +18,7 @@ import {
   type PurseCall,
   type WalletCall,
 } from '@berth/sdk';
+import { feeRefusal } from './places';
 import { PURSE_CODE } from './reference';
 import { builtOnKnownCode, heldToKnownCode } from './trust';
 
@@ -370,8 +371,11 @@ async function signInTime(from: Connected, network: Network, xdr: string): Promi
   try {
     fee = feeOf(xdr, network);
   } catch {
-    // Shown for information only; the wallet shows the fee as well.
+    // Shown for information only on the test network; the wallet shows the fee as well.
   }
+  // Where money is real a call that costs more than this page lets one cost is not put to the wallet.
+  const tooDear = feeRefusal(network, fee);
+  if (tooDear) throw new Error(tooDear);
   tellFee(fee);
   let signed: string;
   try {
@@ -457,8 +461,10 @@ export async function callWithWallet(
   answered?: () => void,
 ): Promise<string> {
   const validFor = ANSWER_TIME + SEND_RESERVE;
-  const xdr = await builtOnKnownCode(options.contractId, () =>
-    buildCall({ ...options, from: from.address, validFor }, call),
+  const xdr = await builtOnKnownCode(
+    options.contractId,
+    () => buildCall({ ...options, from: from.address, validFor }, call),
+    options.network,
   );
   // The contract is named by a link and can be upgraded by its operator at
   // any moment; what is signed is held to the code this site knows.

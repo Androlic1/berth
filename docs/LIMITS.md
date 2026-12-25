@@ -20,8 +20,29 @@ What Berth does not do, where it needs trust, and what was measured. The README 
 - The mainnet deployment (`CD7FV6KL2WPISAR75NSZS3RJZSD7OHL7TYARSBGOJE4G6ZNHT7RU2D7P`, 23 December 2026) is there
   to show the code running on the public network. One key is its admin and can replace the code, because no
   guardian key is set; one attester reports deposits to `W...` addresses, so that attester alone decides what
-  they credit (drop addresses need nobody). The code has not been audited. The web app does not talk to it.
-  Its code and instance are paid for about 120 days from the deployment; a call after that pays the extension.
+  they credit (drop addresses need nobody). The code has not been audited. The web app talks to it on one page
+  only, `#/mainnet`, described in the next point.
+  Its code and instance are paid for about 120 days from the deployment, until about 22 April 2027. From 15 days
+  before that, the first call that touches the contract also pays for 15 more days of its 66 KB of code, which
+  was about 9 XLM at the price of 25 December 2026 (keeping the code for 61 more days was simulated at 35.76 XLM
+  that day); after the end the code must be restored before any call works.
+- The mainnet page of the site (`#/mainnet`) exists to let someone with a wallet see a subscription billed and
+  refunded with real XLM, and for nothing else. It works only when a plan is recorded on mainnet
+  ([docs/DEPLOYMENTS.md](DEPLOYMENTS.md#a-plan-on-mainnet)); until then it asks no wallet for anything. The plan
+  is 0.1 XLM every 30 days, and the page asks for exactly that to be paid in. The network's fees for its five
+  signatures are larger than the price. Only a wallet the visitor connected signs there: the keys the site makes
+  for testnet are refused for any other network before a transaction is built (`apps/web/src/places.ts`, held by
+  tests). The page does not put a call to the wallet whose fee is above 1 XLM, so when the plan's code has under
+  30 days left (about 90 days after it was stored), or the contract's under 15, it stops with a sentence rather
+  than have a visitor pay several XLM to keep code on the ledger; whoever runs the deployment extends it, or the
+  page stays stopped. While someone stays subscribed, anyone can have the plan bill 0.1 XLM once every 30 days,
+  as long as the account in the contract holds it; the page pays in one price, so a second bill finds nothing
+  unless more is paid in. The plan's merchant key is the deployer's: it can announce a higher price a week ahead
+  (which no subscription with a limit of 0.1 XLM would pay), close the plan, and take out what was earned, not
+  what is set aside for refunds. The admin key of the contract can replace its code, as said above, and code that
+  was replaced could take what the contract holds; that is why the amounts are this small. The page was run end
+  to end on testnet with a stand-in for a wallet extension (`scripts/web-mainnet.mjs`); on mainnet it is run by
+  hand, with a real wallet.
 - The fee limit (`maxFee`, `--max-fee`, `BERTH_MAX_FEE`) is checked against the fee the network asked for when
   the call was simulated, before anything is signed or sent. It covers every call the SDK sends to a contract,
   and `payToAddress` when a limit is passed to it; it does not cover `berth deploy`, `berth drops on` (which

@@ -595,8 +595,13 @@ export async function fixedPlanOwning(
   return { plan: options.owner, terms };
 }
 
-/** What a subscriber does to a plan with a wallet: cancel, take the latest charge back, or pause. */
+/**
+ * What a wallet can be asked to do to a plan: bill one subscription, which anyone may, or as the subscriber
+ * cancel, take the latest charge back, or pause.
+ */
 export type FixedPlanCall =
+  /** Bills subscription `number` of account `payer` the plan's price. The signing wallet only pays the fee. */
+  | { call: 'plan_bill'; plan: string; payer: bigint; number: number }
   /**
    * Ends subscription `number` of account `payer` and returns the unused share of its latest charge: to the
    * account, or with `toWallet` out of Berth to the signing wallet.
@@ -636,13 +641,15 @@ export async function buildFixedPlanCall(
       Operation.invokeContractFunction({
         contract: what.plan,
         function:
-          what.call === 'plan_cancel'
-            ? what.toWallet
-              ? 'cancel_out'
-              : 'cancel'
-            : what.call === 'plan_undo'
-              ? 'undo'
-              : 'pause',
+          what.call === 'plan_bill'
+            ? 'bill'
+            : what.call === 'plan_cancel'
+              ? what.toWallet
+                ? 'cancel_out'
+                : 'cancel'
+              : what.call === 'plan_undo'
+                ? 'undo'
+                : 'pause',
         args,
       }),
     )

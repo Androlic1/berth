@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -660,7 +660,7 @@ const recorded = (name: string) =>
     contract: string;
     codeHash: string;
     transactions: { hash: string }[];
-    expect: { check: string; purse?: string }[];
+    expect: { check: string; purse?: string; plan?: string }[];
   };
 
 test('the README names the contracts and the code the records are checked against', () => {
@@ -711,12 +711,26 @@ test('the list of deployments links every recorded transaction, and no transacti
   for (const { hash } of recorded('passkey-usdc').transactions) known.add(hash);
   for (const hash of onTestnet) assert.ok(known.has(hash), `the list links ${hash}, which no record has`);
   const mainnet = recorded('mainnet');
-  for (const { hash } of mainnet.transactions) {
+  // The plan on mainnet has a record once scripts/mainnet-plan.mjs has made it; the list then links its transactions too.
+  const planned = existsSync(new URL('../mainnet-plan.json', import.meta.url));
+  const onMainnetRecorded = [
+    ...mainnet.transactions,
+    ...(planned ? recorded('mainnet-plan').transactions : []),
+  ];
+  for (const { hash } of onMainnetRecorded) {
     assert.ok(onMainnet.has(hash), `mainnet: transaction ${hash} is not in the list`);
   }
   // On mainnet the list also links the two uploads of code, which create no contract and are in no record.
-  const extra = [...onMainnet].filter((hash) => !mainnet.transactions.some((one) => one.hash === hash));
+  const extra = [...onMainnet].filter((hash) => !onMainnetRecorded.some((one) => one.hash === hash));
   assert.equal(extra.length, 2);
+  // The passage about the plan on mainnet says there is none exactly as long as there is no record of one.
+  assert.equal(/No plan is on mainnet yet/.test(list), !planned);
+  if (planned) {
+    const plan = recorded('mainnet-plan');
+    assert.equal(plan.contract, mainnet.contract);
+    const there = plan.expect.find((one) => one.check === 'plan');
+    assert.ok(there?.plan && list.includes(there.plan), 'the list does not name the plan on mainnet');
+  }
   // The purse the list names is the one the record checks.
   const purse = recorded('purse').expect.find((one) => one.check === 'purse')?.purse;
   assert.ok(purse && list.includes(purse));

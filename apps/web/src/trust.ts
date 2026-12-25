@@ -94,14 +94,18 @@ export async function heldToKnownCode(built: string, contractId: string): Promis
  * pay), and then there is no transaction for `heldToKnownCode` to refuse:
  * the visitor is told about the code, which is the reason that matters.
  */
-export async function builtOnKnownCode<T>(contractId: string, build: () => Promise<T>): Promise<T> {
+export async function builtOnKnownCode<T>(
+  contractId: string,
+  build: () => Promise<T>,
+  network = NETWORK,
+): Promise<T> {
   try {
     return await build();
   } catch (error) {
     let theirs: string | undefined;
     let mine: Awaited<ReturnType<typeof ownCode>>;
     try {
-      [mine, theirs] = await Promise.all([ownCode(), contractCodeHash(NETWORK, contractId)]);
+      [mine, theirs] = await Promise.all([ownCode(), contractCodeHash(network, contractId)]);
     } catch {
       throw error;
     }

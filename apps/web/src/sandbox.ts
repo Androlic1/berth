@@ -1,3 +1,4 @@
+import { localKeyMaySign } from './places';
 import { Buffer } from 'buffer';
 import { Keypair, hash } from '@stellar/stellar-sdk';
 import {
@@ -58,6 +59,8 @@ import wasmUrl from '../../../packages/cli/wasm/berth.wasm?url';
 import dropWasmUrl from '../../../packages/cli/wasm/berth_drop.wasm?url';
 
 export const NETWORK = TESTNET;
+// Everything that reads this constant may sign with keys made in the browser; it is the test network or nothing.
+localKeyMaySign(NETWORK);
 export const XLM = nativeToken(NETWORK);
 /** The code of the sandbox's own stablecoin. It is a test asset, not Circle's USDC. */
 export const USDC_CODE = 'USDC';

@@ -965,7 +965,7 @@ function Receipt({
   );
 }
 
-export function PublicShell(props: { contractId?: string; children: React.ReactNode }) {
+export function PublicShell(props: { contractId?: string; network?: string; children: React.ReactNode }) {
   return (
     <div className="pub">
       <header className="pub-top">
@@ -973,7 +973,7 @@ export function PublicShell(props: { contractId?: string; children: React.ReactN
           <Logo />
           <div>
             <strong>Berth</strong>
-            <span>Stellar testnet</span>
+            <span>Stellar {props.network ?? 'testnet'}</span>
           </div>
         </a>
         {props.contractId && (

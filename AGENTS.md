@@ -211,5 +211,13 @@ cargo test           # contracts: 184 tests, about three minutes once built (two
   writes `apps/web/src/shared-demo.ts`; the shop key in that file is a public testnet key on purpose, the one
   exception to the next line.
 - `packages/cli/mainnet.json` records the mainnet deployment and `npm run verify:mainnet` checks it, reading
-  only. Nothing in this repository sends to mainnet unless `--network mainnet` is given.
+  only. Nothing in this repository sends to mainnet unless `--network mainnet` is given, or
+  `scripts/mainnet-plan.mjs` is run with `--send`, a key and `--max-total`. Without `--send` that script only
+  simulates and prints fees. It makes the one plan the site's page `#/mainnet` uses and writes
+  `packages/cli/mainnet-plan.json`, `apps/web/src/mainnet-plan.ts` and the marked passage of
+  `docs/DEPLOYMENTS.md`; while that record is absent the page offers nothing and `verify:mainnet` and `judge`
+  pass without it.
+- On mainnet only a wallet the visitor connected signs. Every place in `apps/web` that signs with a key of the
+  site's own calls `localKeyMaySign` first (`apps/web/src/places.ts`); `apps/web/test/places.test.ts` holds
+  that, and which files may hold a key at all. `scripts/web-mainnet.mjs` runs the mainnet page on testnet.
 - Never commit anything under `.berth/` or any `*.secret` file.

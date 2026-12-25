@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { TransactionBuilder } from '@stellar/stellar-sdk';
-import { buildCall, submitSigned, type PurseCall, type WalletCall } from '@berth/sdk';
+import { buildCall, submitSigned, type Network, type PurseCall, type WalletCall } from '@berth/sdk';
+import { isTestNetwork, localKeyMaySign } from './places';
 import { NETWORK, Sandbox } from './sandbox';
 import { UNUSUAL_FEE, feeText } from './fees';
 import { explain } from './ui';
@@ -45,18 +46,20 @@ export function ownSandbox(contractId: string): Sandbox | null {
   return own && own.contractId === contractId ? own : null;
 }
 
-function walletSigner(wallet: Wallet, address: string, contractId: string): Signer {
+function walletSigner(wallet: Wallet, address: string, contractId: string, network: Network): Signer {
   return {
     name: wallet.name,
     address,
     asks: true,
     send: (call, beforeSending, answered) =>
-      callWithWallet({ wallet, address }, { network: NETWORK, contractId }, call, beforeSending, answered),
-    sendPurse: (call, answered) => purseCallWithWallet({ wallet, address }, NETWORK, call, answered),
+      callWithWallet({ wallet, address }, { network, contractId }, call, beforeSending, answered),
+    sendPurse: (call, answered) => purseCallWithWallet({ wallet, address }, network, call, answered),
   };
 }
 
 function sandboxSigner(sandbox: Sandbox): Signer {
+  // A key made by this site signs on the test network and nowhere else.
+  localKeyMaySign(NETWORK);
   const key = sandbox.keys.customer;
   return {
     name: 'the sandbox customer wallet',
@@ -89,13 +92,19 @@ export function SignerPick(props: {
   onChange: (signer: Signer | null) => void;
   /** True while something is being signed or sent; nothing can be changed then. */
   locked: boolean;
+  /** The network the wallet signs for; the test network unless given. Only there is the sandbox's key offered. */
+  network?: Network;
 }) {
+  const network = props.network ?? NETWORK;
   // Web wallets need nothing installed, so they are there from the start;
   // extensions join once they answer.
   const [usable, setUsable] = useState<Wallet[]>(() => WALLETS.filter((w) => w.kind === 'web'));
   const [connecting, setConnecting] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const sandbox = useMemo(() => ownSandbox(props.contractId), [props.contractId]);
+  const sandbox = useMemo(
+    () => (isTestNetwork(network) ? ownSandbox(props.contractId) : null),
+    [props.contractId, network],
+  );
   useEffect(() => {
     let live = true;
     void usableWallets().then((found) => live && setUsable(found));
@@ -109,8 +118,8 @@ export function SignerPick(props: {
     setConnecting(choice.id);
     setProblem(null);
     try {
-      const { address } = await connectWallet(choice, NETWORK);
-      props.onChange(walletSigner(choice, address, props.contractId));
+      const { address } = await connectWallet(choice, network);
+      props.onChange(walletSigner(choice, address, props.contractId, network));
     } catch (error) {
       setProblem(explain(error));
     } finally {

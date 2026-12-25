@@ -29,11 +29,13 @@ import {
 } from '@berth/sdk';
 import { periodText } from '../plan';
 import { PLAN_CODE } from '../plan-code';
+import { TESTNET_PLACE, localKeyMaySign } from '../places';
 import { PlanRecord } from '../record';
 import { PURSE_CODE, REFERENCE_CONTRACT, REFERENCE_PURSE } from '../reference';
 import { NETWORK, XLM } from '../sandbox';
 import { SignerClock, SignerPick, SignerSending, type Signer } from '../signer';
 import { STORY } from '../story';
+import { readPlace, standing, type Row, type State } from '../subscriptions';
 import {
   Chip,
   How,
@@ -48,127 +50,20 @@ import {
 } from '../ui';
 import { fundedVisitor, loadVisitor, visitorAccount } from './Live';
 import { PublicShell } from './PublicPay';
+import { NetworkSwitch } from './Real';
 import { when } from './PublicSubscribe';
-
-/** One subscription of the wallet, with everything the page says about it. */
-interface Row {
-  account: bigint;
-  number: number;
-  subscription: Subscription;
-  billing: Billing;
-  /** Whether a charge is paid from the wallet through the purse, not from a balance paid in ahead. */
-  fromWallet: boolean;
-  /** The plan that binds the merchant, when the merchant account is owned by one. */
-  plan?: { plan: string; terms: FixedPlanTerms; bill: FixedPlanBill; record?: FixedPlanRecord };
-}
-
-interface State {
-  /** The ledger's time when this was read, and this browser's time then. */
-  ledgerNow: number;
-  readAt: number;
-  accounts: { id: bigint; balances: Record<string, bigint> }[];
-  rows: Row[];
-  ended: number;
-  tokens: string[];
-  purse: {
-    stopped: boolean;
-    accounts: bigint[];
-    budgets: Record<string, PurseBudget | undefined>;
-    allowances: Record<string, bigint>;
-  };
-}
 
 const berth = new Berth({ contractId: REFERENCE_CONTRACT, network: NETWORK });
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-/** Everything `owner` has in the contract and in the purse. Nothing here needs a key. */
-async function readAll(owner: string): Promise<State> {
-  const [ids, ledgerNow, stopped, enrolled] = await Promise.all([
-    berth.accountsOf(owner),
-    berth.ledgerTime(),
-    purseStopped(NETWORK, REFERENCE_PURSE, owner),
-    purseAccountsOf(NETWORK, REFERENCE_PURSE, owner),
-  ]);
-  const listed = await Promise.all(ids.map((id) => berth.subscriptions(id)));
-  const all = listed.flatMap((subscriptions, i) =>
-    subscriptions.map(({ number, subscription }) => ({ account: ids[i]!, number, subscription })),
-  );
-  const active = all.filter((s) => s.subscription.active);
-  const tokens = [...new Set([XLM, ...active.map((s) => s.subscription.token)])];
-
-  // A merchant account owned by a plan is bound by it: found once for each merchant.
-  const plans = new Map<bigint, { plan: string; terms: FixedPlanTerms; record?: FixedPlanRecord }>();
-  await Promise.all(
-    [...new Set(active.map((s) => s.subscription.merchant))].map(async (merchant) => {
-      const account = await berth.account(merchant);
-      const found = account
-        ? await fixedPlanOwning(NETWORK, {
-            berth: REFERENCE_CONTRACT,
-            account: merchant,
-            owner: account.owner,
-            planCode: PLAN_CODE,
-          }).catch(() => undefined)
-        : undefined;
-      if (!found) return;
-      const record = await fixedPlanRecord(NETWORK, found.plan).catch(() => undefined);
-      plans.set(merchant, { ...found, record });
-    }),
-  );
-  const [rows, balances, budgets, allowances] = await Promise.all([
-    Promise.all(
-      active.map(async ({ account, number, subscription }): Promise<Row> => {
-        const of = plans.get(subscription.merchant);
-        const bill =
-          of && of.terms.token === subscription.token
-            ? await fixedPlanBill(NETWORK, of.plan, account, number).catch(() => undefined)
-            : undefined;
-        return {
-          account,
-          number,
-          subscription,
-          billing: billingOf(subscription, subscription.limit, ledgerNow),
-          fromWallet: enrolled.includes(account),
-          plan: of && bill ? { ...of, bill } : undefined,
-        };
-      }),
-    ),
-    Promise.all(ids.map((id) => Promise.all(tokens.map((token) => berth.balance(id, token))))),
-    Promise.all(
-      tokens.map((token) => purseBudget(NETWORK, { purse: REFERENCE_PURSE, wallet: owner, token })),
-    ),
-    Promise.all(
-      tokens.map((token) =>
-        purseAllowance(NETWORK, { token, wallet: owner, purse: REFERENCE_PURSE }).catch(() => 0n),
-      ),
-    ),
-  ]);
-  return {
-    ledgerNow: Number(ledgerNow),
-    readAt: Date.now(),
-    accounts: ids.map((id, i) => ({
-      id,
-      balances: Object.fromEntries(tokens.map((token, t) => [token, balances[i]![t]!])),
-    })),
-    // Those bound by a plan first, then the newest first.
-    rows: rows.sort((a, b) => {
-      if ((a.plan === undefined) !== (b.plan === undefined)) return a.plan ? -1 : 1;
-      if (a.account !== b.account) return a.account > b.account ? -1 : 1;
-      return b.number - a.number;
-    }),
-    ended: all.length - active.length,
-    tokens,
-    purse: {
-      stopped,
-      accounts: enrolled,
-      budgets: Object.fromEntries(tokens.map((token, t) => [token, budgets[t]])),
-      allowances: Object.fromEntries(tokens.map((token, t) => [token, allowances[t]!])),
-    },
-  };
-}
+/** Everything `owner` has in the reference contract and its purse. */
+const readAll = (owner: string) => readPlace(TESTNET_PLACE, owner);
 
 /** The test key this browser made on the first page, as something that signs. */
 function demoSigner(key: Keypair): Signer {
+  // A key made by this site signs on the test network and nowhere else.
+  localKeyMaySign(NETWORK);
   const sign = async (built: string, answered?: () => void, beforeSending?: () => Promise<void>) => {
+    localKeyMaySign(NETWORK);
     const tx = TransactionBuilder.fromXDR(built, NETWORK.networkPassphrase);
     tx.sign(key);
     answered?.();
@@ -189,16 +84,6 @@ function demoSigner(key: Keypair): Signer {
     sendPurse: async (call, answered) =>
       sign(await buildPurseCall({ network: NETWORK, from, onlyCode: [PURSE_CODE] }, call), answered),
   };
-}
-
-/** What cancelling `row` at `now` returns, and when the plan can next bill it. */
-function standing(row: Row, now: number) {
-  if (!row.plan) return { refund: 0n, whole: false, due: 0 };
-  const { terms, bill } = row.plan;
-  const refund = fixedPlanRefundAt(terms, bill, now);
-  const first = Number(row.subscription.period_start) + terms.trialSeconds;
-  const due = Math.max(bill.at === 0 ? first : bill.from + terms.periodSeconds, bill.pausedUntil);
-  return { refund, whole: bill.held && bill.undoable && now < bill.at + terms.undoSeconds, due };
 }
 
 const PERIODS: [number, string][] = [
@@ -442,6 +327,7 @@ export function Mine() {
       <div className="pub-card pub-wide mine" data-mine>
         <span className="eyebrow">Stellar testnet</span>
         <h1>My subscriptions</h1>
+        <NetworkSwitch here="testnet" />
         <p className="lead">
           Everything one wallet is subscribed to, across merchants, read from the ledger. No login.
         </p>

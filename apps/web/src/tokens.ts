@@ -1,4 +1,4 @@
-import { TESTNET, assetInfo, fromUnits, nativeToken } from '@berth/sdk';
+import { MAINNET, TESTNET, assetInfo, fromUnits, nativeToken } from '@berth/sdk';
 
 /** What the page knows about a token contract. */
 export interface TokenLabel {
@@ -10,7 +10,10 @@ export interface TokenLabel {
   sandbox?: boolean;
 }
 
-const labels = new Map<string, TokenLabel>([[nativeToken(TESTNET), { name: 'XLM' }]]);
+const labels = new Map<string, TokenLabel>([
+  [nativeToken(TESTNET), { name: 'XLM' }],
+  [nativeToken(MAINNET), { name: 'XLM' }],
+]);
 /** Contracts that were asked and are not a Stellar asset the page can identify. */
 const strangers = new Set<string>();
 /** Circle's issuer of USDC on Stellar testnet. */
