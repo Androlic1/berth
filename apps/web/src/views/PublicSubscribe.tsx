@@ -4,6 +4,8 @@ import {
   WrongSignerError,
   billingOf,
   fixedPlanOwning,
+  fixedPlanRecord,
+  type FixedPlanRecord,
   tokenBalance,
   type Billing,
   type FixedPlanTerms,
@@ -11,6 +13,7 @@ import {
 } from '@berth/sdk';
 import { parsePlanLink, periodText, type LinkedPlan } from '../plan';
 import { PLAN_CODE } from '../plan-code';
+import { PlanRecord } from '../record';
 import { NETWORK } from '../sandbox';
 import { SignerClock, SignerPick, SignerSending, type Signer } from '../signer';
 import { useRunsBerth } from '../trust';
@@ -104,6 +107,8 @@ function Subscribe({ plan }: { plan: LinkedPlan }) {
   const [unread, setUnread] = useState<string | null>(null);
   // The plan that binds the merchant, when its account is owned by one: null when it is not, undefined while unread.
   const [bound, setBound] = useState<FixedPlanTerms | null>();
+  // What that plan has done so far, as its own contract counted it.
+  const [record, setRecord] = useState<FixedPlanRecord>();
   useEffect(() => {
     if (genuine !== true) return;
     let live = true;
@@ -120,7 +125,16 @@ function Subscribe({ plan }: { plan: LinkedPlan }) {
               owner: account.owner,
               planCode: PLAN_CODE,
             }).then(
-              (found) => live && setBound(found?.terms ?? null),
+              (found) => {
+                if (!live) return;
+                setBound(found?.terms ?? null);
+                if (found) {
+                  void fixedPlanRecord(NETWORK, found.plan).then(
+                    (counted) => live && setRecord(counted),
+                    () => undefined,
+                  );
+                }
+              },
               () => undefined,
             );
           }
@@ -438,8 +452,13 @@ function Subscribe({ plan }: { plan: LinkedPlan }) {
                 {show(bound.price)} every {periodText(bound.periodSeconds)}
               </strong>{' '}
               and nothing else; the merchant’s own key cannot charge you.
-              {bound.undoSeconds > 0
-                ? ` You can take the latest charge back in full within ${periodText(bound.undoSeconds)} of it, without asking.`
+              {bound.undoSeconds > 0 && bound.maxUndos > 0
+                ? ` You can take the latest charge back in full within ${periodText(bound.undoSeconds)} of it, without asking${bound.maxUndos === 1 ? ', once' : `, ${bound.maxUndos} times`}.`
+                : ''}{' '}
+              If you cancel in the middle of a period, the plan returns the share of the charge that pays for
+              the time you have not used, at once and without asking the merchant.
+              {bound.trialSeconds > 0
+                ? ` Nothing is billed for the first ${periodText(bound.trialSeconds)}, once for an account.`
                 : ''}
               {bound.maxPauseSeconds > 0
                 ? ` You can pause billing for up to ${periodText(bound.maxPauseSeconds)}.`
@@ -451,6 +470,12 @@ function Subscribe({ plan }: { plan: LinkedPlan }) {
                 ? ' The plan’s price is above the limit in this link, so it could not charge you: ask for a new link.'
                 : ''}
               {bound.closed ? ' The merchant has closed this plan: it bills nobody.' : ''}
+              {record && (
+                <>
+                  {' '}
+                  <PlanRecord record={record} />
+                </>
+              )}
             </li>
           )}
           {safe && merchant && bound === null && (

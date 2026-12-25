@@ -24,7 +24,10 @@ import { send, signatureValue, type PasskeySign } from './passkey.js';
  * the merchant account in Berth, so the merchant has no way to charge but
  * through it: exactly the price, once a period, with a time in which the
  * subscriber can take the latest charge back, a pause, and price rises only
- * after notice. Anyone can send the transaction that bills.
+ * after notice. A charge is earned second by second over the period it pays
+ * for: a subscriber who cancels gets the unused share back without asking,
+ * and the merchant can take out only what was earned. Anyone can send the
+ * transaction that bills.
  */
 export interface FixedPlanTerms {
   /** The Berth contract the plan bills through. */
@@ -46,6 +49,8 @@ export interface FixedPlanTerms {
   nextPrice?: bigint;
   nextFrom?: number;
   closed: boolean;
+  /** How many charges one paying account can undo whole; after that it is refunded by time only. */
+  maxUndos: number;
 }
 
 /** What the plan remembers about one subscription. */
@@ -53,9 +58,60 @@ export interface FixedPlanBill {
   /** The latest charge, and the Unix time it was made. 0 before the first. */
   amount: bigint;
   at: number;
-  /** Whether that charge can still be undone and is set aside for it. */
+  /** Whether part of that charge is still set aside: it can be undone, or pays for time not yet passed. */
   held: boolean;
   pausedUntil: number;
+  /** How much of that charge has been freed for the merchant. */
+  released: bigint;
+  /** The Unix time the period it pays for began; the next charge is due one period later. */
+  from: number;
+  /** Whether it can be taken back whole within the plan's time to undo. */
+  undoable: boolean;
+}
+
+/**
+ * What the plan has done since it was made. Only the contract's own
+ * functions change these numbers, each when it does the thing counted.
+ */
+export interface FixedPlanRecord {
+  /** The Unix time the plan was made. */
+  since: number;
+  charges: number;
+  charged: bigint;
+  /** Charges taken back whole within the time to undo. */
+  undone: number;
+  /** Subscriptions cancelled with part of a charge returned. */
+  cancelled: number;
+  /** Everything returned to subscribers, by undoing and by cancelling. */
+  refunded: bigint;
+  priceRises: number;
+  priceCuts: number;
+}
+
+/** What the plan remembers about one paying account across all its subscriptions here. */
+export interface FixedPlanPayer {
+  /** The Unix time its one trial began. */
+  trialFrom: number;
+  /** How many charges it has undone. */
+  undos: number;
+}
+
+/**
+ * What a cancellation at `now` returns of a charge: all of it while it can
+ * be undone, afterwards the share that pays for the rest of its period,
+ * rounded up. The contract's own arithmetic, for a page that counts it down
+ * between two reads of the ledger.
+ */
+export function fixedPlanRefundAt(
+  terms: Pick<FixedPlanTerms, 'periodSeconds' | 'undoSeconds'>,
+  bill: FixedPlanBill,
+  now: number,
+): bigint {
+  if (!bill.held) return 0n;
+  if (bill.undoable && now < bill.at + terms.undoSeconds) return bill.amount;
+  const passed = Math.max(0, now - bill.from);
+  if (passed >= terms.periodSeconds) return 0n;
+  return bill.amount - (bill.amount * BigInt(passed)) / BigInt(terms.periodSeconds);
 }
 
 /** The plan's own refusals, as contracts/plan numbers them. */
@@ -71,6 +127,7 @@ export const FIXED_PLAN_ERRORS: Record<number, string> = {
   109: 'Closed',
   110: 'PauseTooLong',
   111: 'TooEarly',
+  112: 'UndoUsed',
 };
 
 /** A refusal by the plan contract itself. Berth's own refusals stay `BerthError`. */
@@ -215,6 +272,8 @@ export async function deployFixedPlan(options: {
   undoSeconds?: number;
   noticeSeconds?: number;
   maxPauseSeconds?: number;
+  /** How many charges one paying account can undo whole. 1 when left out. */
+  maxUndos?: number;
 }): Promise<{ plan: string; hash: string }> {
   const { network, payer } = options;
   if (options.salt.length !== 32) throw new Error('a plan needs a 32-byte salt');
@@ -243,6 +302,7 @@ export async function deployFixedPlan(options: {
           u64(options.undoSeconds ?? 0),
           u64(options.noticeSeconds ?? 0),
           u64(options.maxPauseSeconds ?? 0),
+          u32(options.maxUndos ?? 1),
         ],
       }),
     );
@@ -269,6 +329,7 @@ export async function fixedPlanTerms(network: Network, plan: string): Promise<Fi
     maxPauseSeconds: Number(raw.max_pause as bigint),
     ...(nextFrom ? { nextPrice: raw.next_price as bigint, nextFrom } : {}),
     closed: raw.closed as boolean,
+    maxUndos: Number(raw.max_undos),
   };
 }
 
@@ -285,10 +346,54 @@ export async function fixedPlanBill(
     at: Number(raw.at as bigint),
     held: raw.held as boolean,
     pausedUntil: Number(raw.paused_until as bigint),
+    released: raw.released as bigint,
+    from: Number(raw.from as bigint),
+    undoable: raw.undoable as boolean,
   };
 }
 
-/** How much of the merchant account is set aside for subscribers who can still undo. */
+/** What the plan has done since it was made, as its own contract counted it. */
+export async function fixedPlanRecord(network: Network, plan: string): Promise<FixedPlanRecord> {
+  const raw = (await read(network, plan, 'record')) as Record<string, unknown>;
+  return {
+    since: Number(raw.since as bigint),
+    charges: Number(raw.charges),
+    charged: raw.charged as bigint,
+    undone: Number(raw.undone),
+    cancelled: Number(raw.cancelled),
+    refunded: raw.refunded as bigint,
+    priceRises: Number(raw.price_rises),
+    priceCuts: Number(raw.price_cuts),
+  };
+}
+
+/** What the subscriber would get back by cancelling now. */
+export async function fixedPlanRefundNow(
+  network: Network,
+  plan: string,
+  payer: bigint,
+  number: number,
+): Promise<bigint> {
+  return (await read(network, plan, 'refund_now', [u64(payer), u32(number)])) as bigint;
+}
+
+/** What the merchant can take out now: what the plan's account holds beyond everything set aside. */
+export async function fixedPlanFree(network: Network, plan: string): Promise<bigint> {
+  return (await read(network, plan, 'free')) as bigint;
+}
+
+/** What the plan remembers about a paying account, if it has seen it. */
+export async function fixedPlanPayer(
+  network: Network,
+  plan: string,
+  payer: bigint,
+): Promise<FixedPlanPayer | undefined> {
+  const raw = (await read(network, plan, 'payer', [u64(payer)])) as Record<string, unknown> | undefined;
+  if (!raw) return undefined;
+  return { trialFrom: Number(raw.trial_from as bigint), undos: Number(raw.undos) };
+}
+
+/** How much of the merchant account is set aside for subscribers: charges that can be undone and time not yet earned. */
 export async function fixedPlanHeld(network: Network, plan: string): Promise<bigint> {
   return (await read(network, plan, 'held')) as bigint;
 }
@@ -338,6 +443,52 @@ export async function undoFixedPlanBill(options: {
   return { hash, amount: returned ? (scValToNative(returned) as bigint) : 0n };
 }
 
+/**
+ * Ends the subscription at any moment and returns the unused share of the
+ * latest charge: all of it while it can be undone, afterwards by time,
+ * rounded up. Signed by the subscriber; the merchant is not asked. The
+ * refund goes to the paying account in Berth, or with `toWallet` out of
+ * Berth to the address that owns the account, in the same transaction.
+ */
+export async function cancelFixedPlan(options: {
+  network: Network;
+  plan: string;
+  payer: Keypair;
+  subscriber: bigint;
+  number: number;
+  signer: PlanSigner;
+  toWallet?: boolean;
+}): Promise<{ hash: string; refund: bigint }> {
+  const { hash, returned } = await call(
+    options.network,
+    options.plan,
+    options.payer,
+    options.toWallet ? 'cancel_out' : 'cancel',
+    [u64(options.subscriber), u32(options.number)],
+    options.signer,
+  );
+  return { hash, refund: returned ? (scValToNative(returned) as bigint) : 0n };
+}
+
+/**
+ * Records that a paying account has begun its one trial. Anyone can send
+ * it; a merchant sends it before serving a new subscriber, so that leaving
+ * inside the trial and subscribing again gives no second one.
+ */
+export async function enterFixedPlan(options: {
+  network: Network;
+  plan: string;
+  payer: Keypair;
+  subscriber: bigint;
+  number: number;
+}): Promise<{ hash: string }> {
+  const { hash } = await call(options.network, options.plan, options.payer, 'enter', [
+    u64(options.subscriber),
+    u32(options.number),
+  ]);
+  return { hash };
+}
+
 /** Nothing is billed until `until` (Unix time). Signed by the subscriber. 0 ends a pause. */
 export async function pauseFixedPlan(options: {
   network: Network;
@@ -359,7 +510,7 @@ export async function pauseFixedPlan(options: {
   return { hash };
 }
 
-/** Frees a charge whose time to undo has passed. Anyone can send it. */
+/** Frees what a charge has earned so far, so the merchant can take it out. Anyone can send it. */
 export async function releaseFixedPlanBill(options: {
   network: Network;
   plan: string;
@@ -371,6 +522,20 @@ export async function releaseFixedPlanBill(options: {
     u64(options.subscriber),
     u32(options.number),
   ]);
+  return { hash };
+}
+
+/** Frees what several charges have earned so far, in one call. Anyone can send it. */
+export async function releaseFixedPlanBills(options: {
+  network: Network;
+  plan: string;
+  payer: Keypair;
+  subscriptions: { subscriber: bigint; number: number }[];
+}): Promise<{ hash: string }> {
+  const list = xdr.ScVal.scvVec(
+    options.subscriptions.map((one) => xdr.ScVal.scvVec([u64(one.subscriber), u32(one.number)])),
+  );
+  const { hash } = await call(options.network, options.plan, options.payer, 'release_all', [list]);
   return { hash };
 }
 
@@ -393,7 +558,7 @@ export async function announceFixedPlanPrice(options: {
   return { hash, from: returned ? Number(scValToNative(returned) as bigint) : 0 };
 }
 
-/** Pays income out of Berth to `to`. Signed by the merchant; only what can no longer be undone leaves. */
+/** Pays income out of Berth to `to`. Signed by the merchant; only what was earned and freed leaves. */
 export async function payOutFixedPlan(options: {
   network: Network;
   plan: string;
@@ -430,8 +595,13 @@ export async function fixedPlanOwning(
   return { plan: options.owner, terms };
 }
 
-/** What a subscriber does to a plan with a wallet: take the latest charge back, or pause. */
+/** What a subscriber does to a plan with a wallet: cancel, take the latest charge back, or pause. */
 export type FixedPlanCall =
+  /**
+   * Ends subscription `number` of account `payer` and returns the unused share of its latest charge: to the
+   * account, or with `toWallet` out of Berth to the signing wallet.
+   */
+  | { call: 'plan_cancel'; plan: string; payer: bigint; number: number; toWallet?: boolean }
   /** Returns the whole latest charge of subscription `number` of account `payer` and ends it. */
   | { call: 'plan_undo'; plan: string; payer: bigint; number: number }
   /** Nothing is billed until `until` (Unix time); 0 ends a pause. */
@@ -450,9 +620,9 @@ export async function buildFixedPlanCall(
   const { network, from } = options;
   const server = rpcServer(network);
   const args =
-    what.call === 'plan_undo'
-      ? [u64(what.payer), u32(what.number)]
-      : [u64(what.payer), u32(what.number), u64(what.until)];
+    what.call === 'plan_pause'
+      ? [u64(what.payer), u32(what.number), u64(what.until)]
+      : [u64(what.payer), u32(what.number)];
   let source: Account;
   try {
     source = await server.getAccount(from);
@@ -465,7 +635,14 @@ export async function buildFixedPlanCall(
     .addOperation(
       Operation.invokeContractFunction({
         contract: what.plan,
-        function: what.call === 'plan_undo' ? 'undo' : 'pause',
+        function:
+          what.call === 'plan_cancel'
+            ? what.toWallet
+              ? 'cancel_out'
+              : 'cancel'
+            : what.call === 'plan_undo'
+              ? 'undo'
+              : 'pause',
         args,
       }),
     )

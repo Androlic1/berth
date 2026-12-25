@@ -49,34 +49,52 @@ What Berth does not do, where it needs trust, and what was measured. The README 
   own test key. It has been run with Chromium's virtual authenticators (one built into the device, one a plain USB key) and with keys made in software, not yet
   with a phone's or a security key's passkey.
 - A plan (`contracts/plan`) binds a merchant to its terms and to nothing else. The merchant can close it, which
-  ends billing and takes back no charge. The time to undo cannot be longer than the period, so one charge per
-  subscriber is held at most; an earlier charge is final once the next is billed. A subscriber who undoes keeps
-  whatever was delivered for that charge, and can subscribe and undo again: how long an undo is allowed is the
-  merchant's choice, and zero is allowed. Where Berth keeps a fee, the merchant account receives less than the
-  price, so the merchant keeps a float in it and loses the fee on a charge that is undone; without the float the
-  plan bills nobody. A pause moves the next charge and does not stretch what was paid for; the longest pause is
-  counted from the day that charge falls due, so pausing again does not add to it. The plan cannot be switched
-  off by the merchant, but it runs on Berth: Berth's admin can pause Berth, and where no guardian key is set can
-  replace its code, which would end what a plan promises. The plan has no
-  upgrade and no admin, so its terms other than the price cannot change: a merchant who wants others makes a new
-  plan, and subscribers agree to it anew. The plan's code was written for this submission and has its own tests
-  and a run on testnet; it has not been reviewed by anyone else, and it is not deployed on mainnet.
+  ends billing and takes back no charge. Every charge is set aside whole and earned by time: a cancellation
+  returns `amount - floor(amount * seconds used / period)`, so a share that does not divide is rounded to the
+  subscriber's side by less than one unit. The merchant's free balance grows when someone calls `release` or
+  `release_all` (anyone can; the next bill of a subscription does it for the charge before) and is then exactly
+  what was earned; a payout before that call can take less than was earned, never more. The time to undo
+  cannot be longer than the period. A whole undo is limited for each paying account (`max_undos`, 1 unless the
+  merchant chose otherwise, 0 allowed); after that, charges of that account are refunded by time from their
+  first second. A trial is given once to a paying account. Both are remembered by account: a person who opens
+  a new account is a new payer, and an account that subscribed and left inside the trial before anyone called
+  `enter`, `bill` or the plan's `cancel` is not remembered. A subscriber who undoes or cancels keeps whatever
+  was delivered. Where Berth keeps a fee, the merchant account receives less than the price while refunds are
+  counted on the whole price, so the merchant keeps a float in the account and bears Berth's fee on whatever is
+  returned: all of it on an undo, the returned share's part on a cancellation. Without enough in the account
+  to cover everything set aside the plan bills nobody (`FloatTooLow`). A bill that comes late does not move
+  the schedule; if nobody bills for a whole period or more, that time is not charged afterwards and the
+  schedule starts anew at the late bill. A pause moves the next charge and does not stretch what was paid for;
+  the longest pause is counted from the day that charge falls due. A price change does not change what a
+  charge already made gives back. The record counts what the plan did, not for whom: a merchant can subscribe
+  to its own plan. The plan cannot be switched off by the merchant, but it runs on Berth: Berth's admin can
+  pause Berth, and where no guardian key is set can replace its code, which would end what a plan promises.
+  The plan has no upgrade and no admin, so its terms other than the price cannot change: a merchant who wants
+  others makes a new plan, and subscribers agree to it anew. A refund sent out with `cancel_out` goes to the
+  address that owns the account; an account owned by a passkey contract receives it there. The plan's code was
+  written for this submission and has its own tests, a property test and a run on testnet; it has not been
+  reviewed by anyone else, and it is not deployed on mainnet.
 - A purse (`contracts/purse`) pays a subscriber's own account from their wallet at the moment of a charge. It
   rests on an ordinary token allowance, which has an amount and a last ledger: the SDK asks for 90 days, the
-  network allows about six months, and the subscriber renews both. When the allowance is used up or over, a
-  charge is refused and the biller reports the account as short. The purse never moves more than the signed
-  limit leaves in a period, but inside that the owner of the merchant account can have it pay the amount into
-  the subscriber's account without charging it (`fund`): the money is then the subscriber's in the contract,
-  theirs to withdraw, and no longer in the wallet. Anyone can send `fund_and_bill`, and money moves only when
-  the plan named in it bills that subscription its price in the same call. One purse serves one Berth
-  contract. An account whose rule passes income on cannot be paid through a purse (`NotCovered`), because the
-  money would leave before the charge. The purse keeps the wallet it names for an account for the longest time
-  the network lets an entry be paid ahead, counted from enrolling and from each charge; after a longer gap the
-  entry has to be restored first. With XLM, the wallet's minimum reserve cannot be drawn. A wallet that pays
-  for several accounts gives one allowance, which they share. The purse has no admin and no upgrade. Its code
-  was written for this submission and has its own tests and a run on testnet; it has not been reviewed by
-  anyone else and is not deployed on mainnet. It was run in XLM with wallets that hold a key, not in USDC and
-  not with a wallet owned by a passkey.
+  network allows about six months, and the subscriber renews both, so the purse is not signed once and for
+  all. When the allowance is used up or over, a charge is refused and the biller reports the account as
+  short. The purse moves money only in a call that charges it in the same transaction, never more than the
+  signed limit leaves in a period. Anyone can send `fund_and_bill`, and money moves only when the plan named
+  in it bills that subscription its price in the same call. A budget is counted for each token apart, in
+  periods of fixed length from the moment it was set: what is not used in a period is not carried over,
+  changing the period's length starts a new period, and lowering the budget below what is already used takes
+  nothing back and lets nothing more through until the next period. Only what leaves the wallet counts; a
+  charge paid from a balance already in the account does not. `stop` and the budget bind the purse alone: a
+  balance the subscriber keeps in Berth can still be charged inside the subscription's limit. A wallet
+  enrolls at most 50 accounts. One purse serves one Berth contract. An account whose rule passes income on
+  cannot be paid through a purse (`NotCovered`), because the money would leave before the charge. The purse
+  keeps the wallet it names for an account for the longest time the network lets an entry be paid ahead,
+  counted from enrolling and from each charge; after a longer gap the entry has to be restored first. With
+  XLM, the wallet's minimum reserve cannot be drawn. A wallet that pays for several accounts gives one
+  allowance, which they share. The purse has no admin and no upgrade. Its code was written for this submission
+  and has its own tests, a property test and a run on testnet in XLM and in Circle's test USDC; it has not
+  been reviewed by anyone else and is not deployed on mainnet. It was run with wallets that hold a key, not
+  with a wallet owned by a passkey.
 - A contract pays for the lifetime of its code. Berth extends it by itself, to 30 days whenever less than 15
   are left, inside an ordinary call; at testnet's price on 22 December that extension would have cost about
   12,900 XLM, more than one transaction can pay, and every call would have failed from then on. Anyone can

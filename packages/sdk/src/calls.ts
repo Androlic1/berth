@@ -88,7 +88,7 @@ export async function buildCall(
   call: WalletCall,
 ): Promise<string> {
   const { network, from } = options;
-  if (call.call === 'plan_undo' || call.call === 'plan_pause') {
+  if (call.call === 'plan_cancel' || call.call === 'plan_undo' || call.call === 'plan_pause') {
     return buildFixedPlanCall(
       { network, from, validFor: options.validFor, onlyCode: options.onlyCode },
       call,

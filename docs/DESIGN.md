@@ -491,6 +491,46 @@ takes none, since a refund normally goes back to the payer. A merchant can use t
 and refunding to themselves. Closing this would mean restricting where refunds may go, which the contract cannot
 judge, so the fee is documented as cooperative.
 
+## A plan's refunds, one budget, the record
+
+**Earned by time.** A plan sets every charge aside whole and frees `floor(amount * seconds used / period)` of
+it as time passes. The alternative, paying the merchant at once and asking it back on a cancellation, makes
+the refund depend on the merchant still holding the money. Here the merchant account's owner is the plan, and
+`pay_out` sends only the balance above what is set aside, so the unused share is there when a subscriber
+cancels. Freeing is a call of its own (`release`, `release_all`, and the next bill of the subscription) so
+that a bill does not have to walk every subscriber; between two such calls the merchant's free balance is at
+most what was earned, never more. Rounding goes to the subscriber, by less than one unit.
+
+**Who moves the refund.** The amount of a refund depends on the second the transaction runs in, so a wallet
+cannot sign a transfer of it ahead: the amount it saw in the simulation is not the amount at execution. The
+subscriber therefore signs only "cancel this subscription", and the plan, which is the caller and the owner of
+the merchant account, moves the amount it computes: into the subscriber's account (`cancel`) or out to the
+account owner's address (`cancel_out`). A first version let the purse ask for the refund on the wallet's
+behalf; it worked in tests with mocked signatures and failed on the ledger for exactly this reason.
+
+**Undo and trial, remembered by paying account.** Counting the trial from each subscription and allowing an
+undo on every charge lets one account subscribe, undo and subscribe again without end. The plan keeps one
+small entry for each paying account: when its trial began and how many charges it has undone whole. After the
+plan's number of undos a charge of that account is refunded by time from its first second, which still
+returns nearly everything to someone who leaves at once and gives nothing to someone who stays the period.
+
+**The schedule.** The next charge is due one period after the last was due, not after it was made, so a
+biller that is an hour late does not make every later month start an hour later. When nobody bills for a
+whole period or more, the subscriber is not charged for that time afterwards: the late bill starts the
+schedule anew.
+
+**One budget.** Each subscription has its own limit, and a wallet with ten of them has no bound on their sum.
+The purse is the one place every charge from the wallet passes through, so it keeps the sum: a limit and a
+period for each token, set by the wallet. Periods are fixed windows, as for a subscription's limit, because
+"at most this much per period" can be said in one sentence and checked by reading two numbers. The switch is
+the same idea with a limit of nothing and no period. Both live in the purse and not in Berth, whose code on
+testnet and mainnet stays as deployed; the price is that they cover what is paid from the wallet and not a
+balance paid in ahead.
+
+**The record.** A subscriber deciding whether to sign has the merchant's page and nothing else. The plan
+counts its own charges, undos, cancellations with a refund and price changes, in the calls that do them; no
+call sets a counter. It says what happened, not to whom, and is shown as that.
+
 ## Review
 
 After the build a separate reviewer, given only the code, tried to break the contract with its own tests. It could

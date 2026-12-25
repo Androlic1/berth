@@ -5,6 +5,7 @@ import {
   billingOf,
   fixedPlanBill,
   fixedPlanOwning,
+  fixedPlanRefundAt,
   type FixedPlanBill,
   type FixedPlanTerms,
   isDepositAddress,
@@ -52,6 +53,8 @@ interface Bound {
   bill: FixedPlanBill;
   /** Unix time until which the latest charge can be taken back; 0 when it cannot. */
   undoUntil: number;
+  /** What cancelling at the ledger's time would return of the latest charge. */
+  refund: bigint;
   /** The latest time a pause may run to; 0 when none is allowed now. */
   pauseUntil: number;
 }
@@ -64,14 +67,16 @@ function boundBy(
   s: Subscription,
   now: number,
 ): Bound {
-  const undoUntil = bill.held && now < bill.at + terms.undoSeconds ? bill.at + terms.undoSeconds : 0;
-  const due = bill.at === 0 ? Number(s.period_start) + terms.trialSeconds : bill.at + terms.periodSeconds;
+  const undoUntil =
+    bill.held && bill.undoable && now < bill.at + terms.undoSeconds ? bill.at + terms.undoSeconds : 0;
+  const due = bill.at === 0 ? Number(s.period_start) + terms.trialSeconds : bill.from + terms.periodSeconds;
   const latest = due + terms.maxPauseSeconds;
   return {
     plan,
     terms,
     bill,
     undoUntil,
+    refund: fixedPlanRefundAt(terms, bill, now),
     pauseUntil: terms.maxPauseSeconds > 0 && latest > now + 60 ? latest : 0,
   };
 }
@@ -292,6 +297,14 @@ function Owned({ address, contractId, id }: { address: string; contractId: strin
       `The last charge of ${money(row.plan.bill.amount, row.subscription.token)} is back in this account, and subscription ${id.toString()}/${row.number} is ended.`,
       (now) => now.rows.find((r) => r.number === row.number)?.subscription.active === false,
     );
+  const cancelPlan = (row: Row) =>
+    row.plan &&
+    act(
+      `plan-cancel-${row.number}`,
+      { call: 'plan_cancel', plan: row.plan.plan, payer: id, number: row.number },
+      `Subscription ${id.toString()}/${row.number} is ended, and the plan returned to this account the share of the last charge that paid for time not used.`,
+      (now) => now.rows.find((r) => r.number === row.number)?.subscription.active === false,
+    );
   const pauseBilling = (row: Row, until: number) =>
     row.plan &&
     act(
@@ -441,7 +454,9 @@ function Owned({ address, contractId, id }: { address: string; contractId: strin
                         : ' Nothing has been billed yet.'}
                       {row.plan.undoUntil
                         ? ` You can take it back in full until ${when(BigInt(row.plan.undoUntil))}.`
-                        : ''}
+                        : row.plan.refund > 0n
+                          ? ` If you cancel now, about ${show(row.plan.refund)} of it comes back to this account: the share that pays for time you have not used. It grows smaller as the period passes.`
+                          : ''}
                       {row.plan.bill.pausedUntil * 1000 > Date.now()
                         ? ` Billing is paused until ${when(BigInt(row.plan.bill.pausedUntil))}.`
                         : ''}
@@ -459,6 +474,19 @@ function Owned({ address, contractId, id }: { address: string; contractId: strin
                           >
                             {busy === `undo-${row.number}` && <span className="spinner" aria-hidden />}
                             Take the last charge back and leave{with_}
+                          </button>
+                        )}
+                        {row.plan.undoUntil === 0 && row.plan.refund > 0n && (
+                          <button
+                            type="button"
+                            className="btn btn-plain btn-small"
+                            data-action={`plan-cancel-${row.number}`}
+                            disabled={busy !== null}
+                            aria-busy={busy === `plan-cancel-${row.number}`}
+                            onClick={() => void cancelPlan(row)}
+                          >
+                            {busy === `plan-cancel-${row.number}` && <span className="spinner" aria-hidden />}
+                            Cancel and get the unused share back{with_}
                           </button>
                         )}
                         {row.plan.bill.pausedUntil * 1000 > Date.now() ? (

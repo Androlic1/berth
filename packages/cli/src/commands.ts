@@ -42,6 +42,19 @@ import {
   type Deposit,
   type EventRef,
   type Plan,
+  cancelFixedPlan,
+  clearPurseBudget,
+  fixedPlanFree,
+  fixedPlanHeld,
+  fixedPlanRecord,
+  fixedPlanRefundNow,
+  fixedPlanTerms,
+  purseAccountsOf,
+  purseBudget,
+  purseStopped,
+  resumePurse,
+  setPurseBudget,
+  stopPurse,
 } from '@berth/sdk';
 import { StrKey } from '@stellar/stellar-sdk';
 import { Context, UsageError, str, type Flags } from './context.js';
@@ -130,6 +143,29 @@ Billing
                                  where a subscription stands for a price: paid,
                                  due, short or ended. Reads only, needs no key
 
+A plan contract, and paying from the wallet
+  fixed-plan show <plan>         a plan contract's terms and its own record:
+                                 charges made, undone, cancelled with a refund,
+                                 price rises, and what is set aside and free.
+                                 Reads only, needs no key
+  fixed-plan refund <plan> <payer-id> <number>
+                                 what cancelling now would return. Reads only
+  fixed-plan cancel <plan> <payer-id> <number> [--to-wallet]
+                                 the subscriber cancels and gets the unused
+                                 share of the period back, into the account or
+                                 with --to-wallet out to the wallet that owns it
+  purse show --purse <contract> [--wallet <address>]
+                                 a wallet's budget across all its subscriptions,
+                                 what is used in this period, whether it stopped
+                                 everything, and its enrolled accounts. Reads only
+  purse budget --purse <contract> --limit <x> --every <period>
+                                 the wallet lets the purse take at most <x> per
+                                 period for all its subscriptions together
+  purse budget --purse <contract> --clear
+  purse stop|resume --purse <contract>
+                                 the wallet stops, or resumes, every
+                                 subscription paid from it through the purse
+
 Telling a server
   notify once|run --url <https://...> --secret <text>
       [--types a,b|all] [--interval <s>] [--from-ledger <n>]
@@ -204,6 +240,8 @@ const BOOLEAN = new Set([
   'rescan',
   'exact',
   'cancel-lapsed',
+  'to-wallet',
+  'clear',
 ]);
 const REPEATED = new Set(['attester', 'share', 'plan']);
 /** Every flag that takes a value. A flag in neither list is a typing mistake and is refused. */
@@ -252,6 +290,7 @@ const VALUED = new Set([
   'token',
   'types',
   'url',
+  'wallet',
   'wasm',
   'wasm-hash',
 ]);
@@ -1198,6 +1237,132 @@ const COMMANDS: Record<string, Handler> = {
       state[billing.state]!,
       `period      ${day(billing.periodStart)} to ${day(billing.periodEnd)}`,
       `charged     ${c.show(billing.charged, subscription.token)} in this period`,
+    ]);
+  },
+
+  async 'fixed-plan'(c, [action, plan, payerText, numberText]) {
+    const usage =
+      'usage: berth fixed-plan show <plan> | refund <plan> <payer-id> <number> | cancel <plan> <payer-id> <number> [--to-wallet]';
+    if (!['show', 'refund', 'cancel'].includes(action ?? '') || !plan) throw new UsageError(usage);
+    if (!StrKey.isValidContract(plan))
+      throw new UsageError('a plan is named by the address of its contract (C...)');
+    if (action === 'show') {
+      const [terms, record, held, free] = await Promise.all([
+        fixedPlanTerms(c.network, plan),
+        fixedPlanRecord(c.network, plan),
+        fixedPlanHeld(c.network, plan),
+        fixedPlanFree(c.network, plan),
+      ]);
+      const day = (seconds: number) => new Date(seconds * 1000).toISOString();
+      const times = (count: number) => (count === 0 ? 'never' : count === 1 ? 'once' : `${count} times`);
+      c.print({ plan, terms, record, held, free }, [
+        `plan ${plan}`,
+        `bills       ${c.show(terms.price, terms.token)} every ${span(terms.periodSeconds)}, through merchant account ${terms.account} of ${terms.berth}`,
+        `trial       ${terms.trialSeconds ? span(terms.trialSeconds) : 'none'}, once for a paying account`,
+        `undo        ${terms.undoSeconds ? `the whole charge within ${span(terms.undoSeconds)}, ${terms.maxUndos} for a paying account` : 'none'}; a cancellation returns the unused share of the period at any time`,
+        `price rises after ${span(terms.noticeSeconds || 1)} of notice${terms.nextFrom ? `; ${c.show(terms.nextPrice ?? 0n, terms.token)} from ${day(terms.nextFrom)}` : ''}`,
+        `since       ${day(record.since)}${terms.closed ? ', closed' : ''}`,
+        `charged     ${times(record.charges)}, ${c.show(record.charged, terms.token)} in all`,
+        `undone      ${times(record.undone)}; cancelled with a refund ${times(record.cancelled)}; ${c.show(record.refunded, terms.token)} returned in all`,
+        `price       raised ${times(record.priceRises)}, lowered ${times(record.priceCuts)}`,
+        `set aside   ${c.show(held, terms.token)} for subscribers; ${c.show(free, terms.token)} free for the merchant`,
+      ]);
+      return;
+    }
+    const number = Number(numberText);
+    if (!/^\d{1,10}$/.test(numberText ?? '') || number < 1 || number > 4_294_967_295)
+      throw new UsageError(usage);
+    const payer = c.id(payerText);
+    if (action === 'refund') {
+      const [terms, refund] = await Promise.all([
+        fixedPlanTerms(c.network, plan),
+        fixedPlanRefundNow(c.network, plan, payer, number),
+      ]);
+      c.print({ plan, payer, number, refund }, [
+        `cancelling subscription ${payer}/${number} now would return ${c.show(refund, terms.token)}`,
+      ]);
+      return;
+    }
+    const key = c.signer();
+    const toWallet = c.flags['to-wallet'] === true;
+    const terms = await fixedPlanTerms(c.network, plan);
+    const sent = await cancelFixedPlan({
+      network: c.network,
+      plan,
+      payer: key,
+      subscriber: payer,
+      number,
+      signer: key,
+      toWallet,
+    });
+    c.print({ hash: sent.hash, refund: sent.refund }, [
+      `subscription ${payer}/${number} ended; ${c.show(sent.refund, terms.token)} returned to ${toWallet ? 'the wallet' : `account ${payer}`}`,
+      c.tx(sent.hash),
+    ]);
+  },
+
+  async purse(c, [action]) {
+    const usage =
+      'usage: berth purse show|budget|stop|resume --purse <contract> [--wallet <address>] [--limit <x> --every <period> | --clear]';
+    if (!['show', 'budget', 'stop', 'resume'].includes(action ?? '')) throw new UsageError(usage);
+    const purse = str(c.flags.purse);
+    if (!purse || !StrKey.isValidContract(purse)) {
+      throw new UsageError('--purse must be the address of a purse contract (C...)');
+    }
+    const token = c.token();
+    if (action === 'show') {
+      const wallet = str(c.flags.wallet) ?? c.signer().publicKey();
+      const [budget, stopped, accounts] = await Promise.all([
+        purseBudget(c.network, { purse, wallet, token }),
+        purseStopped(c.network, purse, wallet),
+        purseAccountsOf(c.network, purse, wallet),
+      ]);
+      c.print({ purse, wallet, budget, stopped, accounts }, [
+        `wallet ${wallet}`,
+        budget
+          ? `budget      ${c.show(budget.limit, token)} every ${span(budget.periodSeconds)} for all subscriptions together; ${c.show(budget.used, token)} used since ${new Date(budget.from * 1000).toISOString()}`
+          : `budget      none in ${c.tokenName(token)}: only each subscription's own limit and the allowance bound it`,
+        stopped ? 'stopped     everything paid from this wallet is stopped' : 'stopped     no',
+        `accounts    ${accounts.length ? accounts.join(', ') : 'none enrolled'}`,
+      ]);
+      return;
+    }
+    const wallet = c.signer();
+    if (action === 'budget') {
+      if (c.flags.clear === true) {
+        const sent = await clearPurseBudget({ network: c.network, purse, payer: wallet, wallet, token });
+        c.print({ hash: sent.hash }, ['the budget is removed', c.tx(sent.hash)]);
+        return;
+      }
+      if (!str(c.flags.limit) || !str(c.flags.every)) throw new UsageError(usage);
+      const limit = c.amount(str(c.flags.limit));
+      const periodSeconds = duration(str(c.flags.every));
+      const sent = await setPurseBudget({
+        network: c.network,
+        purse,
+        payer: wallet,
+        wallet,
+        token,
+        limit,
+        periodSeconds,
+      });
+      c.print({ hash: sent.hash }, [
+        `at most ${c.show(limit, token)} every ${span(periodSeconds)} leaves this wallet for all its subscriptions together`,
+        c.tx(sent.hash),
+      ]);
+      return;
+    }
+    const sent = await (action === 'stop' ? stopPurse : resumePurse)({
+      network: c.network,
+      purse,
+      payer: wallet,
+      wallet,
+    });
+    c.print({ hash: sent.hash }, [
+      action === 'stop'
+        ? 'stopped: nothing is paid from this wallet through the purse until it resumes'
+        : 'resumed: charges are paid from this wallet again',
+      c.tx(sent.hash),
     ]);
   },
 

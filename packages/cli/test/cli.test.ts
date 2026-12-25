@@ -222,6 +222,33 @@ test('plans for billing are checked before anything is read or sent', async () =
   );
 });
 
+test('a plan contract and a purse are named by their addresses, and a budget needs a limit and a period', async () => {
+  const { c } = context();
+  await assert.rejects(run(['fixed-plan'], c), /usage: berth fixed-plan show <plan>/);
+  await assert.rejects(run(['fixed-plan', 'show'], c), /usage: berth fixed-plan/);
+  await assert.rejects(
+    run(['fixed-plan', 'show', 'pro'], c),
+    /a plan is named by the address of its contract/,
+  );
+  const plan = 'CB375RUL2TJDECUFWPORQYXUPXYZKZ2URAAUCNBMP2VRNMSOWOKPPM4A';
+  await assert.rejects(run(['fixed-plan', 'refund', plan, '3'], c), /usage: berth fixed-plan/);
+  await assert.rejects(run(['fixed-plan', 'cancel', plan, '3', 'first'], c), /usage: berth fixed-plan/);
+  // Cancelling signs: with no key chosen nothing is asked of the network.
+  await assert.rejects(
+    run(['fixed-plan', 'cancel', plan, '3', '1'], c),
+    /pass --as <key name> or set BERTH_SECRET/,
+  );
+  assert.equal(parse(['fixed-plan', 'cancel', plan, '3', '1', '--to-wallet']).flags['to-wallet'], true);
+  await assert.rejects(run(['purse', 'empty'], c), /usage: berth purse show\|budget\|stop\|resume/);
+  await assert.rejects(run(['purse', 'show'], c), /--purse must be the address of a purse contract/);
+  for (const action of ['budget', 'stop', 'resume']) {
+    const named = context({ purse: plan });
+    await assert.rejects(run(['purse', action], named.c), /pass --as <key name> or set BERTH_SECRET/);
+  }
+  const wrong = context({ purse: 'GA7QYNF7SOWQ3GLR2BGMZEHXAVIRZA4KVWLTJJFC7MGXUA74P7UJVSGZ' });
+  await assert.rejects(run(['purse', 'stop'], wrong.c), /--purse must be the address of a purse contract/);
+});
+
 test('asking where a subscription stands needs a price', async () => {
   const { c } = context();
   await assert.rejects(run(['billing', '3', '1'], c), /usage: berth billing <payer-id> <number> --price <x>/);

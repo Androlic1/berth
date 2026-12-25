@@ -211,7 +211,7 @@ export function PublicAudit({ contract }: { contract: string }) {
               <p className="empty">No deposit in the ledgers the RPC keeps.</p>
             )}
             <div className="table-wrap">
-              <table className="table">
+              <table className="table audit-deposits">
                 <tbody>
                   {[...report.deposits]
                     .reverse()

@@ -26,6 +26,11 @@ import { send } from './passkey.js';
  * the charge is short of, never more than the limit the subscriber signed
  * still leaves in the current period. The charge is in the same
  * transaction, so a charge that is refused takes nothing from the wallet.
+ *
+ * The wallet can also set one budget for everything the purse takes from it
+ * in a period, across all its subscriptions and merchants, and stop all of
+ * them with one call. The allowance is the token's own and expires: it has
+ * to be renewed before the ledger it was given until.
  */
 
 /** The purse's own refusals, as contracts/purse numbers them. */
@@ -41,7 +46,21 @@ export const PURSE_ERRORS: Record<number, string> = {
   209: 'NotCovered',
   210: 'NotThisPlan',
   211: 'NotBilled',
+  212: 'Stopped',
+  213: 'OverBudget',
+  214: 'BadBudget',
+  215: 'TooManyAccounts',
 };
+
+/** The most a purse may take from a wallet in one token per period, for all its subscriptions together. */
+export interface PurseBudget {
+  limit: bigint;
+  periodSeconds: number;
+  /** The Unix time the current period began. */
+  from: number;
+  /** What has left the wallet in the current period. */
+  used: bigint;
+}
 
 /** A refusal by the purse contract itself. The plan's stay `FixedPlanError`, Berth's `BerthError`. */
 export class PurseError extends Error {
@@ -290,32 +309,6 @@ export async function chargeFromWallet(options: {
 }
 
 /**
- * Moves into the subscriber's account what a charge of `amount` is short
- * of and charges nothing. Signed by the owner of the merchant account. For
- * a merchant whose charge has to be a transaction of its own;
- * `chargeFromWallet` does both in one.
- */
-export async function fundFromWallet(options: {
-  network: Network;
-  purse: string;
-  merchant: Keypair;
-  subscriber: bigint;
-  number: number;
-  amount: bigint;
-}): Promise<{ hash: string; moved: bigint }> {
-  const { hash, returned } = await callContract(
-    options.network,
-    options.purse,
-    options.merchant,
-    'fund',
-    [u64(options.subscriber), u32(options.number), i128(options.amount)],
-    options.merchant,
-    refused,
-  );
-  return { hash, moved: amountOf(returned) };
-}
-
-/**
  * Bills a subscription through its plan contract, taking the price from
  * the subscriber's wallet in the same transaction. Any funded key can send
  * it; nobody's signature is asked. When the plan would not bill, nothing
@@ -341,6 +334,136 @@ export async function billFromWallet(options: {
   return { hash, moved: amountOf(returned) };
 }
 
+/** The accounts `wallet` enrolled in the purse and has not left. */
+export async function purseAccountsOf(network: Network, purse: string, wallet: string): Promise<bigint[]> {
+  return (await readContract(network, purse, 'accounts_of', [address(wallet)], refused)) as bigint[];
+}
+
+/** Whether `wallet` has stopped everything paid from it through the purse. */
+export async function purseStopped(network: Network, purse: string, wallet: string): Promise<boolean> {
+  return (await readContract(network, purse, 'stopped', [address(wallet)], refused)) as boolean;
+}
+
+/** The budget of `wallet` in `token` as it stands now, with what was used in the current period. Undefined when it set none. */
+export async function purseBudget(
+  network: Network,
+  options: { purse: string; wallet: string; token: string },
+): Promise<PurseBudget | undefined> {
+  const raw = (await readContract(
+    network,
+    options.purse,
+    'budget',
+    [address(options.wallet), address(options.token)],
+    refused,
+  )) as Record<string, unknown> | undefined | null;
+  if (!raw) return undefined;
+  return {
+    limit: raw.limit as bigint,
+    periodSeconds: Number(raw.period as bigint),
+    from: Number(raw.from as bigint),
+    used: raw.used as bigint,
+  };
+}
+
+const signerAddress = (signer: PlanSigner) =>
+  signer instanceof Keypair ? signer.publicKey() : signer.account;
+
+/**
+ * Sets the most the purse may take from the wallet in `token` per
+ * `periodSeconds`, for all its subscriptions and merchants together. Signed
+ * by the wallet; nobody else can set or change it. A limit of zero lets
+ * nothing through.
+ */
+export async function setPurseBudget(options: {
+  network: Network;
+  purse: string;
+  payer: Keypair;
+  wallet: PlanSigner;
+  token: string;
+  limit: bigint;
+  periodSeconds: number;
+}): Promise<{ hash: string }> {
+  if (options.limit < 0n || !(options.periodSeconds > 0)) throw new PurseError(214, PURSE_ERRORS[214]!);
+  const { hash } = await callContract(
+    options.network,
+    options.purse,
+    options.payer,
+    'set_budget',
+    [
+      address(signerAddress(options.wallet)),
+      address(options.token),
+      i128(options.limit),
+      u64(options.periodSeconds),
+    ],
+    options.wallet,
+    refused,
+  );
+  return { hash };
+}
+
+/** Removes the wallet's budget in `token`. Signed by the wallet. */
+export async function clearPurseBudget(options: {
+  network: Network;
+  purse: string;
+  payer: Keypair;
+  wallet: PlanSigner;
+  token: string;
+}): Promise<{ hash: string }> {
+  const { hash } = await callContract(
+    options.network,
+    options.purse,
+    options.payer,
+    'clear_budget',
+    [address(signerAddress(options.wallet)), address(options.token)],
+    options.wallet,
+    refused,
+  );
+  return { hash };
+}
+
+/**
+ * Stops everything paid from the wallet through the purse, for all its
+ * accounts and merchants, until `resumePurse`. Signed by the wallet. The
+ * subscriptions stay as they are in Berth; a balance already paid into a
+ * Berth account can still be charged inside its limit.
+ */
+export async function stopPurse(options: {
+  network: Network;
+  purse: string;
+  payer: Keypair;
+  wallet: PlanSigner;
+}): Promise<{ hash: string }> {
+  const { hash } = await callContract(
+    options.network,
+    options.purse,
+    options.payer,
+    'stop',
+    [address(signerAddress(options.wallet))],
+    options.wallet,
+    refused,
+  );
+  return { hash };
+}
+
+/** Lets charges be paid from the wallet again. Signed by the wallet. */
+export async function resumePurse(options: {
+  network: Network;
+  purse: string;
+  payer: Keypair;
+  wallet: PlanSigner;
+}): Promise<{ hash: string }> {
+  const { hash } = await callContract(
+    options.network,
+    options.purse,
+    options.payer,
+    'resume',
+    [address(signerAddress(options.wallet))],
+    options.wallet,
+    refused,
+  );
+  return { hash };
+}
+
 /** What a subscriber does about a purse with a wallet. */
 export type PurseCall =
   /** Lets the purse take up to `amount` of `token` from the signing wallet until ledger `until`. Zero ends it. */
@@ -348,7 +471,41 @@ export type PurseCall =
   /** Names the signing wallet as the one that backs account `account`. */
   | { call: 'purse_enroll'; purse: string; account: bigint }
   /** The purse moves nothing for account `account` any more. */
-  | { call: 'purse_leave'; purse: string; account: bigint };
+  | { call: 'purse_leave'; purse: string; account: bigint }
+  /** At most `limit` of `token` leaves the signing wallet per `periodSeconds`, for all subscriptions together. */
+  | { call: 'purse_budget'; purse: string; token: string; limit: bigint; periodSeconds: number }
+  /** Removes the signing wallet's budget in `token`. */
+  | { call: 'purse_clear_budget'; purse: string; token: string }
+  /** Stops, or resumes, everything paid from the signing wallet through the purse. */
+  | { call: 'purse_stop'; purse: string }
+  | { call: 'purse_resume'; purse: string };
+
+function purseCallParts(from: string, what: PurseCall): [string, string, xdr.ScVal[]] {
+  switch (what.call) {
+    case 'purse_approve':
+      return [
+        what.token,
+        'approve',
+        [address(from), address(what.purse), i128(what.amount), u32(what.amount === 0n ? 0 : what.until)],
+      ];
+    case 'purse_enroll':
+      return [what.purse, 'enroll', [address(from), u64(what.account)]];
+    case 'purse_leave':
+      return [what.purse, 'leave', [address(from), u64(what.account)]];
+    case 'purse_budget':
+      return [
+        what.purse,
+        'set_budget',
+        [address(from), address(what.token), i128(what.limit), u64(what.periodSeconds)],
+      ];
+    case 'purse_clear_budget':
+      return [what.purse, 'clear_budget', [address(from), address(what.token)]];
+    case 'purse_stop':
+      return [what.purse, 'stop', [address(from)]];
+    case 'purse_resume':
+      return [what.purse, 'resume', [address(from)]];
+  }
+}
 
 /**
  * Builds a subscriber's call for a wallet to sign, as `buildCall` does for
@@ -363,18 +520,7 @@ export async function buildPurseCall(
 ): Promise<string> {
   const { network, from } = options;
   const server = rpcServer(network);
-  const [contract, name, args] =
-    what.call === 'purse_approve'
-      ? ([
-          what.token,
-          'approve',
-          [address(from), address(what.purse), i128(what.amount), u32(what.amount === 0n ? 0 : what.until)],
-        ] as const)
-      : ([
-          what.purse,
-          what.call === 'purse_enroll' ? 'enroll' : 'leave',
-          [address(from), u64(what.account)],
-        ] as const);
+  const [contract, name, args] = purseCallParts(from, what);
   let source: Account;
   try {
     source = await server.getAccount(from);
@@ -384,7 +530,7 @@ export async function buildPurseCall(
     );
   }
   const tx = new TransactionBuilder(source, { fee: '100', networkPassphrase: network.networkPassphrase })
-    .addOperation(Operation.invokeContractFunction({ contract, function: name, args: [...args] }))
+    .addOperation(Operation.invokeContractFunction({ contract, function: name, args }))
     .setTimeout(options.validFor ?? 120)
     .build();
   const sim = await server.simulateTransaction(tx);

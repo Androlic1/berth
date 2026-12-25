@@ -144,6 +144,7 @@ fn plan_for(s: &Setup) -> plan::Client<'static> {
             6 * HOUR,
             3 * DAY_S,
             7 * DAY_S,
+            1u32,
         ),
     );
     plan::Client::new(&s.env, &id)
@@ -234,7 +235,6 @@ fn nothing_moves_when_the_account_already_holds_enough() {
     s.berth.deposit(&s.wallet, &s.payer, &s.token, &(2 * PRICE));
     let before = in_wallet(&s);
     assert_eq!(s.purse.shortfall(&s.payer, &number, &PRICE), 0);
-    assert_eq!(s.purse.fund(&s.payer, &number, &PRICE), 0);
     assert_eq!(s.purse.fund_and_charge(&s.payer, &number, &PRICE), 0);
     assert_eq!(in_wallet(&s), before);
     assert_eq!(in_berth(&s, s.payer), PRICE);
@@ -247,23 +247,25 @@ fn nothing_moves_when_the_account_already_holds_enough() {
 }
 
 #[test]
-fn funding_alone_leaves_the_money_in_the_subscribers_own_account() {
+fn money_leaves_the_wallet_only_in_a_call_that_charges_it() {
     let s = setup();
     let number = subscribe(&s, 2 * PRICE);
-    assert_eq!(s.purse.fund(&s.payer, &number, &PRICE), PRICE);
+    // Every call that moves money charges it in the same breath: the account never keeps any of it.
+    assert_eq!(s.purse.fund_and_charge(&s.payer, &number, &PRICE), PRICE);
     assert_eq!(in_wallet(&s), START - PRICE);
-    assert_eq!(in_berth(&s, s.payer), PRICE);
-    assert_eq!(in_berth(&s, s.shop), 0);
-    // A second funding of the same charge finds the account covered.
-    assert_eq!(s.purse.fund(&s.payer, &number, &PRICE), 0);
-    assert_eq!(in_wallet(&s), START - PRICE);
-    // The charge is then a transaction of its own, as it always was.
-    s.berth.charge(&s.payer, &number, &PRICE);
+    assert_eq!(in_berth(&s, s.payer), 0);
     assert_eq!(in_berth(&s, s.shop), PRICE);
-    // And what was not charged is the subscriber's to take back.
-    assert_eq!(s.purse.fund(&s.payer, &number, &PRICE), PRICE);
-    s.berth.withdraw(&s.payer, &s.token, &s.wallet, &PRICE);
-    assert_eq!(in_wallet(&s), START - PRICE);
+    // A charge the plan refuses takes the move back with it.
+    let plan = plan_for(&s);
+    let planned = subscribe_to(&s, plan.terms().account, 2 * PRICE, 0, 0);
+    s.purse.fund_and_bill(&plan.address, &s.payer, &planned);
+    let before = in_wallet(&s);
+    assert!(s
+        .purse
+        .try_fund_and_bill(&plan.address, &s.payer, &planned)
+        .is_err());
+    assert_eq!(in_wallet(&s), before);
+    assert_eq!(in_berth(&s, s.payer), 0);
     empty(&s);
 }
 
@@ -273,7 +275,7 @@ fn an_amount_above_what_the_limit_leaves_is_refused() {
     let number = subscribe(&s, PRICE);
     for amount in [PRICE + 1, 2 * PRICE, i128::MAX] {
         assert_eq!(
-            s.purse.try_fund(&s.payer, &number, &amount),
+            s.purse.try_fund_and_charge(&s.payer, &number, &amount),
             Err(Ok(Error::AboveLimit))
         );
         assert_eq!(
@@ -287,7 +289,7 @@ fn an_amount_above_what_the_limit_leaves_is_refused() {
     }
     for amount in [0, -1, i128::MIN] {
         assert_eq!(
-            s.purse.try_fund(&s.payer, &number, &amount),
+            s.purse.try_fund_and_charge(&s.payer, &number, &amount),
             Err(Ok(Error::BadAmount))
         );
     }
@@ -302,7 +304,7 @@ fn once_the_period_is_charged_nothing_more_moves_until_the_next() {
     assert_eq!(s.purse.room(&s.payer, &number), 0);
     for amount in [1, PRICE] {
         assert_eq!(
-            s.purse.try_fund(&s.payer, &number, &amount),
+            s.purse.try_fund_and_charge(&s.payer, &number, &amount),
             Err(Ok(Error::AboveLimit))
         );
         assert_eq!(
@@ -312,7 +314,7 @@ fn once_the_period_is_charged_nothing_more_moves_until_the_next() {
     }
     later(&s, DAY_S - 1);
     assert_eq!(
-        s.purse.try_fund(&s.payer, &number, &1),
+        s.purse.try_fund_and_charge(&s.payer, &number, &1),
         Err(Ok(Error::AboveLimit))
     );
     assert_eq!(in_wallet(&s), START - PRICE);
@@ -365,7 +367,7 @@ fn the_total_the_subscriber_set_bounds_it_too() {
     later(&s, DAY_S);
     assert_eq!(s.purse.room(&s.payer, &number), 0);
     assert_eq!(
-        s.purse.try_fund(&s.payer, &number, &1),
+        s.purse.try_fund_and_charge(&s.payer, &number, &1),
         Err(Ok(Error::AboveLimit))
     );
     assert_eq!(in_wallet(&s), START - 80_000_000);
@@ -380,7 +382,7 @@ fn an_ended_subscription_moves_nothing() {
     s.berth.cancel_subscription(&s.wallet, &s.payer, &number);
     assert_eq!(s.purse.room(&s.payer, &number), 0);
     assert_eq!(
-        s.purse.try_fund(&s.payer, &number, &PRICE),
+        s.purse.try_fund_and_charge(&s.payer, &number, &PRICE),
         Err(Ok(Error::Ended))
     );
     assert_eq!(
@@ -403,7 +405,7 @@ fn an_ended_subscription_moves_nothing() {
     // One that never existed.
     assert_eq!(s.purse.room(&s.payer, &9), 0);
     assert_eq!(
-        s.purse.try_fund(&s.payer, &9, &PRICE),
+        s.purse.try_fund_and_charge(&s.payer, &9, &PRICE),
         Err(Ok(Error::NoSubscription))
     );
     untouched(&s);
@@ -485,7 +487,7 @@ fn a_wallet_that_never_enrolled_pays_nothing() {
         },
     );
     assert_eq!(
-        s.purse.try_fund(&account, &number, &PRICE),
+        s.purse.try_fund_and_charge(&account, &number, &PRICE),
         Err(Ok(Error::NotEnrolled))
     );
     assert_eq!(
@@ -513,7 +515,7 @@ fn without_an_allowance_that_covers_it_nothing_moves() {
         Err(Ok(Error::AllowanceTooLow))
     );
     assert_eq!(
-        s.purse.try_fund(&s.payer, &number, &PRICE),
+        s.purse.try_fund_and_charge(&s.payer, &number, &PRICE),
         Err(Ok(Error::AllowanceTooLow))
     );
     // Set to zero by the subscriber: the way out that asks nothing of the purse.
@@ -548,7 +550,7 @@ fn an_allowance_that_has_expired_moves_nothing() {
         Err(Ok(Error::AllowanceTooLow))
     );
     assert_eq!(
-        s.purse.try_fund(&s.payer, &number, &PRICE),
+        s.purse.try_fund_and_charge(&s.payer, &number, &PRICE),
         Err(Ok(Error::AllowanceTooLow))
     );
     assert_eq!(in_wallet(&s), START - PRICE);
@@ -571,7 +573,7 @@ fn a_wallet_that_holds_too_little_is_not_charged_in_part() {
         Err(Ok(Error::WalletTooLow))
     );
     assert_eq!(
-        s.purse.try_fund(&s.payer, &number, &PRICE),
+        s.purse.try_fund_and_charge(&s.payer, &number, &PRICE),
         Err(Ok(Error::WalletTooLow))
     );
     assert_eq!(in_wallet(&s), PRICE - 1);
@@ -604,7 +606,10 @@ fn a_stranger_cannot_make_money_move() {
                 sub_invokes: &[],
             },
         }]);
-        assert!(s.purse.try_fund(&s.payer, &number, &PRICE).is_err());
+        assert!(s
+            .purse
+            .try_fund_and_charge(&s.payer, &number, &PRICE)
+            .is_err());
         assert!(s
             .purse
             .try_fund_and_charge(&s.payer, &number, &PRICE)
@@ -612,13 +617,16 @@ fn a_stranger_cannot_make_money_move() {
     }
     // Nobody signs at all.
     s.env.set_auths(&[]);
-    assert!(s.purse.try_fund(&s.payer, &number, &PRICE).is_err());
+    assert!(s
+        .purse
+        .try_fund_and_charge(&s.payer, &number, &PRICE)
+        .is_err());
     assert!(s
         .purse
         .try_fund_and_charge(&s.payer, &number, &PRICE)
         .is_err());
     // There is no call that names where the money goes: an account of the stranger's own gets nothing.
-    assert!(s.purse.try_fund(&own, &number, &PRICE).is_err());
+    assert!(s.purse.try_fund_and_charge(&own, &number, &PRICE).is_err());
     assert_eq!(in_berth(&s, own), 0);
     assert_eq!(in_berth(&s, s.shop), 0);
     untouched(&s);
@@ -676,7 +684,7 @@ fn after_leaving_nothing_moves() {
     // The allowance is still there and the limit has room. It moves nothing.
     assert!(TokenClient::new(&s.env, &s.token).allowance(&s.wallet, &s.purse.address) >= PRICE);
     assert_eq!(
-        s.purse.try_fund(&s.payer, &number, &PRICE),
+        s.purse.try_fund_and_charge(&s.payer, &number, &PRICE),
         Err(Ok(Error::NotEnrolled))
     );
     assert_eq!(
@@ -801,6 +809,7 @@ fn a_subscription_is_billed_only_through_the_plan_it_pays() {
             0u64,
             0u64,
             0u64,
+            1u32,
         ),
     );
     assert_eq!(
@@ -831,6 +840,7 @@ fn a_contract_that_only_says_it_is_a_plan_moves_nothing() {
             next_price: 0,
             next_from: 0,
             closed: false,
+            max_undos: 1,
         },),
     );
     assert_eq!(
@@ -874,7 +884,7 @@ fn an_account_whose_rule_passes_money_on_is_not_paid_into() {
     );
     // Paying in would leave the charge uncovered, so nothing is paid in.
     assert_eq!(
-        s.purse.try_fund(&s.payer, &number, &PRICE),
+        s.purse.try_fund_and_charge(&s.payer, &number, &PRICE),
         Err(Ok(Error::NotCovered))
     );
     assert_eq!(
@@ -947,7 +957,7 @@ fn every_step_is_published() {
     let s = setup();
     let number = subscribe(&s, 2 * PRICE);
     s.berth.deposit(&s.wallet, &s.payer, &s.token, &10_000_000);
-    s.purse.fund(&s.payer, &number, &PRICE);
+    s.purse.fund_and_charge(&s.payer, &number, &PRICE);
     let funded = Funded {
         payer: s.payer,
         number,
@@ -989,4 +999,305 @@ fn every_step_is_published() {
             .events(),
         &[enrolled.to_xdr(&s.env, &s.purse.address)]
     );
+}
+
+/// A second shop and a subscription of the same wallet's account to it.
+fn second_shop(s: &Setup, limit: i128) -> (u64, u32) {
+    let shop = s.berth.open_account(&s.merchant);
+    (shop, subscribe_to(s, shop, limit, 0, 0))
+}
+
+#[test]
+fn one_budget_bounds_every_subscription_of_the_wallet_together() {
+    let s = setup();
+    let first = subscribe(&s, 2 * PRICE);
+    let (other_shop, second) = second_shop(&s, 2 * PRICE);
+    // A second account of the same wallet, with a subscription of its own.
+    let account = s.berth.open_account(&s.wallet);
+    s.purse.enroll(&s.wallet, &account);
+    let third = s.berth.subscribe(
+        &account,
+        &berth::Terms {
+            merchant: s.shop,
+            token: s.token.clone(),
+            limit: 2 * PRICE,
+            period: DAY_S,
+            max_total: 0,
+            expires_at: 0,
+        },
+    );
+    // Each subscription would allow 10 a day, 30 in all. The wallet allows 12 a day to all of them.
+    let limit = 2 * PRICE + PRICE / 5 * 2;
+    s.purse.set_budget(&s.wallet, &s.token, &limit, &DAY_S);
+    assert_eq!(s.purse.fund_and_charge(&s.payer, &first, &PRICE), PRICE);
+    assert_eq!(s.purse.fund_and_charge(&s.payer, &second, &PRICE), PRICE);
+    let budget = s.purse.budget(&s.wallet, &s.token).unwrap();
+    assert_eq!((budget.limit, budget.used), (limit, 2 * PRICE));
+    let before = in_wallet(&s);
+    // A third charge of 5 would make 15: refused, on whichever account and to whichever merchant.
+    for (payer, number) in [(s.payer, first), (s.payer, second), (account, third)] {
+        assert_eq!(
+            s.purse.try_fund_and_charge(&payer, &number, &PRICE),
+            Err(Ok(Error::OverBudget))
+        );
+        assert_eq!(
+            s.purse.try_shortfall(&payer, &number, &PRICE),
+            Err(Ok(Error::OverBudget))
+        );
+    }
+    assert_eq!(in_wallet(&s), before);
+    // What the budget leaves still goes through, to the stroop, and then nothing does.
+    assert_eq!(
+        s.purse.fund_and_charge(&account, &third, &(PRICE / 5 * 2)),
+        PRICE / 5 * 2
+    );
+    assert_eq!(
+        s.purse.try_fund_and_charge(&account, &third, &1),
+        Err(Ok(Error::OverBudget))
+    );
+    assert_eq!(in_wallet(&s), START - limit);
+    assert_eq!(in_berth(&s, other_shop), PRICE);
+    empty(&s);
+}
+
+#[test]
+fn a_budget_starts_again_with_each_of_its_periods() {
+    let s = setup();
+    let number = subscribe(&s, PRICE);
+    // 5 every three days, under a subscription that would allow 5 a day.
+    let set = s.env.ledger().timestamp();
+    s.purse
+        .set_budget(&s.wallet, &s.token, &PRICE, &(3 * DAY_S));
+    assert_eq!(s.purse.fund_and_charge(&s.payer, &number, &PRICE), PRICE);
+    later(&s, DAY_S);
+    assert_eq!(
+        s.purse.try_fund_and_charge(&s.payer, &number, &PRICE),
+        Err(Ok(Error::OverBudget))
+    );
+    later(&s, 2 * DAY_S - 1);
+    assert_eq!(
+        s.purse.try_fund_and_charge(&s.payer, &number, &PRICE),
+        Err(Ok(Error::OverBudget))
+    );
+    later(&s, 1);
+    let budget = s.purse.budget(&s.wallet, &s.token).unwrap();
+    assert_eq!((budget.from, budget.used), (set + 3 * DAY_S, 0));
+    assert_eq!(s.purse.fund_and_charge(&s.payer, &number, &PRICE), PRICE);
+    // Periods nobody charged in are not saved up: after ten days there is one period's worth, not three.
+    later(&s, 10 * DAY_S);
+    assert_eq!(s.purse.fund_and_charge(&s.payer, &number, &PRICE), PRICE);
+    later(&s, DAY_S);
+    assert_eq!(
+        s.purse.try_fund_and_charge(&s.payer, &number, &PRICE),
+        Err(Ok(Error::OverBudget))
+    );
+}
+
+#[test]
+fn a_charge_that_is_refused_uses_none_of_the_budget() {
+    let s = setup();
+    let plan = plan_for(&s);
+    let number = subscribe_to(&s, plan.terms().account, 2 * PRICE, 0, 0);
+    s.purse
+        .set_budget(&s.wallet, &s.token, &(2 * PRICE), &DAY_S);
+    s.purse.fund_and_bill(&plan.address, &s.payer, &number);
+    // The plan refuses a second bill today. The budget stands where it stood.
+    assert!(s
+        .purse
+        .try_fund_and_bill(&plan.address, &s.payer, &number)
+        .is_err());
+    assert_eq!(s.purse.budget(&s.wallet, &s.token).unwrap().used, PRICE);
+}
+
+#[test]
+fn only_what_leaves_the_wallet_counts_against_the_budget() {
+    let s = setup();
+    let number = subscribe(&s, 2 * PRICE);
+    s.purse.set_budget(&s.wallet, &s.token, &PRICE, &DAY_S);
+    // The account holds 2 of the 5: three leave the wallet, and three are counted.
+    s.berth.deposit(&s.wallet, &s.payer, &s.token, &20_000_000);
+    assert_eq!(
+        s.purse.fund_and_charge(&s.payer, &number, &PRICE),
+        30_000_000
+    );
+    assert_eq!(
+        s.purse.budget(&s.wallet, &s.token).unwrap().used,
+        30_000_000
+    );
+}
+
+#[test]
+fn only_the_wallet_sets_changes_or_removes_its_budget() {
+    let s = setup();
+    let number = subscribe(&s, 2 * PRICE);
+    let stranger = Address::generate(&s.env);
+    s.purse.set_budget(&s.wallet, &s.token, &PRICE, &DAY_S);
+    s.env.set_auths(&[]);
+    // Nobody signs for the wallet: neither a larger budget nor its removal goes through.
+    assert!(s
+        .purse
+        .try_set_budget(&s.wallet, &s.token, &(10 * PRICE), &DAY_S)
+        .is_err());
+    assert!(s.purse.try_clear_budget(&s.wallet, &s.token).is_err());
+    assert!(s.purse.try_resume(&s.wallet).is_err());
+    assert!(s.purse.try_stop(&s.wallet).is_err());
+    // The merchant's signature, which a charge needs, changes none of it either.
+    for signer in [&s.merchant, &stranger] {
+        s.env.mock_auths(&[MockAuth {
+            address: signer,
+            invoke: &MockAuthInvoke {
+                contract: &s.purse.address,
+                fn_name: "set_budget",
+                args: (s.wallet.clone(), s.token.clone(), 10 * PRICE, DAY_S).into_val(&s.env),
+                sub_invokes: &[],
+            },
+        }]);
+        assert!(s
+            .purse
+            .try_set_budget(&s.wallet, &s.token, &(10 * PRICE), &DAY_S)
+            .is_err());
+    }
+    s.env.mock_all_auths();
+    assert_eq!(s.purse.budget(&s.wallet, &s.token).unwrap().limit, PRICE);
+    s.purse.fund_and_charge(&s.payer, &number, &PRICE);
+    assert_eq!(
+        s.purse.try_fund_and_charge(&s.payer, &number, &PRICE),
+        Err(Ok(Error::OverBudget))
+    );
+    // The wallet raises it inside the same period: what was used stays counted.
+    s.purse
+        .set_budget(&s.wallet, &s.token, &(2 * PRICE), &DAY_S);
+    assert_eq!(s.purse.budget(&s.wallet, &s.token).unwrap().used, PRICE);
+    s.purse.fund_and_charge(&s.payer, &number, &PRICE);
+    // And removes it: only the subscription's own limit and the allowance bound it now.
+    s.purse.clear_budget(&s.wallet, &s.token);
+    assert_eq!(s.purse.budget(&s.wallet, &s.token), None);
+    assert_eq!(
+        s.purse.try_set_budget(&s.wallet, &s.token, &-1, &DAY_S),
+        Err(Ok(Error::BadBudget))
+    );
+    assert_eq!(
+        s.purse.try_set_budget(&s.wallet, &s.token, &PRICE, &0),
+        Err(Ok(Error::BadBudget))
+    );
+}
+
+#[test]
+fn a_budget_of_nothing_lets_nothing_through_and_another_token_has_its_own() {
+    let s = setup();
+    let number = subscribe(&s, PRICE);
+    let other = s
+        .env
+        .register_stellar_asset_contract_v2(Address::generate(&s.env))
+        .address();
+    // A budget in another token says nothing about this one.
+    s.purse.set_budget(&s.wallet, &other, &0, &DAY_S);
+    assert_eq!(
+        s.purse.fund_and_charge(&s.payer, &number, &(PRICE / 2)),
+        PRICE / 2
+    );
+    s.purse.set_budget(&s.wallet, &s.token, &0, &DAY_S);
+    assert_eq!(
+        s.purse.try_fund_and_charge(&s.payer, &number, &1),
+        Err(Ok(Error::OverBudget))
+    );
+}
+
+#[test]
+fn one_call_stops_everything_paid_from_the_wallet_and_one_resumes_it() {
+    let s = setup();
+    let first = subscribe(&s, 2 * PRICE);
+    let (_, second) = second_shop(&s, 2 * PRICE);
+    let plan = plan_for(&s);
+    let planned = subscribe_to(&s, plan.terms().account, 2 * PRICE, 0, 0);
+    assert!(!s.purse.stopped(&s.wallet));
+    s.purse.stop(&s.wallet);
+    assert!(s.purse.stopped(&s.wallet));
+    for number in [first, second] {
+        assert_eq!(
+            s.purse.try_fund_and_charge(&s.payer, &number, &PRICE),
+            Err(Ok(Error::Stopped))
+        );
+        assert_eq!(
+            s.purse.try_shortfall(&s.payer, &number, &PRICE),
+            Err(Ok(Error::Stopped))
+        );
+    }
+    assert_eq!(
+        s.purse.try_fund_and_bill(&plan.address, &s.payer, &planned),
+        Err(Ok(Error::Stopped))
+    );
+    untouched(&s);
+    // The subscriptions were not ended: they stand in Berth as they were.
+    assert!(s.berth.subscription(&s.payer, &first).unwrap().active);
+    s.purse.resume(&s.wallet);
+    assert_eq!(s.purse.fund_and_charge(&s.payer, &first, &PRICE), PRICE);
+    assert_eq!(s.purse.fund_and_charge(&s.payer, &second, &PRICE), PRICE);
+    assert_eq!(
+        s.purse.fund_and_bill(&plan.address, &s.payer, &planned),
+        PRICE
+    );
+    empty(&s);
+}
+
+#[test]
+fn stopping_one_wallet_stops_no_other() {
+    let s = setup();
+    let number = subscribe(&s, PRICE);
+    let other = Address::generate(&s.env);
+    s.purse.stop(&other);
+    assert_eq!(s.purse.fund_and_charge(&s.payer, &number, &PRICE), PRICE);
+}
+
+#[test]
+fn the_purse_lists_the_accounts_a_wallet_enrolled() {
+    let s = setup();
+    let second = s.berth.open_account(&s.wallet);
+    assert_eq!(s.purse.accounts_of(&s.wallet), vec![&s.env, s.payer]);
+    s.purse.enroll(&s.wallet, &second);
+    // Enrolling twice lists it once.
+    s.purse.enroll(&s.wallet, &second);
+    assert_eq!(
+        s.purse.accounts_of(&s.wallet),
+        vec![&s.env, s.payer, second]
+    );
+    s.purse.leave(&s.wallet, &s.payer);
+    assert_eq!(s.purse.accounts_of(&s.wallet), vec![&s.env, second]);
+    // An account that goes to another owner, who enrolls it, leaves the first wallet's list.
+    let next = Address::generate(&s.env);
+    s.berth.set_owner(&second, &next);
+    s.purse.enroll(&next, &second);
+    assert_eq!(s.purse.accounts_of(&s.wallet), vec![&s.env]);
+    assert_eq!(s.purse.accounts_of(&next), vec![&s.env, second]);
+}
+
+#[test]
+fn a_wallet_enrolls_no_more_accounts_than_the_list_holds() {
+    let s = setup();
+    for _ in 1..MOST_ACCOUNTS {
+        let account = s.berth.open_account(&s.wallet);
+        s.purse.enroll(&s.wallet, &account);
+    }
+    let one_more = s.berth.open_account(&s.wallet);
+    assert_eq!(
+        s.purse.try_enroll(&s.wallet, &one_more),
+        Err(Ok(Error::TooManyAccounts))
+    );
+}
+
+#[test]
+fn a_plan_paid_from_the_wallet_returns_the_unused_share_to_the_wallet() {
+    let s = setup();
+    let plan = plan_for(&s);
+    let number = subscribe_to(&s, plan.terms().account, 2 * PRICE, 0, 0);
+    s.purse.fund_and_bill(&plan.address, &s.payer, &number);
+    assert_eq!(in_wallet(&s), START - PRICE);
+    // Twelve hours of the day it paid for are used; the window of six is over.
+    later(&s, 12 * HOUR);
+    // The subscriber asks the plan, not the purse: the share leaves Berth for the wallet that owns the account.
+    assert_eq!(plan.cancel_out(&s.payer, &number), PRICE / 2);
+    assert_eq!(in_wallet(&s), START - PRICE / 2);
+    assert_eq!(in_berth(&s, s.payer), 0);
+    assert!(!s.berth.subscription(&s.payer, &number).unwrap().active);
+    empty(&s);
 }

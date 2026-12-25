@@ -143,8 +143,10 @@ builds the site, then runs ten scripts, each of which can be run alone once the 
 - `scripts/web-button.mjs`: the script tag the sandbox gives for its plan, on the sample shop page
   (`button-demo.html`), through the button to a finished subscription; a broken tag and a hostile plan name
 - `scripts/web-live.mjs`: the landing page reading the reference deployment, a payment into it with no
-  sandbox, a subscription on it that is charged once, refused a second charge and ended, and a charge paid
-  from the visitor's wallet through the purse with nothing paid in ahead
+  sandbox, a subscription on it that is charged once, refused a second charge and ended, a charge paid
+  from the visitor's wallet through the purse with nothing paid in ahead, the first card (one subscription
+  from start to refund on the standing plan), the page of my subscriptions (`#/mine`: what cancelling
+  returns, the budget, stop and resume, a cancellation with its refund) and the not-found page
 - `scripts/web-passkey.mjs`: the landing page's card for a subscriber with no wallet: a passkey of Chromium's
   virtual authenticator opens an account, agrees to a limit, is charged, cancels and takes its money out
 - `scripts/web-plan.mjs`: the landing page's merchant card: a plan made by the browser's key, billed, the
@@ -154,7 +156,9 @@ builds the site, then runs ten scripts, each of which can be run alone once the 
   resumed and undone from the account page with the sandbox's customer key
 
 Four pages work without the sandbox, for any Berth contract on testnet: `#/audit/<contract id>`,
-`#/pay/<W address>`, `#/subscribe/<merchant W address>?price=..&every=..` and `#/account/<W address>`. For
+`#/pay/<W address>`, `#/subscribe/<merchant W address>?price=..&every=..` and `#/account/<W address>`.
+`#/mine` shows what a connected wallet, or the test key of the browser, is subscribed to on the reference
+contract. For
 example http://localhost:5173/#/audit/ followed by the contract id from the README.
 
 `npm run web:build` produces a static site in `apps/web/dist` that can be hosted anywhere. The workflow
@@ -163,8 +167,8 @@ example http://localhost:5173/#/audit/ followed by the contract id from the READ
 ## Tests
 
 ```
-npm test             # SDK, attester, audit, biller, command line, plan links, button tag: 250 tests, no network
-cargo test           # contracts: 155 tests, about a minute
+npm test             # SDK, attester, audit, biller, command line, plan links, button tag: 254 tests, no network
+cargo test           # contracts: 184 tests, about three minutes once built (two property tests take most of it)
 ```
 
 ## If something fails
@@ -187,12 +191,17 @@ cargo test           # contracts: 155 tests, about a minute
 - The plan a merchant binds itself with is in `contracts/plan/src`. It imports the built Berth contract from
   `packages/cli/wasm/berth.wasm`, and `npm run bindings` copies its own wasm there too. After changing it, upload
   it and run it on testnet with `OUT=packages/cli/plan.json node scripts/plan.mjs`, then put the hash that run
-  prints into `apps/web/src/plan-code.ts`.
+  prints into `apps/web/src/plan-code.ts`, and make the standing plan of the site's first card again with
+  `node scripts/story.mjs`, which writes `apps/web/src/story.ts`. Its property test is
+  `contracts/plan/src/prop.rs`; `BERTH_CASES=1500 cargo test -p berth-plan prop` runs 1,500 sequences
+  (about ten minutes), an ordinary `cargo test` runs 64.
 - The purse that pays a subscription from the subscriber's wallet is in `contracts/purse/src`. It imports the
   built Berth and plan contracts from `packages/cli/wasm`, and `npm run bindings` copies its own wasm there too.
   After changing it, upload it, make a purse for the reference contract and run it on testnet with
   `OUT=packages/cli/purse.json node scripts/purse.mjs`, then put the purse and the hash that run prints into
-  `apps/web/src/reference.ts`. `npm run verify:purse` checks that record.
+  `apps/web/src/reference.ts`. `npm run verify:purse` checks that record. Its property test is
+  `contracts/purse/src/prop.rs`, run the same way with `-p berth-purse`. A new plan code means a new purse
+  build too, because the purse imports the plan's wasm.
 - `npm run format` formats the TypeScript, `cargo fmt` the Rust.
 - To make a run of the demo the reference deployment: `node scripts/reference.mjs .berth/record.json`. It writes
   `packages/cli/reference.json`, the table in `docs/DEPLOYMENTS.md` with the fee each transaction paid (read from Horizon),

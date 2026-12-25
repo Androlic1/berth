@@ -20,6 +20,7 @@ import {
   purseAllowanceUntil,
   purseErrorOf,
   purseShortfall,
+  setPurseBudget,
 } from '../src/index.js';
 
 const BERTH = 'CB375RUL2TJDECUFWPORQYXUPXYZKZ2URAAUCNBMP2VRNMSOWOKPPM4A';
@@ -122,4 +123,43 @@ test('nothing is charged, billed or built for a wallet when the network cannot b
     ),
     /could not be read from testnet.*Nothing was sent/,
   );
+});
+
+test('a budget that makes no sense is refused before anything is asked of the network', async () => {
+  const wallet = Keypair.random();
+  const options = { network: nowhere, purse: PURSE, payer: wallet, wallet, token: nativeToken(TESTNET) };
+  for (const bad of [
+    { limit: -1n, periodSeconds: 86_400 },
+    { limit: 5n, periodSeconds: 0 },
+  ]) {
+    await assert.rejects(setPurseBudget({ ...options, ...bad }), (error: unknown) => {
+      assert.ok(error instanceof PurseError);
+      assert.equal(error.reason, 'BadBudget');
+      return true;
+    });
+  }
+});
+
+test('the purse has no call that moves money without charging it', () => {
+  const source = readFileSync(new URL('../../../contracts/purse/src/lib.rs', import.meta.url), 'utf8');
+  const calls = [...source.matchAll(/^ {4}pub fn (\w+)\(/gm)].map((found) => found[1]);
+  // Every public function of the contract. The only two that take from a wallet charge in the same call.
+  assert.deepEqual(calls.sort(), [
+    '__constructor',
+    'accounts_of',
+    'berth',
+    'budget',
+    'clear_budget',
+    'enroll',
+    'fund_and_bill',
+    'fund_and_charge',
+    'leave',
+    'resume',
+    'room',
+    'set_budget',
+    'shortfall',
+    'stop',
+    'stopped',
+    'wallet_of',
+  ]);
 });

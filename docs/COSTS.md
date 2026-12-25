@@ -52,36 +52,75 @@ lines are paid once: an account is opened once, a limit is signed once. What tha
 ahead of time: the contract keeps every entry it writes alive for the next 30 to 60 days and extends it whenever
 it is used, and the network charges for that time when the entry is written.
 
+## A plan
+
+What a plan's calls paid on testnet on 25 December 2026, in the run listed under
+[A plan the merchant cannot break](DEPLOYMENTS.md#a-plan-the-merchant-cannot-break).
+
+| What happens                                                              | Who pays the network | Fee, XLM   |
+| ------------------------------------------------------------------------- | -------------------- | ---------- |
+| The plan's code is uploaded, once for a network                           | whoever uploads it   | 1.7177252  |
+| The first plan made from newly uploaded code (keeps the code for 60 days) | the merchant         | 13.0408948 |
+| A plan made from code that is already kept                                | the merchant         | 0.0288708  |
+| The first bill of a paying account the plan has not seen                  | whoever sends it     | 0.0685793  |
+| The first bill of another subscription of an account it knows             | whoever sends it     | 0.0274535  |
+| A later bill                                                              | whoever sends it     | 0.0016602  |
+| `enter`: the trial of a new paying account is noted                       | whoever sends it     | 0.0415162  |
+| The subscriber undoes a charge                                            | the subscriber       | 0.0014735  |
+| The subscriber cancels and the unused share returns to the account        | the subscriber       | 0.0015067  |
+| The same, with the share sent out to the wallet                           | the subscriber       | 0.0022552  |
+| What a charge has earned is freed                                         | whoever sends it     | 0.0004962  |
+| The merchant takes income out                                             | the merchant         | 0.0011607  |
+| The merchant announces a price                                            | the merchant         | 0.0003965  |
+| The subscriber pauses                                                     | the subscriber       | 0.0009795  |
+
+Besides the network's fee a merchant bound by a plan bears two costs of its own choosing. Where Berth keeps a
+fee on a charge (1% on the reference deployment), a refund is still counted on the whole price: on a charge
+that is undone the merchant is out that fee, 0.05 XLM on a charge of 5 XLM, and on a cancellation in the middle
+of a period its part on the share returned, 0.033 XLM when 3.33 of 5 XLM go back. And the merchant account must
+hold everything the plan has set aside, so the merchant keeps a float in it that covers those fees: the run
+used 1 XLM. A plan with no time to undo needs the float too, because every charge is refundable by time.
+
 ## Paid from the wallet
 
 A subscriber who uses a purse ([`contracts/purse`](../contracts/purse/src/lib.rs)) pays nothing in ahead: each
 charge moves its amount from the wallet. These are the fees of the run listed under
-[Paid from the wallet](DEPLOYMENTS.md#paid-from-the-wallet-nothing-paid-in-ahead), with two calls of the way
-without a purse made in the same run for comparison.
+[Paid from the wallet](DEPLOYMENTS.md#paid-from-the-wallet-nothing-paid-in-ahead-one-budget-one-switch), with
+two calls of the way without a purse made in the same run for comparison.
 
-| What happens                                                                | Who pays the network | Fee, XLM  |
-| --------------------------------------------------------------------------- | -------------------- | --------- |
-| The purse's code is uploaded, once for a network                            | whoever uploads it   | 0.9950711 |
-| A purse is made, once for a Berth deployment                                | whoever makes it     | 7.5137129 |
-| A subscriber signs a limit, as without a purse                              | the subscriber       | 0.0586716 |
-| The wallet enrolls the account with the purse, once                         | the subscriber       | 0.0355775 |
-| The wallet gives the purse an allowance for 90 days                         | the subscriber       | 0.0190667 |
-| The first charge from the wallet                                            | the merchant         | 0.038223  |
-| A later charge from the wallet                                              | the merchant         | 0.002511  |
-| A plan's price billed from the wallet, the first time                       | whoever sends it     | 0.0823468 |
-| The wallet leaves the purse                                                 | the subscriber       | 0.0008167 |
-| For comparison, without a purse: the subscriber pays 4 XLM in ahead of time | the subscriber       | 0.0011942 |
-| For comparison, without a purse: a charge from money that was paid in       | the merchant         | 0.0010769 |
+| What happens                                                                | Who pays the network | Fee, XLM             |
+| --------------------------------------------------------------------------- | -------------------- | -------------------- |
+| The purse's code is uploaded, once for a network                            | whoever uploads it   | 0.9950711            |
+| The first purse made from newly uploaded code (keeps the code for 60 days)  | whoever makes it     | 7.5137129            |
+| A purse made from code that is already kept                                 | whoever makes it     | 0.0141701            |
+| A subscriber signs a limit, as without a purse                              | the subscriber       | 0.0586716            |
+| The wallet enrolls its first account with the purse                         | the subscriber       | 0.0868682            |
+| The wallet enrolls an account again after leaving                           | the subscriber       | 0.0391783            |
+| The wallet gives the purse an allowance for 90 days                         | the subscriber       | 0.0190667            |
+| The first charge from the wallet                                            | the merchant         | 0.0382884            |
+| A later charge from the wallet                                              | the merchant         | 0.0027174            |
+| A plan's price billed from the wallet, the first time                       | whoever sends it     | 0.070079             |
+| A plan's price billed from the wallet, later                                | whoever sends it     | 0.0033005            |
+| The wallet sets a budget for the first time                                 | the subscriber       | 0.075592             |
+| The wallet changes its budget                                               | the subscriber       | 0.0004658            |
+| The wallet stops everything                                                 | the subscriber       | 0.0003928            |
+| The wallet resumes                                                          | the subscriber       | 0.0008301            |
+| The wallet leaves the purse                                                 | the subscriber       | 0.0009802            |
+| In USDC: the allowance, then the first charge from the wallet               | subscriber, merchant | 0.0190811, 0.0385587 |
+| For comparison, without a purse: the subscriber pays 4 XLM in ahead of time | the subscriber       | 0.0011942            |
+| For comparison, without a purse: a charge from money that was paid in       | the merchant         | 0.0010769            |
 
-They were measured on 24 December 2026 (UTC), when testnet's price for storage was lower than on the evening
-of the tables above: signing a limit cost 0.0586716 XLM that day and 0.451599 there. So this table is to be read
-by itself, not line by line against the other.
+They were measured on 25 December 2026 (UTC), when testnet's price for storage was lower than on the evening
+of the tables at the top: signing a limit cost 0.0586716 XLM that day and 0.451599 there. So this table is to
+be read by itself, not line by line against the other. The upload fee is the one paid for the first version of
+the purse's code on 24 December.
 
-Most of what a purse costs is rent. Making it pays for 60 days of its code and its own entry at once, so that
-the first subscriber does not meet that charge. Enrolling writes one entry, the wallet the purse names for
-the account, and pays for it for as long as the network lets an entry be paid ahead; each charge extends it. An
+Most of what a purse costs is rent. Making the first one pays for 60 days of its code and its own entry at
+once, so that the first subscriber does not meet that charge. Enrolling writes the wallet the purse names for
+the account and the wallet's own list, and pays for them for as long as the network lets an entry be paid
+ahead; each charge extends them. A budget is one more entry, paid the same way when it is first set. An
 allowance is an entry of the token, paid for the days it lasts. The first charge costs more than a later one
 because the account's balance in that token and the merchant's are new entries then. After that a charge from
-the wallet stores nothing new and cost 0.002511 XLM, against 0.0022711 for the two transactions it replaces,
+the wallet stores nothing new and cost 0.0027174 XLM, against 0.0022711 for the two transactions it replaces,
 the subscriber paying in and the merchant charging: about the same for the network, with no transaction left
 for the subscriber to make.

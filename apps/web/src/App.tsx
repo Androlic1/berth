@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Mine } from './views/Mine';
 import { PublicAccount } from './views/PublicAccount';
 import { PublicAudit } from './views/PublicAudit';
-import { PublicPay } from './views/PublicPay';
+import { PublicPay, PublicShell } from './views/PublicPay';
 import { PublicSubscribe } from './views/PublicSubscribe';
 import { Subscriptions } from './views/Subscriptions';
 import { MERCHANT_ACCOUNT, ROLE_LABEL, Sandbox, type SetupStep, type Snapshot } from './sandbox';
@@ -63,7 +64,33 @@ export function App() {
   if (hash.startsWith('/account/')) return <PublicAccount key={hash} address={decoded(hash.slice(9))} />;
   // A small shop on the sandbox's contract; it opens a sandbox itself if this browser has none.
   if (hash === '/shop') return <Shop />;
+  // Everything one wallet is subscribed to, across merchants.
+  if (hash === '/mine') return <Mine />;
+  // An address this site has no page for is said to be that; it is not answered with the first page.
+  if (hash.startsWith('/')) return <NotFound path={hash} />;
   return <Home />;
+}
+
+function NotFound(props: { path: string }) {
+  return (
+    <PublicShell>
+      <div className="pub-card" data-not-found>
+        <h1>There is no page at this address</h1>
+        <p className="lead">
+          This site has no page called <span className="mono">{props.path.slice(0, 60)}</span>. The link may
+          have been cut short or mistyped. Nothing was read and nothing was sent.
+        </p>
+        <div className="account-sub-act">
+          <a className="btn btn-primary" href="#">
+            The first page
+          </a>
+          <a className="btn btn-plain" href="#/mine">
+            My subscriptions
+          </a>
+        </div>
+      </div>
+    </PublicShell>
+  );
 }
 
 function Home() {

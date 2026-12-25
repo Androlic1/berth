@@ -213,13 +213,13 @@ try {
     'no payment can be started while the shared run goes',
   );
   await sharedCard
-    .locator('.step-done')
+    .locator('.step-done, .step-skipped')
     .nth(4)
     .waitFor({ timeout: 180_000 })
     .catch(() => {});
   const sharedText = await text(sharedCard);
   check(
-    (await sharedCard.locator('.step-done').count()) === 5,
+    (await sharedCard.locator('.step-done, .step-skipped').count()) === 5,
     `the run on the shared demo accounts finished in ${Math.round((Date.now() - sharedAt) / 1000)} s`,
   );
   check(
@@ -227,8 +227,8 @@ try {
     'the payment was credited to the shared account',
   );
   check(
-    /1 XLM moved from account \d+ to the shop’s|charged by another visitor’s run/.test(sharedText),
-    'the standing subscription was charged, or was already charged this minute',
+    /0\.2 XLM moved from account \d+ to the shop’s|not charged: visitors have already taken/.test(sharedText),
+    'the standing subscription was charged by this press, or the page says the minute’s limit is used up',
   );
   check(
     /refused by the contract \(LimitExceeded\)|a new minute had begun/.test(sharedText),
@@ -254,22 +254,19 @@ try {
 
   // A charge in Circle's test USDC under a standing limit: the visitor needs none and signs nothing.
   const usdcCard = page.locator('[data-live-usdc]');
-  // The first button of the page starts it, so a visitor needs one press and no scrolling.
-  await page.evaluate(() => window.scrollTo(0, 0));
-  const first = page.locator('[data-action="hero-charge"]');
-  check(await first.isVisible(), 'the first button of the page charges a live subscription');
-  await first.click();
+  await page.getByTestId('live-usdc').click();
   await usdcCard
-    .locator('.step-done')
+    .locator('.step-done, .step-skipped')
     .nth(3)
     .waitFor({ timeout: 120_000 })
     .catch(() => {});
   const usdcText = await text(usdcCard);
-  check((await usdcCard.locator('.step-done').count()) === 4, 'the charge in USDC finished');
+  check((await usdcCard.locator('.step-done, .step-skipped').count()) === 4, 'the charge in USDC finished');
   check(/holds [\d.,]+ USDC/.test(usdcText), 'the demo account’s USDC balance is read from the contract');
   check(
-    /0\.01 USDC moved from account \d+/.test(usdcText) || /charged by another visitor/.test(usdcText),
-    '0.01 USDC is charged under the limit',
+    /0\.01 USDC moved from account \d+/.test(usdcText) ||
+      /not charged: visitors have already taken/.test(usdcText),
+    '0.01 USDC is charged under the limit by this press, or the page says the minute’s limit is used up',
   );
   check(/LimitExceeded/.test(usdcText), 'a charge above what the minute allows is refused by the contract');
   check(
@@ -277,6 +274,23 @@ try {
     'the demo shop sends back what it took',
   );
   await shot(page, 'live-usdc');
+  // Pressed again in the same minute: a charge of its own with its own transaction, not a tick for someone else's.
+  const usdcFirst = await usdcCard.locator('.step a').first().getAttribute('href');
+  await page.getByTestId('live-usdc').click();
+  await page.waitForTimeout(1500);
+  await usdcCard
+    .locator('.step-done, .step-skipped')
+    .nth(3)
+    .waitFor({ timeout: 120_000 })
+    .catch(() => {});
+  const usdcAgain = await text(usdcCard);
+  const usdcSecond = await usdcCard.locator('.step a').first().getAttribute('href');
+  check(
+    (/0\.01 USDC moved from account \d+/.test(usdcAgain) && usdcSecond !== usdcFirst) ||
+      (/not charged: visitors have already taken/.test(usdcAgain) &&
+        (await usdcCard.locator('.step-skipped').count()) === 1),
+    'a second press in the same minute makes a charge and a transaction of its own, or is marked as not charged',
+  );
 
   await page.reload();
   check(await balance('8 XLM', 30_000), 'after a reload the account and its balance are shown');
@@ -284,6 +298,196 @@ try {
   await page.goto(url + account);
   check(await seen(/8 XLM/, 60_000), 'the public page of that account shows 8 XLM');
   check(await seen(/ended/i, 30_000), 'and its two subscriptions as ended');
+
+  // The first button of the page: one subscription from start to refund, on a plan that stands on the ledger.
+  await page.goto(url);
+  const first = page.locator('[data-action="hero-charge"]');
+  check(await first.isVisible(), 'the first button of the page tells the story of one subscription');
+  const storyCard = page.locator('[data-live-story]');
+  check(
+    await page.evaluate(() => {
+      const cards = [...document.querySelectorAll('.live-now > .live-card')];
+      return cards[0]?.hasAttribute('data-live-story') === true;
+    }),
+    'the story is the first card',
+  );
+  const storyAt = Date.now();
+  await first.click();
+  await storyCard
+    .locator('[data-story-result]')
+    .waitFor({ timeout: 180_000 })
+    .catch(() => {});
+  await storyCard
+    .locator('[data-plan-record]')
+    .waitFor({ timeout: 30_000 })
+    .catch(() => {});
+  const storyText = await text(storyCard);
+  check(
+    (await storyCard.locator('.step-done').count()) === 5,
+    `subscribed, billed, refused and refunded in ${Math.round((Date.now() - storyAt) / 1000)} s`,
+  );
+  check(/2 XLM moved from your account to the plan’s/.test(storyText), 'the plan billed its price, 2 XLM');
+  check(/refused by the plan \(NotDue\)/.test(storyText), 'a second charge in the same period is refused');
+  const storyBack = Number(storyText.match(/([\d.]+) XLM came back to your account/)?.[1]);
+  check(
+    storyBack > 1.8 && storyBack < 2,
+    `cancelling returned ${storyBack} XLM of the 2 XLM: the share of the period not used`,
+  );
+  check(
+    /charged \d+ times, none undone, \d+ cancelled with a refund, price never raised/.test(storyText),
+    'the plan’s own record is shown after the run',
+  );
+  check(
+    (await storyCard.locator('.step a').count()) >= 3,
+    'the subscription, the charge and the refund are linked',
+  );
+  await shot(page, 'live-story');
+  // On a phone the things to try come before the contract's figures.
+  await page.setViewportSize({ width: 390, height: 844 });
+  check(
+    await page.evaluate(() => {
+      const top = (selector) => document.querySelector(selector).getBoundingClientRect().top;
+      return (
+        top('[data-live-story]') < top('.live-facts-card') &&
+        top('[data-live-plan]') < top('.live-facts-card') &&
+        top('[data-live-purse]') < top('.live-facts-card') &&
+        document.documentElement.scrollWidth <= window.innerWidth
+      );
+    }),
+    'at 390 px the story, the plan and the purse come before the contract’s figures',
+  );
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  // My subscriptions: what this wallet has across merchants, what cancelling returns, one budget, one switch.
+  await page.goto(`${url}#/mine`);
+  const mine = page.locator('[data-mine]');
+  await mine
+    .locator('[data-mine-summary]')
+    .waitFor({ timeout: 60_000 })
+    .catch(() => {});
+  check(
+    /signing with the test wallet of this browser/i.test(await text(mine)),
+    'the page of my subscriptions opens with the test wallet of this browser, no wallet installed',
+  );
+  const fromWallet = mine.locator('[data-mine-sub]').filter({ hasText: 'paid from your wallet' });
+  check((await fromWallet.count()) >= 1, 'it lists the subscription that is paid from the wallet');
+  await page.locator('[data-action="mine-make"]').first().click();
+  await mine
+    .locator('[data-mine-note]')
+    .filter({ hasText: 'was billed 2 XLM' })
+    .waitFor({ timeout: 180_000 })
+    .catch(() => {});
+  const planned = mine.locator('[data-mine-sub]').filter({ has: page.locator('.chip-ok') });
+  check(
+    (await planned.count()) === 1,
+    `one press subscribes the test wallet to the demo plan, billed once: ${await planned.count()} in the list`,
+  );
+  await shot(page, 'mine-made');
+  const plannedText = await text(planned.first());
+  check(
+    /2 XLM every 10 minutes/.test(plannedText) && /Next charge 2 XLM from/.test(plannedText),
+    'the plan’s price and the time of the next charge are shown',
+  );
+  check(
+    /Track record .*charged \d+ times, none undone, \d+ cancelled with a refund, price never raised/.test(
+      plannedText,
+    ),
+    'with the plan’s own record',
+  );
+  const refundShown = async () =>
+    Number((await text(planned.first().locator('[data-mine-refund]'))).match(/([\d.]+) XLM comes back/)?.[1]);
+  const refundThen = await refundShown();
+  await page.waitForTimeout(4000);
+  const refundNow = await refundShown();
+  check(
+    refundThen > 1.8 && refundNow < refundThen,
+    `what cancelling would return is counted down: ${refundThen} XLM, then ${refundNow} XLM`,
+  );
+  // One budget for everything paid from the wallet, then the switch.
+  await mine.locator('[data-mine-limit]').fill('3');
+  await page.locator('[data-action="mine-budget"]').click();
+  await mine
+    .locator('[data-mine-budget="XLM"]')
+    .waitFor({ timeout: 90_000 })
+    .catch(() => {});
+  check(
+    /0 XLM of 3 XLM used in this day, by all subscriptions together/.test(await text(mine)),
+    'a budget of 3 XLM a day is set for all subscriptions paid from the wallet',
+  );
+  await page.locator('[data-action="mine-stop"]').click();
+  await mine
+    .locator('[data-mine-stopped]')
+    .waitFor({ timeout: 90_000 })
+    .catch(() => {});
+  check(
+    (await mine.locator('[data-mine-stopped]').count()) === 1,
+    'one press stops everything paid from the wallet',
+  );
+  check(
+    /You have stopped charges from your wallet/.test(await text(fromWallet.first())),
+    'and the subscription paid from the wallet says its next charge will be refused',
+  );
+  // The charge is then refused on the ledger, not only on this page.
+  await page.goto(url);
+  await page.getByTestId('live-purse').click();
+  const stoppedCard = page.locator('[data-live-purse]');
+  await stoppedCard
+    .locator('.error')
+    .waitFor({ timeout: 120_000 })
+    .catch(() => {});
+  check(
+    /Stopped/.test(await text(stoppedCard)),
+    'a charge from the wallet is refused by the purse while it is stopped',
+  );
+  await page.goto(`${url}#/mine`);
+  await page
+    .locator('[data-action="mine-resume"]')
+    .waitFor({ timeout: 60_000 })
+    .catch(() => {});
+  await page.locator('[data-action="mine-resume"]').click();
+  await page
+    .locator('[data-action="mine-stop"]')
+    .waitFor({ timeout: 90_000 })
+    .catch(() => {});
+  check((await mine.locator('[data-mine-stopped]').count()) === 0, 'one press resumes');
+  await page.locator('[data-action="mine-budget-clear"]').click();
+  await mine
+    .locator('[data-mine-budget="XLM"]')
+    .waitFor({ state: 'detached', timeout: 90_000 })
+    .catch(() => {});
+  check((await mine.locator('[data-mine-budget]').count()) === 0, 'the budget is removed again');
+  // Cancel the plan subscription and get the unused share back.
+  const cancelLabel = await text(planned.first().locator('[data-action^="mine-cancel-"]'));
+  check(
+    /Cancel and get [\d.]+ XLM back/.test(cancelLabel),
+    `the button says what comes back: ${cancelLabel}`,
+  );
+  await planned.first().locator('[data-action^="mine-cancel-"]').click();
+  await mine
+    .locator('[data-mine-note]')
+    .waitFor({ timeout: 90_000 })
+    .catch(() => {});
+  check(
+    /The plan returned the unused share of the last charge, about [\d.]+ XLM, to account \d+/.test(
+      await text(mine.locator('[data-mine-note]')),
+    ),
+    'cancelling there returns the unused share in the same transaction',
+  );
+  check((await planned.count()) === 0, 'and the subscription is gone from the list');
+  await shot(page, 'mine');
+  await page.setViewportSize({ width: 390, height: 844 });
+  check(
+    await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+    'at 390 px the page of my subscriptions fits the screen',
+  );
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  // An address the site has no page for says so.
+  await page.goto(`${url}#/no-such-page`);
+  check(
+    (await page.locator('[data-not-found]').count()) === 1 && (await page.locator('.live-now').count()) === 0,
+    'an unknown address shows a not-found message and not the first page',
+  );
 
   await page.goto(url);
   const audit = await page.getByRole('link', { name: 'Audit it yourself' }).getAttribute('href');
@@ -293,6 +497,20 @@ try {
     'the public audit of the live contract passes',
   );
   check((await page.locator('.verdict-bad').count()) === 0, 'and shows no failed check');
+  await page.setViewportSize({ width: 390, height: 844 });
+  check(
+    await page.evaluate(() => {
+      const wrap = document.querySelector('.audit-deposits')?.closest('.table-wrap');
+      return (
+        wrap !== null &&
+        wrap !== undefined &&
+        wrap.scrollWidth <= wrap.clientWidth &&
+        document.documentElement.scrollWidth <= window.innerWidth
+      );
+    }),
+    'at 390 px the audit’s list of deposits does not scroll sideways',
+  );
+  await page.setViewportSize({ width: 1440, height: 900 });
   // Testnet's price for storage out of reach: every simulation is answered as costing 500 XLM,
   // more than a transaction can offer. The page must say so and offer the shared accounts.
   const dear = await browser.newContext();

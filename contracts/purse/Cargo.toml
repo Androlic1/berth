@@ -1,6 +1,6 @@
 [package]
 name = "berth-purse"
-description = "Pays a Berth subscription from the customer's own wallet: an allowance is drawn on only at the moment of a charge, and only inside the limit the customer signed."
+description = "Pays a Berth subscription from the customer's own wallet at the moment of a charge, inside the limit the customer signed, under one budget across merchants and one switch that stops them all."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -15,3 +15,4 @@ soroban-sdk = { workspace = true }
 
 [dev-dependencies]
 soroban-sdk = { workspace = true, features = ["testutils"] }
+proptest = { version = "1", default-features = false, features = ["std"] }

@@ -12,9 +12,12 @@ import {
   depositAddress,
   nativeToken,
   parseDepositAddress,
+  fixedPlanRecord,
   fixedPlanTerms,
   passkeyOf,
   purseBerth,
+  purseBudget,
+  purseStopped,
   purseWalletOf,
   findTransaction,
   rpcServer,
@@ -78,12 +81,33 @@ export type Expectation =
   /** An account whose owner is no wallet: a contract that runs the passkey account code and holds a passkey's key. */
   | { check: 'passkey'; account: string; owner: string; says: string }
   /** A merchant account whose owner is no key: a contract that runs the plan code, with this price written in it. */
-  | { check: 'plan'; account: string; plan: string; price: string; says: string }
+  | {
+      check: 'plan';
+      account: string;
+      plan: string;
+      price: string;
+      /** What the plan's own record counts, when the record claims it: charges undone, cancellations with a refund, all that was returned, price rises. */
+      undone?: number;
+      cancelled?: number;
+      refunded?: string;
+      priceRises?: number;
+      says: string;
+    }
   /**
    * A purse: a contract that runs the purse code, pays into this contract only, holds no money, and names
    * this wallet as the one that backs the account.
    */
-  | { check: 'purse'; purse: string; account: string; wallet: string; says: string };
+  | {
+      check: 'purse';
+      purse: string;
+      account: string;
+      wallet: string;
+      /** The wallet's budget across all its subscriptions, when the record claims one. */
+      budget?: { token: string; limit: string; periodSeconds: number };
+      /** Whether the wallet has stopped everything paid from it, when the record says. */
+      stopped?: boolean;
+      says: string;
+    };
 
 const here = dirname(fileURLToPath(import.meta.url));
 /** The record of the reference deployment the README describes. */
@@ -238,15 +262,46 @@ export function recordProblems(record: unknown): string[] {
     } else if (check === 'passkey') {
       fields(where, one, { check: any, account: accountId, owner: contract, says: text });
     } else if (check === 'plan') {
-      fields(where, one, { check: any, account: accountId, plan: contract, price: whole, says: text });
+      const count = (v: unknown) =>
+        (Number.isInteger(v) && (v as number) >= 0 && (v as number) < 2 ** 32) || 'a whole number';
+      fields(
+        where,
+        one,
+        {
+          check: any,
+          account: accountId,
+          plan: contract,
+          price: whole,
+          undone: count,
+          cancelled: count,
+          refunded: whole,
+          priceRises: count,
+          says: text,
+        },
+        ['undone', 'cancelled', 'refunded', 'priceRises'],
+      );
     } else if (check === 'purse') {
-      fields(where, one, {
-        check: any,
-        purse: contract,
-        account: accountId,
-        wallet: (v) => (typeof v === 'string' && StrKey.isValidEd25519PublicKey(v)) || 'a wallet address',
-        says: text,
-      });
+      fields(
+        where,
+        one,
+        {
+          check: any,
+          purse: contract,
+          account: accountId,
+          wallet: (v) => (typeof v === 'string' && StrKey.isValidEd25519PublicKey(v)) || 'a wallet address',
+          budget: (v) =>
+            (isObject(v) &&
+              contract(v.token) === true &&
+              whole(v.limit) === true &&
+              Number.isInteger(v.periodSeconds) &&
+              (v.periodSeconds as number) > 0 &&
+              Object.keys(v).length === 3) ||
+            'a token, a limit as text and a period in seconds',
+          stopped: (v) => typeof v === 'boolean' || 'true or false',
+          says: text,
+        },
+        ['budget', 'stopped'],
+      );
     } else {
       fields(where, one, { check: any, id, address: contract, says: text });
     }
@@ -484,7 +539,7 @@ export async function verify(c: Context, file?: string): Promise<void> {
         ? ''
         : record.expect.some((one) => one.check === 'purse' && one.purse === does.of)
           ? 'the purse'
-          : does.of === paidIn
+          : does.of === paidIn || does.fn === 'approve'
             ? 'the token'
             : 'the plan';
       const whose = does.of ? `${kind} ${does.of.slice(0, 6)}…` : 'this contract';
@@ -640,22 +695,36 @@ export async function verify(c: Context, file?: string): Promise<void> {
           : undefined;
         const mine = local('berth_plan.wasm');
         const terms = isContract && runs === mine ? await fixedPlanTerms(network, owner) : undefined;
+        const counted = terms !== undefined ? await fixedPlanRecord(network, owner!) : undefined;
+        const claims: [string, unknown, unknown][] = [
+          ['charges undone', expected.undone, counted?.undone],
+          ['cancellations with a refund', expected.cancelled, counted?.cancelled],
+          ['returned to subscribers', expected.refunded, counted?.refunded.toString()],
+          ['price rises', expected.priceRises, counted?.priceRises],
+        ];
+        const wrong = claims.filter(([, said, found]) => said !== undefined && said !== found);
+        const told = claims
+          .filter(([, said]) => said !== undefined)
+          .map(([what, said]) => `${said} ${what}`)
+          .join(', ');
         const bound =
           terms !== undefined &&
           terms.berth === record.contract &&
           terms.account === BigInt(expected.account) &&
           terms.price === BigInt(expected.price);
         line(
-          owner === expected.plan && runs === mine && bound ? 'ok' : 'FAIL',
+          owner === expected.plan && runs === mine && bound && wrong.length === 0 ? 'ok' : 'FAIL',
           owner === undefined
             ? `account ${expected.account} is missing`
             : owner !== expected.plan
               ? `account ${expected.account} is owned by ${owner.slice(0, 6)}…, where the record names another`
               : runs !== mine
                 ? `the owner of account ${expected.account} runs ${runs ? brief(runs) : 'no code'}, the plan in this repository is ${brief(mine)}`
-                : bound
-                  ? `merchant account ${expected.account} is owned by no key: its owner ${owner.slice(0, 6)}… runs the plan in this repository (sha256 ${brief(mine)}), bills through this contract and has the recorded price written in it`
-                  : `the plan that owns account ${expected.account} names another contract, account or price than the record`,
+                : !bound
+                  ? `the plan that owns account ${expected.account} names another contract, account or price than the record`
+                  : wrong.length > 0
+                    ? `the plan that owns account ${expected.account} counts ${wrong.map(([what, said, found]) => `${found} ${what}, where the record says ${said}`).join('; ')}`
+                    : `merchant account ${expected.account} is owned by no key: its owner ${owner.slice(0, 6)}… runs the plan in this repository (sha256 ${brief(mine)}), bills through this contract and has the recorded price written in it${told ? `; the plan’s own record counts ${told}` : ''}`,
           { note: expected.says },
         );
       } else if (expected.check === 'purse') {
@@ -667,23 +736,60 @@ export async function verify(c: Context, file?: string): Promise<void> {
                 purseBerth(network, expected.purse),
                 purseWalletOf(network, expected.purse, BigInt(expected.account)),
                 berth.account(BigInt(expected.account)).then((account) => account?.owner),
-                Promise.all(tokens.map((token) => tokenBalance(network, token, expected.purse))),
+                Promise.all(
+                  [...new Set([...tokens, ...(expected.budget ? [expected.budget.token] : [])])].map(
+                    (token) => tokenBalance(network, token, expected.purse),
+                  ),
+                ),
               ])
             : [undefined, undefined, undefined, []];
         const empty = held.every((amount) => amount === 0n);
         const backed = wallet === expected.wallet && owner === expected.wallet;
+        const budget =
+          runs === mine && expected.budget
+            ? await purseBudget(network, {
+                purse: expected.purse,
+                wallet: expected.wallet,
+                token: expected.budget.token,
+              })
+            : undefined;
+        const budgetAsSaid =
+          expected.budget === undefined ||
+          (budget !== undefined &&
+            budget.limit === BigInt(expected.budget.limit) &&
+            budget.periodSeconds === expected.budget.periodSeconds);
+        const stopped =
+          runs === mine && expected.stopped !== undefined
+            ? await purseStopped(network, expected.purse, expected.wallet)
+            : undefined;
+        const switchAsSaid = expected.stopped === undefined || stopped === expected.stopped;
+        const more =
+          (expected.budget
+            ? `; the wallet’s budget for all its subscriptions together is ${c.show(BigInt(expected.budget.limit), expected.budget.token)} every ${expected.budget.periodSeconds} seconds`
+            : '') +
+          (expected.stopped === undefined
+            ? ''
+            : expected.stopped
+              ? '; the wallet has stopped everything paid from it'
+              : '; the wallet has not stopped it');
         const short = expected.purse.slice(0, 6);
         line(
-          runs === mine && paysInto === record.contract && backed && empty ? 'ok' : 'FAIL',
+          runs === mine && paysInto === record.contract && backed && empty && budgetAsSaid && switchAsSaid
+            ? 'ok'
+            : 'FAIL',
           runs !== mine
             ? `the contract ${short}… runs ${brief(runs)}, the purse in this repository is ${brief(mine)}`
             : paysInto !== record.contract
               ? `the purse ${short}… pays into another contract than this one`
               : !empty
                 ? `the purse ${short}… holds money, which it should only ever do inside a call`
-                : backed
-                  ? `the purse ${short}… runs the purse in this repository (sha256 ${brief(mine)}), pays into this contract only, holds nothing, and names the owner of account ${expected.account} as the wallet that backs it`
-                  : `the purse ${short}… names ${wallet ? `${wallet.slice(0, 6)}…` : 'no wallet'} for account ${expected.account}, where the record names another, or that wallet no longer owns the account`,
+                : backed && !budgetAsSaid
+                  ? `the purse ${short}… holds ${budget ? `a budget of ${budget.limit} every ${budget.periodSeconds} seconds` : 'no budget'} for the wallet, where the record says another`
+                  : backed && !switchAsSaid
+                    ? `the purse ${short}… says the wallet ${stopped ? 'has' : 'has not'} stopped, where the record says otherwise`
+                    : backed
+                      ? `the purse ${short}… runs the purse in this repository (sha256 ${brief(mine)}), pays into this contract only, holds nothing, and names the owner of account ${expected.account} as the wallet that backs it${more}`
+                      : `the purse ${short}… names ${wallet ? `${wallet.slice(0, 6)}…` : 'no wallet'} for account ${expected.account}, where the record names another, or that wallet no longer owns the account`,
           { note: expected.says },
         );
       } else if (expected.check === 'passkey') {

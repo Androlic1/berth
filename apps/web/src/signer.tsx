@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { TransactionBuilder } from '@stellar/stellar-sdk';
-import { buildCall, submitSigned, type WalletCall } from '@berth/sdk';
+import { buildCall, submitSigned, type PurseCall, type WalletCall } from '@berth/sdk';
 import { NETWORK, Sandbox } from './sandbox';
 import { UNUSUAL_FEE, feeText } from './fees';
 import { explain } from './ui';
@@ -11,6 +11,7 @@ import {
   connectWallet,
   feeBeingAsked,
   onFeeBeingAsked,
+  purseCallWithWallet,
   usableWallets,
   type Wallet,
 } from './wallet';
@@ -34,6 +35,8 @@ export interface Signer {
    * it was asked.
    */
   send(call: WalletCall, beforeSending?: () => Promise<void>, answered?: () => void): Promise<string>;
+  /** The same for a call of the purse the wallet pays through, where the signer can make one. */
+  sendPurse?(call: PurseCall, answered?: () => void): Promise<string>;
 }
 
 /** The sandbox made in this browser, when the page is about its contract. */
@@ -49,6 +52,7 @@ function walletSigner(wallet: Wallet, address: string, contractId: string): Sign
     asks: true,
     send: (call, beforeSending, answered) =>
       callWithWallet({ wallet, address }, { network: NETWORK, contractId }, call, beforeSending, answered),
+    sendPurse: (call, answered) => purseCallWithWallet({ wallet, address }, NETWORK, call, answered),
   };
 }
 

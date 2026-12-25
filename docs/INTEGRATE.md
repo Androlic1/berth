@@ -116,6 +116,21 @@ A page of their own, `#/account/<their W address>` on the Berth site: balances, 
 was charged and when, a button that ends one, and a way to take their money out. Nothing you do can take more
 than they signed, and they can end it without asking you.
 
+`#/mine` on the same site lists everything their wallet is subscribed to, with you and with others, and where
+they pay through a purse it shows their budget across all of it and the switch that stops it.
+
+## If you want to be held to your price
+
+Steps 1 to 4 leave the amount and the moment of each charge to you, inside the customer's limit. A plan takes
+that away from you on purpose, and says so on the subscribe page before the customer signs: it bills exactly
+the price once a period, your own key cannot charge, a customer who cancels gets the unused share of the
+period back without asking you, and the page shows the plan's own record of charges, undos, refunds and price
+rises. You make one with `deployFixedPlan` ([GUIDE.md](GUIDE.md#a-plan-the-merchant-cannot-break)); the plan
+opens your merchant account for itself, anyone can send its `bill`, and you take out with `pay_out` what time
+has earned. What it costs you: where Berth keeps a fee you bear it on whatever is returned, and you keep a
+small float in the plan's account ([COSTS.md](COSTS.md#a-plan)). `berth fixed-plan show <plan>` prints its
+terms, its record, and what is set aside and free.
+
 ## Where to look next
 
 - `examples/shop` is a web shop with one-off orders: an invoice per order, a pay button, signed notices.

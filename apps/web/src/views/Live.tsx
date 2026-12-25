@@ -9,6 +9,9 @@ import {
   TransactionFailedError,
   WrongSignerError,
   billFixedPlan,
+  cancelFixedPlan,
+  fixedPlanRecord,
+  type FixedPlanRecord,
   deployFixedPlan,
   fixedPlanDue,
   fixedPlanTerms,
@@ -38,6 +41,9 @@ import { PLAN_CODE } from '../plan-code';
 import { REFERENCE_CONTRACT, REFERENCE_PURSE } from '../reference';
 import { SHARED_DEMO } from '../shared-demo';
 import { SHARED_USDC } from '../shared-usdc';
+import { STORY } from '../story';
+import { PlanRecord } from '../record';
+import { periodText } from '../plan';
 import { labelToken } from '../tokens';
 import { NETWORK, XLM } from '../sandbox';
 import { Chip, Tx, explain, money, short } from '../ui';
@@ -135,7 +141,7 @@ function usable(found: Visitor | null | undefined): Visitor | undefined {
  * What the browser keeps comes first, so that another tab's key and account
  * are seen here too; the copy in memory serves a browser that keeps nothing.
  */
-function loadVisitor(): Visitor | undefined {
+export function loadVisitor(): Visitor | undefined {
   try {
     const stored = usable(JSON.parse(localStorage.getItem(STORE) ?? 'null') as Visitor | null);
     if (stored) {
@@ -170,7 +176,7 @@ function oneTabAtATime<T>(name: string, work: () => Promise<T>): Promise<T> {
  * opened together make one key between them.
  */
 let funding: Promise<void> | undefined;
-function fundedVisitor(): Promise<void> {
+export function fundedVisitor(): Promise<void> {
   funding ??= oneTabAtATime('berth.visitor.key', async () => {
     let visitor = loadVisitor() ?? { contract: REFERENCE_CONTRACT, secret: Keypair.random().secret() };
     saveVisitor(visitor);
@@ -186,7 +192,8 @@ function fundedVisitor(): Promise<void> {
   return funding;
 }
 
-type StepState = 'todo' | 'running' | 'done' | 'failed';
+/** `skipped`: the step did not do what its title says, for a reason the page states; it is not shown as done. */
+type StepState = 'todo' | 'running' | 'done' | 'failed' | 'skipped';
 interface Step {
   title: string;
   state: StepState;
@@ -259,7 +266,8 @@ async function inSteps(
       draw();
       throw error;
     }
-    list[index]!.state = 'done';
+    // A step that said it did not do its work keeps saying so.
+    if (list[index]!.state === 'running') list[index]!.state = 'done';
     draw();
   };
   const all = async () => {
@@ -303,7 +311,7 @@ const DEAR = 100_000_000n;
  * short is a failure and is said as one.
  */
 function alreadyCharged(state: string, paid: string): Partial<Step> {
-  if (state === 'paid') return { detail: paid };
+  if (state === 'paid') return { state: 'skipped', detail: paid };
   if (state === 'ended') {
     throw new Error(
       'the subscription is no longer active, so nothing can be charged under it. On the shared demo accounts that means someone ended it with the public demo key',
@@ -345,6 +353,7 @@ function showStablecoin(next: Partial<Payment>): void {
 }
 
 const anyBusy = () =>
+  telling.busy ||
   payment.busy ||
   subscribing.busy ||
   sharing.busy ||
@@ -352,6 +361,156 @@ const anyBusy = () =>
   passkeying.busy ||
   planning.busy ||
   pursing.busy;
+
+/** The standing plan of the first card, when it belongs to the contract this page shows. */
+const story = STORY.contract === REFERENCE_CONTRACT ? STORY : undefined;
+const STORY_PRICE = money(STORY.price, XLM);
+const STORY_EVERY = periodText(STORY.periodSeconds);
+const STORY_PLAN = [
+  'You get a test wallet and an account of your own in the contract, with 5 XLM in it',
+  `You subscribe to a plan that bills ${STORY_PRICE} every ${STORY_EVERY}, and sign that as your ceiling`,
+  `The plan bills you ${STORY_PRICE}. Nobody signs: any key can send this transaction`,
+  `A second charge is asked for in the same ${STORY_EVERY}`,
+  'You cancel. The plan returns what you paid for and did not use',
+];
+/** The story of one subscription; kept outside the component like the payment. */
+interface StoryRun extends Payment {
+  /** What the plan's own contract counted, read after the run. */
+  record?: FixedPlanRecord;
+  /** What came back at the end, and what the merchant kept. */
+  back?: { refund: bigint; kept: bigint };
+}
+let telling: StoryRun = { steps: null, busy: false, problem: null };
+function showTelling(next: Partial<StoryRun>): void {
+  telling = { ...telling, ...next };
+  for (const tell of watchers) tell();
+}
+
+/**
+ * The account of the visitor's key that holds a balance in the contract:
+ * the one this browser remembers, else one found on the ledger, else a new
+ * one. Never the account that is paid from the wallet, into which nothing
+ * is paid ahead.
+ */
+export async function visitorAccount(berth: Berth): Promise<{ id: bigint; hash?: string }> {
+  const visitor = loadVisitor()!;
+  if (visitor.id) return { id: BigInt(visitor.id) };
+  // The ledger is asked first, so that an account opened before a reload is not opened twice.
+  const owned = await berth.accountsOf(Keypair.fromSecret(visitor.secret).publicKey());
+  const mine = owned.filter((id) => id.toString() !== visitor.fromWallet);
+  let id: bigint;
+  let hash: string | undefined;
+  if (mine.length > 0) {
+    id = mine.reduce((a, b) => (a > b ? a : b));
+  } else {
+    const opened = await berth.openAccount();
+    id = opened.value;
+    hash = opened.hash;
+  }
+  saveVisitor({ ...(loadVisitor() ?? visitor), id: id.toString() });
+  return { id, hash };
+}
+
+/**
+ * One subscription from start to refund, on a plan that stands on the
+ * ledger: the visitor's test key subscribes, the plan bills its price, a
+ * second charge in the same period is refused, and the visitor cancels and
+ * gets back the part of the period that was not used. The merchant's
+ * account belongs to the plan contract; no key can charge it another way.
+ */
+async function runStory(): Promise<void> {
+  if (anyBusy() || !story) return;
+  showTelling({ record: undefined, back: undefined });
+  await inSteps(STORY_PLAN, showTelling, async (run) => {
+    await fundedVisitor();
+    const key = Keypair.fromSecret(loadVisitor()!.secret);
+    const berth = new Berth({
+      contractId: REFERENCE_CONTRACT,
+      network: NETWORK,
+      signer: key,
+      maxFee: MOST_FEE,
+    });
+    let id = 0n;
+    await run(0, async () => {
+      const opened = await visitorAccount(berth);
+      id = opened.id;
+      let hash = opened.hash;
+      let held = await berth.balance(id, XLM);
+      if (held < story.price) {
+        hash = (await berth.deposit(id, XLM, AMOUNT)).hash;
+        held = await berth.balance(id, XLM);
+      }
+      return {
+        detail: `wallet ${short(key.publicKey(), 6, 6)} owns account ${id}, which holds ${money(held, XLM)}`,
+        hash,
+      };
+    });
+    const payer = id;
+    let number = 0;
+    await run(1, async () => {
+      const agreed = await berth.subscribe({
+        payer,
+        merchant: story.account,
+        token: XLM,
+        limit: story.price,
+        periodSeconds: story.periodSeconds,
+      });
+      number = agreed.value;
+      return {
+        detail: `subscription ${payer}/${number}: at most ${STORY_PRICE} every ${STORY_EVERY} to the plan’s account, ${story.account}. The contract refuses anything above that`,
+        hash: agreed.hash,
+      };
+    });
+    let billedAt = 0;
+    await run(2, async () => {
+      const billed = await billFixedPlan({
+        network: NETWORK,
+        plan: story.plan,
+        payer: key,
+        subscriber: payer,
+        number,
+      });
+      billedAt = Date.now();
+      return {
+        detail: `${money(billed.amount, XLM)} moved from your account to the plan’s. It is set aside there: the merchant can take out only what the time that has passed has earned`,
+        hash: billed.hash,
+      };
+    });
+    await run(3, async () => {
+      try {
+        await billFixedPlan({ network: NETWORK, plan: story.plan, payer: key, subscriber: payer, number });
+      } catch (error) {
+        return refusedByPlan(
+          error,
+          'one charge a period, whoever asks. The merchant has no other way to charge you: the account your money went to is owned by the plan contract, not by a key',
+        );
+      }
+      throw new Error('a second charge in the same period went through');
+    });
+    await run(4, async () => {
+      const cancelled = await cancelFixedPlan({
+        network: NETWORK,
+        plan: story.plan,
+        payer: key,
+        subscriber: payer,
+        number,
+        signer: key,
+      });
+      const kept = story.price - cancelled.refund;
+      const seconds = Math.max(1, Math.round((Date.now() - billedAt) / 1000));
+      showTelling({ back: { refund: cancelled.refund, kept } });
+      return {
+        detail: `${money(cancelled.refund, XLM)} came back to your account about ${seconds} seconds after the charge; the merchant keeps ${money(kept, XLM)} for the time you used. Nobody was asked`,
+        hash: cancelled.hash,
+      };
+    });
+    // The plan's own count, read after the run. Shown when it arrives; the run does not depend on it.
+    fixedPlanRecord(NETWORK, story.plan).then(
+      (record) => showTelling({ record }),
+      () => undefined,
+    );
+  });
+}
 
 /**
  * A charge in a stablecoin on the live contract: the demo shop takes 0.01
@@ -373,16 +532,25 @@ async function runStablecoin(): Promise<void> {
       return { detail: `account ${stable.payer} holds ${money(held, stable.token)}` };
     });
     await run(1, async () => {
-      const billed = await asShop.bill(stable.payer, stable.subscription, USDC_PRICE);
-      return billed.charged > 0n
-        ? {
-            detail: `${money(billed.charged, stable.token)} moved from account ${stable.payer} to the shop’s, account ${stable.shop}`,
-            hash: billed.hash,
-          }
-        : alreadyCharged(
-            billed.before.state,
-            'this minute was charged by another visitor’s run; nothing more was taken',
-          );
+      // Each press is a charge of its own: five fit inside the limit of a minute, so two visitors
+      // in the same minute both see their own transaction.
+      try {
+        const charged = await asShop.charge(stable.payer, stable.subscription, USDC_PRICE);
+        return {
+          detail: `${money(USDC_PRICE, stable.token)} moved from account ${stable.payer} to the shop’s, account ${stable.shop}`,
+          hash: charged.hash,
+        };
+      } catch (error) {
+        if (error instanceof BerthError && error.errorName === 'LimitExceeded') {
+          // Five presses have used this minute's limit. That is said as what it is, not shown as a charge.
+          return {
+            state: 'skipped',
+            detail:
+              'not charged: visitors have already taken the whole 0.05 USDC this minute allows, so the contract refused this one too (LimitExceeded). Press again in a minute',
+          };
+        }
+        throw error;
+      }
     });
     await run(2, async () => {
       try {
@@ -862,9 +1030,12 @@ const SHARED_PLAN = [
   'A key made in this browser, funded by the testnet faucet',
   '5 XLM sent to the drop address of the shared demo account: one plain transfer',
   'Collected: the contract credits exactly what arrived',
-  'The demo shop charges 1 XLM under a standing subscription, with no signature of the payer',
-  'The shop tries to take 1 XLM more in the same minute',
+  'The demo shop charges 0.2 XLM under a standing limit of 1 XLM a minute, with no signature of the payer',
+  'The shop tries to take 1.2 XLM, more than the limit of a minute',
 ];
+/** What one press takes, and what the second try asks for: more than a whole minute's limit, so it is refused in any minute. */
+const SHARED_PRICE = toUnits('0.2');
+const SHARED_OVER = toUnits('1.2');
 
 /** The run on the shared accounts; kept outside the component like the payment. */
 const MERCHANT_PLAN = [
@@ -1183,22 +1354,28 @@ async function runShared(): Promise<void> {
     });
     const asShop = berth.as(Keypair.fromSecret(shared.shopSecret));
     await run(3, async () => {
-      const billed = await asShop.bill(shared.payer, shared.subscription, PRICE);
-      return billed.charged > 0n
-        ? {
-            detail: `${money(billed.charged, XLM)} moved from account ${shared.payer} to the shop’s, account ${shared.shop}`,
-            hash: billed.hash,
-          }
-        : alreadyCharged(
-            billed.before.state,
-            'this minute was charged by another visitor’s run; nothing more was taken',
-          );
+      // Each press is a charge of its own: five fit inside the limit of a minute.
+      try {
+        const charged = await asShop.charge(shared.payer, shared.subscription, SHARED_PRICE);
+        return {
+          detail: `${money(SHARED_PRICE, XLM)} moved from account ${shared.payer} to the shop’s, account ${shared.shop}`,
+          hash: charged.hash,
+        };
+      } catch (error) {
+        if (error instanceof BerthError && error.errorName === 'LimitExceeded') {
+          return {
+            state: 'skipped',
+            detail:
+              'not charged: visitors have already taken the whole 1 XLM this minute allows, so the contract refused this one too (LimitExceeded). Press again in a minute',
+          };
+        }
+        throw error;
+      }
     });
     await run(4, async () => {
       try {
-        const taken = await asShop.charge(shared.payer, shared.subscription, PRICE);
-        // A minute can end between the two charges; then this one is the next minute's.
-        return { detail: 'a new minute had begun, so this charge was inside the limit', hash: taken.hash };
+        const taken = await asShop.charge(shared.payer, shared.subscription, SHARED_OVER);
+        return { detail: 'the contract let this through, which it should not have', hash: taken.hash };
       } catch (error) {
         return refusedOverLimit(error);
       }
@@ -1575,6 +1752,7 @@ export function Live() {
   const [pk, setPk] = useState(passkeying);
   const [plan, setPlan] = useState(planning);
   const [purse, setPurse] = useState(pursing);
+  const [told, setTold] = useState(telling);
   const [cost, setCost] = useState(openingCosts);
   const [wanted, setWanted] = useState(false);
   const [mine, setMine] = useState<{ id: bigint; balance: bigint } | null>(null);
@@ -1622,6 +1800,7 @@ export function Live() {
       setPk(passkeying);
       setPlan(planning);
       setPurse(pursing);
+      setTold(telling);
       setCost(openingCosts);
       if (payment.credited) {
         // Shown once: a later read of the ledger is newer than this.
@@ -1654,9 +1833,67 @@ export function Live() {
     sub.tooDear === true ||
     (!mine && cost !== undefined && cost > MOST_FEE);
 
+  const anyOn =
+    busy || sub.busy || share.busy || usdc.busy || pk.busy || plan.busy || purse.busy || told.busy;
+
   return (
     <section className="live-now" aria-label="The live contract">
-      <article className="live-card">
+      {story && (
+        <article className="live-card live-try live-subscribe live-story" data-live-story>
+          <header>
+            <span className="eyebrow">One subscription, start to refund</span>
+            <Chip tone="info">about 50 seconds</Chip>
+          </header>
+          {!told.steps && (
+            <p>
+              You subscribe to a plan that bills {STORY_PRICE} every {STORY_EVERY}. It bills you once. A
+              second charge in the same period is refused by the contract. Then you cancel, and the part of
+              the period you did not use comes back to you in the same transaction, without asking the
+              merchant. Five real transactions on Stellar testnet, each with a link; no wallet and no sign-up.
+            </p>
+          )}
+          {told.steps && <StepList steps={told.steps} />}
+          {told.back && !told.busy && !told.problem && (
+            <p data-story-result>
+              You paid <strong>{money(story.price - told.back.refund, XLM)}</strong> for the time you used and
+              got <strong>{money(told.back.refund, XLM)}</strong> back. The rule is in the plan contract,
+              which owns the merchant’s account: the merchant can take out only what passing time has earned,
+              so the refund never waits on the merchant. {told.record && <PlanRecord record={told.record} />}{' '}
+              <a className="link" href="#/mine">
+                See everything this wallet is subscribed to
+              </a>
+            </p>
+          )}
+          {told.problem === ELSEWHERE ? (
+            <p className="error">{told.problem}</p>
+          ) : (
+            told.problem && (
+              <p className="error">
+                That did not go through: {told.problem} Press the button to run it again; a subscription left
+                open by this run can be ended on{' '}
+                <a className="link" href="#/mine">
+                  your subscriptions
+                </a>
+                .
+              </p>
+            )
+          )}
+          <div className="hero-cta">
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={anyOn}
+              aria-busy={told.busy}
+              data-testid="live-story"
+              onClick={() => void runStory()}
+            >
+              {told.busy && <span className="spinner" aria-hidden />}
+              {told.steps && !told.busy ? 'Run it again' : 'Subscribe, be charged, cancel, get the rest back'}
+            </button>
+          </div>
+        </article>
+      )}
+      <article className="live-card live-facts-card">
         <header>
           <span className="eyebrow">The live contract, read just now</span>
           {facts ? (
@@ -1718,7 +1955,7 @@ export function Live() {
         <article className="live-card live-try live-shared" data-live-usdc>
           <header>
             <span className="eyebrow">Charge a subscription, in USDC</span>
-            <Chip tone="info">about 10 seconds</Chip>
+            <Chip tone="info">about 15 seconds</Chip>
           </header>
           {!usdc.steps && (
             <p>
@@ -1743,7 +1980,7 @@ export function Live() {
             <button
               type="button"
               className="btn btn-primary"
-              disabled={busy || sub.busy || share.busy || usdc.busy || pk.busy || plan.busy || purse.busy}
+              disabled={anyOn}
               aria-busy={usdc.busy}
               data-testid="live-usdc"
               onClick={() => void runStablecoin()}
@@ -1796,7 +2033,7 @@ export function Live() {
             <button
               type="button"
               className="btn btn-primary"
-              disabled={busy || sub.busy || share.busy || usdc.busy || pk.busy || plan.busy || purse.busy}
+              disabled={anyOn}
               aria-busy={plan.busy}
               data-testid="live-plan-end"
               onClick={() => void endPlan()}
@@ -1808,7 +2045,7 @@ export function Live() {
             <button
               type="button"
               className="btn btn-primary"
-              disabled={busy || sub.busy || share.busy || usdc.busy || pk.busy || plan.busy || purse.busy}
+              disabled={anyOn}
               aria-busy={plan.busy}
               data-testid="live-plan"
               onClick={() => void runPlan()}
@@ -1860,7 +2097,7 @@ export function Live() {
           <button
             type="button"
             className="btn btn-primary"
-            disabled={busy || sub.busy || share.busy || usdc.busy || pk.busy || plan.busy || purse.busy}
+            disabled={anyOn}
             aria-busy={purse.busy}
             data-testid="live-purse"
             onClick={() => void runPurse()}
@@ -1878,7 +2115,7 @@ export function Live() {
       <article className="live-card live-try live-subscribe">
         <header>
           <span className="eyebrow">Pay into it yourself</span>
-          <Chip tone="info">about 25 seconds</Chip>
+          <Chip tone="info">about 40 seconds</Chip>
         </header>
         {!steps && !mine && (
           <p>
@@ -1915,7 +2152,7 @@ export function Live() {
           <button
             type="button"
             className="btn btn-primary"
-            disabled={busy || sub.busy || share.busy || usdc.busy || pk.busy || plan.busy || purse.busy}
+            disabled={anyOn}
             aria-busy={busy}
             data-testid="live-pay"
             onClick={() => void pay()}
@@ -2034,7 +2271,7 @@ export function Live() {
             <button
               type="button"
               className="btn btn-primary"
-              disabled={busy || sub.busy || share.busy || usdc.busy || pk.busy || plan.busy || purse.busy}
+              disabled={anyOn}
               aria-busy={share.busy}
               data-testid="live-shared"
               onClick={() => void runShared()}
@@ -2049,7 +2286,7 @@ export function Live() {
         <article className="live-card live-try live-subscribe live-shared" data-live-passkey>
           <header>
             <span className="eyebrow">With no wallet</span>
-            <Chip tone="info">about 40 seconds</Chip>
+            <Chip tone="info">about a minute</Chip>
           </header>
           {!pk.steps && (
             <p>
@@ -2082,7 +2319,7 @@ export function Live() {
               <button
                 type="button"
                 className="btn btn-primary"
-                disabled={busy || sub.busy || share.busy || usdc.busy || pk.busy || plan.busy || purse.busy}
+                disabled={anyOn}
                 aria-busy={pk.busy}
                 data-testid="live-passkey-end"
                 onClick={() => void endPasskey()}
@@ -2094,7 +2331,7 @@ export function Live() {
               <button
                 type="button"
                 className="btn btn-primary"
-                disabled={busy || sub.busy || share.busy || usdc.busy || pk.busy || plan.busy || purse.busy}
+                disabled={anyOn}
                 aria-busy={pk.busy}
                 data-testid="live-passkey"
                 onClick={() => void (pk.standing ? endPasskey() : runPasskey())}
@@ -2126,6 +2363,8 @@ function StepList({ steps }: { steps: Step[] }) {
               <span className="spinner" />
             ) : step.state === 'failed' ? (
               '!'
+            ) : step.state === 'skipped' ? (
+              '–'
             ) : (
               ''
             )}

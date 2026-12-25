@@ -113,14 +113,15 @@ export function Welcome(props: { steps: SetupStep[] | null; error: string | null
             <i aria-hidden /> Live on Stellar testnet · Protocol 30
           </span>
           <h1>
-            Subscriptions with <em>a ceiling the customer signs</em> and a plan the merchant cannot break.
+            Subscriptions the merchant <em>cannot overcharge</em>, that give back the days you did not use,
+            under one budget you set.
           </h1>
           <p className="lead">
-            The customer signs one limit, at most this much per period, and the contract refuses anything
-            above it. A merchant can bind itself too: a plan contract owns its account, bills only the price,
-            and lets the customer undo the last charge. Charges come out of a balance the customer keeps in
-            the contract and can take out at any time, or straight out of the customer’s wallet at the moment
-            of the charge. Soroban contracts, with books anyone can audit.
+            A plan is a contract that owns the merchant’s account: it bills exactly the price, once a period,
+            and when you cancel in the middle of a period it returns the unused share at once, without asking
+            the merchant. Your wallet sets one budget across everything it subscribes to and has one switch
+            that stops it all. Every plan shows its own record before you sign. Soroban contracts on Stellar,
+            with books anyone can audit.
           </p>
           {!steps ? (
             <>
@@ -130,17 +131,20 @@ export function Welcome(props: { steps: SetupStep[] | null; error: string | null
                   className="btn btn-primary"
                   data-action="hero-charge"
                   onClick={() => {
-                    const card = document.querySelector('[data-live-usdc], [data-live-plan]');
+                    const card = document.querySelector('[data-live-story], [data-live-usdc]');
                     card?.scrollIntoView({ behavior: 'smooth', block: 'center' });
                     // The card's own button starts the charge, so one press here is enough.
                     card?.querySelector<HTMLButtonElement>('button.btn-primary:not(:disabled)')?.click();
                   }}
                 >
-                  Charge a live subscription
+                  Subscribe, be charged, cancel, get the rest back
                 </button>
                 <Button kind="plain" onClick={props.onStart}>
                   Start the sandbox
                 </Button>
+                <a className="btn btn-plain" href="#/mine">
+                  My subscriptions
+                </a>
                 <a className="btn btn-plain" href="#/shop">
                   Try the demo shop
                 </a>
@@ -149,10 +153,11 @@ export function Welcome(props: { steps: SetupStep[] | null; error: string | null
                 </a>
               </div>
               <p className="note">
-                The first button takes ten seconds and needs nothing. The sandbox takes about half a minute:
-                the page creates seven test keys in this browser, funds them from the testnet faucet, deploys
-                its own copy of the contract and issues a test USDC of its own. You then play merchant,
-                customer, partner, attester and operator. Nothing here touches real money.
+                The first button takes about 50 seconds on a first visit, 15 after that, and needs nothing:
+                one subscription from start to refund, in five real transactions. The sandbox takes about half
+                a minute: the page creates seven test keys in this browser, funds them from the testnet
+                faucet, deploys its own copy of the contract and issues a test USDC of its own. You then play
+                merchant, customer, partner, attester and operator. Nothing here touches real money.
               </p>
               {props.error && <p className="error">Setup failed: {props.error} Try again.</p>}
             </>
@@ -202,9 +207,9 @@ export function Welcome(props: { steps: SetupStep[] | null; error: string | null
             <i />
           </div>
           <div className="flow-node flow-end">
-            <small>the customer</small>
+            <small>the customer cancels</small>
             <strong>
-              <span className="tick">✓</span> undoes the last charge, without asking
+              <span className="tick">✓</span> the unused days come back, without asking
             </strong>
           </div>
         </div>

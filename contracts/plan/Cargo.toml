@@ -1,6 +1,6 @@
 [package]
 name = "berth-plan"
-description = "A subscription plan the merchant cannot break: a fixed price anyone can bill, a refund window, a pause, and price rises only after notice."
+description = "A subscription plan the merchant cannot break: a fixed price anyone can bill, the unused share of a period returned on cancelling, a refund window, a pause, price rises only after notice, and its own record."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -15,3 +15,4 @@ soroban-sdk = { workspace = true }
 
 [dev-dependencies]
 soroban-sdk = { workspace = true, features = ["testutils"] }
+proptest = { version = "1", default-features = false, features = ["std"] }

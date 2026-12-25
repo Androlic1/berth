@@ -22,7 +22,7 @@
     "verify:plan": "npm run build && node packages/cli/dist/main.js verify packages/cli/plan.json",
     "verify:purse": "npm run build && node packages/cli/dist/main.js verify packages/cli/purse.json",
     "verify:mainnet": "npm run build && node packages/cli/dist/main.js --network mainnet verify packages/cli/mainnet.json",
-    "judge": "npm run build && node packages/cli/dist/main.js verify && node packages/cli/dist/main.js verify packages/cli/usdc.json && node packages/cli/dist/main.js verify packages/cli/passkey.json && node packages/cli/dist/main.js verify packages/cli/passkey-usdc.json && node packages/cli/dist/main.js verify packages/cli/plan.json && node packages/cli/dist/main.js verify packages/cli/purse.json && node packages/cli/dist/main.js --network mainnet verify packages/cli/mainnet.json",
+    "judge": "npm run build && node scripts/judge.mjs",
     "load": "npm run build && node scripts/load-test.mjs",
     "billing:test": "npm run build && node scripts/billing-test.mjs",
     "berth": "node packages/cli/dist/main.js",

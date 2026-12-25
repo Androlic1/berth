@@ -11,11 +11,14 @@ import {
   buildCall,
   buildCollect,
   buildPayment,
+  buildPurseCall,
   feeOf,
   submitSigned,
   type Network,
+  type PurseCall,
   type WalletCall,
 } from '@berth/sdk';
+import { PURSE_CODE } from './reference';
 import { builtOnKnownCode, heldToKnownCode } from './trust';
 
 /**
@@ -466,4 +469,24 @@ export async function callWithWallet(
   // been done some other way by then. A signed call that is not sent does nothing.
   await beforeSending?.();
   return submitSigned(options.network, signed);
+}
+
+/**
+ * Makes one call of the purse as the wallet it pays from, signed by a
+ * connected wallet: a budget across all its subscriptions, stopping and
+ * resuming them. The transaction is held to the purse code this site was
+ * built with; a purse that runs anything else is not signed for.
+ */
+export async function purseCallWithWallet(
+  from: Connected,
+  network: Network,
+  call: PurseCall,
+  /** Called once the wallet has answered with its signature. */
+  answered?: () => void,
+): Promise<string> {
+  const validFor = ANSWER_TIME + SEND_RESERVE;
+  const xdr = await buildPurseCall({ network, from: from.address, validFor, onlyCode: [PURSE_CODE] }, call);
+  const signed = await signInTime(from, network, xdr);
+  answered?.();
+  return submitSigned(network, signed);
 }

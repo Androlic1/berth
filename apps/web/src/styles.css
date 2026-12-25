@@ -380,6 +380,14 @@ code,
   border-color: transparent;
   color: var(--ok);
 }
+.step-skipped {
+  color: var(--ink);
+}
+.step-skipped .step-mark {
+  background: var(--wait-bg);
+  border-color: transparent;
+  color: var(--wait);
+}
 
 /* ---- shell -------------------------------------------------------------- */
 

@@ -5,10 +5,12 @@
 // of 5 XLM every two minutes written in it. One subscriber with a wallet and one
 // with only a passkey agree to at most 10 XLM every two minutes. A stranger's key
 // bills them, the merchant's own key cannot charge, a charge is undone and
-// returns whole, a higher price waits out its notice, a paused subscription
-// is not billed, and the merchant takes out only what can no longer be
-// undone. Periods here are two minutes so that the run takes a few minutes;
-// a real plan would say a month.
+// returns whole, the same account gets no second trial and no second undo,
+// a subscriber cancels in the middle of a period and gets the unused share
+// back, a higher price waits out its notice, a paused subscription is not
+// billed, and the merchant takes out only what has been earned. Periods
+// here are two minutes so that the run takes a few minutes; a real plan
+// would say a month.
 //
 //   node scripts/plan.mjs
 //
@@ -24,6 +26,12 @@ import {
   announceFixedPlanPrice,
   buildCall,
   fixedPlanBill,
+  fixedPlanDue,
+  fixedPlanFree,
+  fixedPlanPayer,
+  fixedPlanRecord,
+  fixedPlanRefundNow,
+  enterFixedPlan,
   submitSigned,
   billFixedPlan,
   callAsPasskey,
@@ -110,8 +118,9 @@ await Promise.all(
 );
 
 const PERIOD = 120;
-const UNDO = 100;
+const UNDO = 30;
 const NOTICE = 45;
+const TRIAL = 20;
 const planCode = process.env.PLAN_WASM_HASH ?? (await upload(fees, 'berth_plan.wasm'));
 console.log(`plan code ${planCode}`);
 const made = await deployFixedPlan({
@@ -124,9 +133,11 @@ const made = await deployFixedPlan({
   merchant: merchant.publicKey(),
   price: xlm(5),
   periodSeconds: PERIOD,
+  trialSeconds: TRIAL,
   undoSeconds: UNDO,
   noticeSeconds: NOTICE,
   maxPauseSeconds: 300,
+  maxUndos: 1,
 });
 const plan = made.plan;
 console.log(`plan ${plan}  ${made.hash}`);
@@ -138,8 +149,17 @@ check(
   `account ${terms.account}`,
 );
 check(
-  'The price, the period and the time to undo are written in it',
-  terms.price === xlm(5) && terms.periodSeconds === PERIOD && terms.undoSeconds === UNDO,
+  'The price, the period, the trial, the time to undo and one undo for each account are written in it',
+  terms.price === xlm(5) &&
+    terms.periodSeconds === PERIOD &&
+    terms.trialSeconds === TRIAL &&
+    terms.undoSeconds === UNDO &&
+    terms.maxUndos === 1,
+);
+const born = await fixedPlanRecord(network, plan);
+check(
+  'Its record starts empty, with the time it was made',
+  born.charges === 0 && born.undone === 0 && born.priceRises === 0 && born.since > now() - 120,
 );
 
 // A subscriber with a wallet: an account, 30 XLM, and a ceiling of 10 XLM every two minutes for this plan.
@@ -154,7 +174,21 @@ const agreedA = await asWallet.subscribe({
   periodSeconds: PERIOD,
 });
 check('A subscriber agrees to at most 10 XLM every two minutes', agreedA.value > 0, agreedA.hash);
+// The merchant notes the new subscriber before serving it: the account's one trial has begun.
+const entered = await enterFixedPlan({
+  network,
+  plan,
+  payer: merchant,
+  subscriber: a,
+  number: agreedA.value,
+});
+await refused(
+  'Nothing is billed during the trial',
+  () => billFixedPlan({ network, plan, payer: stranger, subscriber: a, number: agreedA.value }),
+  /NotDue/,
+);
 
+await until(await fixedPlanDue(network, plan, a, agreedA.value), 'for the trial to end');
 // Berth keeps a fee from each charge, so the merchant account receives a little less than the price.
 // The plan charges only if the account could still give the whole price back.
 const feeBps = (await berth.config()).fee_bps;
@@ -262,6 +296,74 @@ await refused(
   /NothingToUndo/,
 );
 
+// The same account subscribes again. The plan remembers it: no second trial, and no second undo.
+const agreedAgain = await asWallet.subscribe({
+  payer: a,
+  merchant: terms.account,
+  token,
+  limit: xlm(10),
+  periodSeconds: PERIOD,
+});
+const known = await fixedPlanPayer(network, plan, a);
+check(
+  'The plan remembers the account: its trial began with the first subscription, and it has undone once',
+  known?.undos === 1 && known.trialFrom > 0 && known.trialFrom <= now(),
+);
+const billedAgainA = await billFixedPlan({
+  network,
+  plan,
+  payer: stranger,
+  subscriber: a,
+  number: agreedAgain.value,
+});
+check(
+  'Subscribed again, the account is billed at once: there is no second trial',
+  billedAgainA.amount === xlm(5) && (await berth.balance(a, token)) === xlm(25),
+  billedAgainA.hash,
+);
+await refused(
+  'It cannot undo a second charge: the plan allows one undo for each account',
+  () =>
+    undoFixedPlanBill({
+      network,
+      plan,
+      payer: fees,
+      subscriber: a,
+      number: agreedAgain.value,
+      signer: wallet,
+    }),
+  /UndoUsed/,
+);
+// It can still cancel at any moment, and what it has not used of the two minutes comes back.
+await new Promise((resolve) => setTimeout(resolve, 30_000));
+const offered = await fixedPlanRefundNow(network, plan, a, agreedAgain.value);
+const cancelledHash = await byWallet({ call: 'plan_cancel', plan, payer: a, number: agreedAgain.value });
+const backA = (await berth.balance(a, token)) - xlm(25);
+check(
+  `The subscriber cancels in the middle of the period and gets ${fromUnits(backA)} of the 5 XLM back, without asking the merchant`,
+  backA > 0n &&
+    backA < xlm(5) &&
+    backA <= offered &&
+    (await berth.subscription(a, agreedAgain.value))?.active === false,
+  cancelledHash,
+);
+const keptA = xlm(5) - backA;
+check(
+  `What the merchant earned of that charge, ${fromUnits(keptA)} XLM, is free to take out, and nothing of it is set aside`,
+  (await fixedPlanHeld(network, plan)) === 0n && (await fixedPlanFree(network, plan)) >= keptA,
+);
+{
+  const record = await fixedPlanRecord(network, plan);
+  check(
+    'The plan’s record counts it: two charges, one undone, one cancelled with a refund',
+    record.charges === 2 &&
+      record.undone === 1 &&
+      record.cancelled === 1 &&
+      record.refunded === xlm(5) + backA &&
+      record.charged === xlm(10),
+  );
+}
+
 // A subscriber with no wallet: a passkey owns the account, through its own small contract.
 const passkeyCode = process.env.PASSKEY_WASM_HASH ?? (await upload(fees, 'berth_passkey.wasm'));
 const passkey = softwarePasskey();
@@ -303,6 +405,7 @@ check(
   raised.from >= now() + NOTICE - 20,
   raised.hash,
 );
+await until(await fixedPlanDue(network, plan, b, agreedB.value), 'for the trial to end');
 const billedB = await billFixedPlan({ network, plan, payer: stranger, subscriber: b, number: agreedB.value });
 check(
   'Billed right after the announcement, the subscriber still pays the old price',
@@ -370,9 +473,16 @@ check(
   billedAgain.hash,
 );
 
-// The first charge of this subscriber can no longer be undone and is the merchant's; the second still can.
-check('One charge is set aside for an undo: the newer one', (await fixedPlanHeld(network, plan)) === xlm(8));
-const free = (await berth.balance(terms.account, token)) - xlm(8);
+// The first charge of this subscriber paid for a period that is over and is the merchant's; the second can still be undone.
+check(
+  'One charge is set aside, the newer one, whole: it can still be undone',
+  (await fixedPlanHeld(network, plan)) === xlm(8),
+);
+const free = await fixedPlanFree(network, plan);
+check(
+  'What is free is what the account holds beyond that',
+  free === (await berth.balance(terms.account, token)) - xlm(8),
+);
 await refused(
   'The merchant cannot take out more than what is free',
   () =>
@@ -400,6 +510,11 @@ check(
   (await tokenBalance(network, token, stranger.publicKey())) - before === free,
   paidOut.hash,
 );
+await refused(
+  'Inside the time to undo, nothing of the newer charge can be freed',
+  () => releaseFixedPlanBill({ network, plan, payer: stranger, subscriber: b, number: agreedB.value }),
+  /TooEarly/,
+);
 await until(now() + UNDO, 'for the time to undo to pass');
 const released = await releaseFixedPlanBill({
   network,
@@ -408,15 +523,26 @@ const released = await releaseFixedPlanBill({
   subscriber: b,
   number: agreedB.value,
 });
+const stillHeld = await fixedPlanHeld(network, plan);
 check(
-  'Once the time to undo has passed, anyone frees the charge and nothing is held',
-  (await fixedPlanHeld(network, plan)) === 0n,
+  `Once the time to undo has passed, anyone frees what the charge has earned so far: ${fromUnits(xlm(8) - stillHeld)} of 8 XLM, and the rest stays set aside until its time has passed`,
+  stillHeld > 0n && stillHeld < xlm(8) && (await fixedPlanFree(network, plan)) === xlm(8) - stillHeld,
   released.hash,
 );
 await refused(
   'The subscriber can no longer undo it',
   () => undoFixedPlanBill({ network, plan, payer: fees, subscriber: b, number: agreedB.value, signer }),
   /NothingToUndo|TooLate/,
+);
+const record = await fixedPlanRecord(network, plan);
+check(
+  'The record at the end: four charges, one undone, one cancelled with a refund, one price rise',
+  record.charges === 4 &&
+    record.undone === 1 &&
+    record.cancelled === 1 &&
+    record.priceRises === 1 &&
+    record.priceCuts === 0 &&
+    record.charged === xlm(23),
 );
 
 if (process.env.OUT && !failed) {
@@ -432,7 +558,7 @@ if (process.env.OUT && !failed) {
         dropCodeHash: codeOf('berth_drop.wasm'),
         transactions: [
           {
-            what: 'A plan is made: 5 XLM every two minutes, 100 seconds to undo, 45 seconds of notice',
+            what: 'A plan is made: 5 XLM every two minutes, 20 seconds of trial, 30 seconds to undo, one undo for each account, 45 seconds of notice',
             hash: made.hash,
           },
           call(
@@ -442,7 +568,16 @@ if (process.env.OUT && !failed) {
           ),
           call('The merchant puts 1 XLM of its own into the account', float.hash, 'deposit'),
           call('A stranger’s key bills the subscriber 5 XLM', billedA.hash, 'bill', plan),
+          call('The merchant notes the new subscriber: its one trial has begun', entered.hash, 'enter', plan),
           call('The subscriber undoes the charge and gets 5 XLM back', undone.hash, 'undo', plan),
+          call('The same account subscribes again', agreedAgain.hash, 'subscribe'),
+          call('It is billed at once: no second trial', billedAgainA.hash, 'bill', plan),
+          call(
+            `It cancels in the middle of the period: ${fromUnits(backA)} of 5 XLM come back, ${fromUnits(keptA)} are the merchant’s`,
+            cancelledHash,
+            'cancel',
+            plan,
+          ),
           call(
             'A subscriber with only a passkey agrees to at most 10 XLM every two minutes',
             agreedB.hash,
@@ -452,8 +587,13 @@ if (process.env.OUT && !failed) {
           call('Billed at once, the subscriber pays the old price', billedB.hash, 'bill', plan),
           call('The subscriber pauses with a passkey', paused.hash, 'pause', plan),
           call('After the pause and the notice, 8 XLM are billed', billedAgain.hash, 'bill', plan),
-          call('The merchant takes out what can no longer be undone', paidOut.hash, 'pay_out', plan),
-          call('The last charge is freed once its time to undo has passed', released.hash, 'release', plan),
+          call('The merchant takes out what was earned', paidOut.hash, 'pay_out', plan),
+          call(
+            'What the last charge has earned so far is freed once its time to undo has passed',
+            released.hash,
+            'release',
+            plan,
+          ),
         ],
         expect: [
           {
@@ -461,7 +601,19 @@ if (process.env.OUT && !failed) {
             account: String(terms.account),
             plan,
             price: String(xlm(8)),
-            says: 'the merchant account belongs to the plan from its first moment; the price was raised once, after notice',
+            undone: 1,
+            cancelled: 1,
+            refunded: String(record.refunded),
+            priceRises: 1,
+            says: 'the merchant account belongs to the plan from its first moment; its own record counts one charge undone, one cancellation with a refund and one price rise, after notice',
+          },
+          {
+            check: 'subscription',
+            payer: String(a),
+            number: agreedAgain.value,
+            active: false,
+            chargedTotal: String(xlm(5)),
+            says: `the same account again: billed 5 XLM with no second trial, cancelled in the middle of the period, ${fromUnits(backA)} XLM returned by the plan`,
           },
           {
             check: 'subscription',

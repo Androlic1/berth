@@ -6,15 +6,15 @@
   "transactions": [
     {
       "what": "A purse is made for this contract",
-      "hash": "6356d9120c0eba6feac1c4130113bb73397eeb1fc531c3c2f8924f1822bebb43",
+      "hash": "0a37fa72889add159b81d539fb27b0b59e4e565227a3fd450df9fe96b98d34dc",
       "does": {
         "kind": "deploy",
-        "of": "CDSKYL626OGUVRVWHVSXYUFCVW5OPAIELLCXSY5MUFTSFFZ44VXXLCDE"
+        "of": "CAFL6EFNU5SY7RL456DRCMRLII3FBOX5R6723LQMTA7PEKFN4AHUNQLP"
       }
     },
     {
       "what": "A subscriber agrees to at most 10 XLM every two minutes and pays nothing in",
-      "hash": "cb7ac18598d919a37c0fbb9bb8b262e7da53eaaff7e694056047a463505a3dc4",
+      "hash": "fcc1b0376646c59b873a89d4866e9b9a2510bb7d5557047a7884f25f54b3ef8f",
       "does": {
         "kind": "call",
         "fn": "subscribe"
@@ -22,16 +22,16 @@
     },
     {
       "what": "The subscriber’s wallet enrolls the account with the purse",
-      "hash": "fb7fbd6ddf6bd097d42b4a3cea17e633ef220ad59f3c00ed9f914e2cc63072cf",
+      "hash": "40eeb71062f93f25fda0eaaeed2b35c266e6825cdcef72febe209c3b1b3e2632",
       "does": {
         "kind": "call",
         "fn": "enroll",
-        "of": "CDSKYL626OGUVRVWHVSXYUFCVW5OPAIELLCXSY5MUFTSFFZ44VXXLCDE"
+        "of": "CAFL6EFNU5SY7RL456DRCMRLII3FBOX5R6723LQMTA7PEKFN4AHUNQLP"
       }
     },
     {
       "what": "The wallet allows the purse up to 40 XLM for 90 days",
-      "hash": "ad4f6d04319c308e6c003218eef873f1084fe3e216421c7d6a06916dbee070e9",
+      "hash": "a9cc10e3ee5c2c839fbb4c5548ac3a095a6d90749af803913344c9b583ff4ec1",
       "does": {
         "kind": "call",
         "fn": "approve",
@@ -40,34 +40,34 @@
     },
     {
       "what": "The merchant charges 5 XLM and they leave the wallet in this transaction",
-      "hash": "13b96fc148185a92b696a2a88864fc1c43b81dab070244a037282935dda9d501",
+      "hash": "aefdb87233ace3c5db293bbfdcf578b18833c095dc5174f4eb4ee28b61c34fbd",
       "does": {
         "kind": "call",
         "fn": "fund_and_charge",
-        "of": "CDSKYL626OGUVRVWHVSXYUFCVW5OPAIELLCXSY5MUFTSFFZ44VXXLCDE"
+        "of": "CAFL6EFNU5SY7RL456DRCMRLII3FBOX5R6723LQMTA7PEKFN4AHUNQLP"
       }
     },
     {
       "what": "A stranger’s key bills a plan’s 3 XLM from the wallet",
-      "hash": "8166fa19dd74faa659d2080a805663364dfe73171e1f71e851b9a2b83cbd2d4a",
+      "hash": "235f6363d653bace15b0394000b556f576934862566ec839b18fd0c4d7ee1a92",
       "does": {
         "kind": "call",
         "fn": "fund_and_bill",
-        "of": "CDSKYL626OGUVRVWHVSXYUFCVW5OPAIELLCXSY5MUFTSFFZ44VXXLCDE"
+        "of": "CAFL6EFNU5SY7RL456DRCMRLII3FBOX5R6723LQMTA7PEKFN4AHUNQLP"
       }
     },
     {
       "what": "The merchant’s biller charges 4 XLM from the wallet of an account that holds nothing",
-      "hash": "4c406311e710c49d673e9fc85407a656f401506cf7ab4b762c60684d229e4017",
+      "hash": "01898bb0aba4dbb041e8b5cd7a3b0f5dc5c7623bd81a51b4350b753d56fe9e18",
       "does": {
         "kind": "call",
         "fn": "fund_and_charge",
-        "of": "CDSKYL626OGUVRVWHVSXYUFCVW5OPAIELLCXSY5MUFTSFFZ44VXXLCDE"
+        "of": "CAFL6EFNU5SY7RL456DRCMRLII3FBOX5R6723LQMTA7PEKFN4AHUNQLP"
       }
     },
     {
       "what": "The subscriber sets the allowance to zero",
-      "hash": "0e9eb2224862cd7b443f2b95d642e55f330054c10b2949d7358f9fbcd555c018",
+      "hash": "7f6155944c141c2ba281bd072992ef35b0242fa0283abda493dde16404def838",
       "does": {
         "kind": "call",
         "fn": "approve",
@@ -76,70 +76,197 @@
     },
     {
       "what": "The subscriber leaves the purse",
-      "hash": "c1878699319c577727869bde642ff83f108475cf057f732810b1c9610c5c9547",
+      "hash": "2efea5884f7331f36ce1a72db63b63ca244a201a9c425a545af0921114f73369",
       "does": {
         "kind": "call",
         "fn": "leave",
-        "of": "CDSKYL626OGUVRVWHVSXYUFCVW5OPAIELLCXSY5MUFTSFFZ44VXXLCDE"
+        "of": "CAFL6EFNU5SY7RL456DRCMRLII3FBOX5R6723LQMTA7PEKFN4AHUNQLP"
       }
     },
     {
       "what": "The subscriber enrolls again",
-      "hash": "c43021535ec4a57f70f6c71f18877a8f75b0ecdb9b17ae6bc7cbf1c30bcf8575",
+      "hash": "1e635004f5315448654606730d7a827d15875a1d6c3c83d9d3f9e5c732858f9f",
       "does": {
         "kind": "call",
         "fn": "enroll",
-        "of": "CDSKYL626OGUVRVWHVSXYUFCVW5OPAIELLCXSY5MUFTSFFZ44VXXLCDE"
+        "of": "CAFL6EFNU5SY7RL456DRCMRLII3FBOX5R6723LQMTA7PEKFN4AHUNQLP"
       }
     },
     {
-      "what": "A period later the merchant charges 5 XLM from the wallet again",
-      "hash": "48aca3e140cadae6085254158d90cc81b223657c31ba282449b1a028848140c8",
+      "what": "The wallet sets one budget: 6 XLM every two minutes to all its subscriptions together",
+      "hash": "5b62c1833791542315d7b96a3f4abb5a47f68c613eb31fe00650c4ef301ba75a",
+      "does": {
+        "kind": "call",
+        "fn": "set_budget",
+        "of": "CAFL6EFNU5SY7RL456DRCMRLII3FBOX5R6723LQMTA7PEKFN4AHUNQLP"
+      }
+    },
+    {
+      "what": "A period later the merchant charges 5 XLM from the wallet again, inside the budget",
+      "hash": "1cabd93934dd96fa4bfaebc0302cf473915a62bdcd8b47663e479750e3b7960b",
       "does": {
         "kind": "call",
         "fn": "fund_and_charge",
-        "of": "CDSKYL626OGUVRVWHVSXYUFCVW5OPAIELLCXSY5MUFTSFFZ44VXXLCDE"
+        "of": "CAFL6EFNU5SY7RL456DRCMRLII3FBOX5R6723LQMTA7PEKFN4AHUNQLP"
+      }
+    },
+    {
+      "what": "Another subscription takes the 1 XLM the budget still leaves",
+      "hash": "42886b26395ff00504fa37ddd7b4650f31f2fa33f5c60d9305b35eda46629781",
+      "does": {
+        "kind": "call",
+        "fn": "fund_and_charge",
+        "of": "CAFL6EFNU5SY7RL456DRCMRLII3FBOX5R6723LQMTA7PEKFN4AHUNQLP"
+      }
+    },
+    {
+      "what": "The wallet raises its budget to 20 XLM",
+      "hash": "2bfac8bc2783aee4978d978f8bb790f3c7271068b3e48d394d1649c1493369eb",
+      "does": {
+        "kind": "call",
+        "fn": "set_budget",
+        "of": "CAFL6EFNU5SY7RL456DRCMRLII3FBOX5R6723LQMTA7PEKFN4AHUNQLP"
+      }
+    },
+    {
+      "what": "The wallet stops everything paid from it",
+      "hash": "3de9254d2e7b4503b89549224f2c284b4cd6b83a8d421541301020921128e632",
+      "does": {
+        "kind": "call",
+        "fn": "stop",
+        "of": "CAFL6EFNU5SY7RL456DRCMRLII3FBOX5R6723LQMTA7PEKFN4AHUNQLP"
+      }
+    },
+    {
+      "what": "The wallet resumes",
+      "hash": "4df23e87ba885936c25722795cd2036c5a71118119316478905751aa6bff3756",
+      "does": {
+        "kind": "call",
+        "fn": "resume",
+        "of": "CAFL6EFNU5SY7RL456DRCMRLII3FBOX5R6723LQMTA7PEKFN4AHUNQLP"
+      }
+    },
+    {
+      "what": "The plan is billed from the wallet again",
+      "hash": "5d88e974d19c8dc3e3d4b90afe3663e4fa682d359184af00021d82d718ff230f",
+      "does": {
+        "kind": "call",
+        "fn": "fund_and_bill",
+        "of": "CAFL6EFNU5SY7RL456DRCMRLII3FBOX5R6723LQMTA7PEKFN4AHUNQLP"
+      }
+    },
+    {
+      "what": "The wallet cancels the plan: 0.875 XLM arrive in the wallet",
+      "hash": "5784694f165a37d37e824fad6ca17b90dcf1a850d1321fc4dd63349af81b4ba9",
+      "does": {
+        "kind": "call",
+        "fn": "cancel_out",
+        "of": "CCXNKX3NOQLRROW4IAU45H2RGFVCMSBAZESHEONVBON2EGTB6VFRV2MU"
+      }
+    },
+    {
+      "what": "The subscriber agrees to at most 1 USDC every two minutes",
+      "hash": "b882a11b1806889f41b6f27297f7aae1fcd57586e3f9b22a2408449223e7a332",
+      "does": {
+        "kind": "call",
+        "fn": "subscribe"
+      }
+    },
+    {
+      "what": "The wallet allows the purse up to 2 USDC",
+      "hash": "713ff63e6e01191a960765ee0b1bd09142b5ca2b01086c80eae6d23a46cace13",
+      "does": {
+        "kind": "call",
+        "fn": "approve",
+        "of": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA"
+      }
+    },
+    {
+      "what": "The wallet sets a budget in USDC: 0.5 every two minutes",
+      "hash": "1740362affe2586f116c8d8b0c70d2b7bab4fa69690a534069b87cb20ee59489",
+      "does": {
+        "kind": "call",
+        "fn": "set_budget",
+        "of": "CAFL6EFNU5SY7RL456DRCMRLII3FBOX5R6723LQMTA7PEKFN4AHUNQLP"
+      }
+    },
+    {
+      "what": "The merchant charges 0.3 USDC and they leave the wallet in this transaction",
+      "hash": "2ad70c8ab9026cdd9a79513380748cb6c8e568599ba079dec0ed0db48ca6e7dc",
+      "does": {
+        "kind": "call",
+        "fn": "fund_and_charge",
+        "of": "CAFL6EFNU5SY7RL456DRCMRLII3FBOX5R6723LQMTA7PEKFN4AHUNQLP"
       }
     }
   ],
   "expect": [
     {
       "check": "purse",
-      "purse": "CDSKYL626OGUVRVWHVSXYUFCVW5OPAIELLCXSY5MUFTSFFZ44VXXLCDE",
-      "account": "376",
-      "wallet": "GBPH7USPRIRIRERSCJX63SL7GLEYMGYVNM5HU5STM4T4AAQTN5VF7KUB",
-      "says": "the subscriber never paid into the account; every charge took the money from the wallet at that moment"
+      "purse": "CAFL6EFNU5SY7RL456DRCMRLII3FBOX5R6723LQMTA7PEKFN4AHUNQLP",
+      "account": "445",
+      "wallet": "GDI72NGRMNG3TJUMRQ4B6ERVVYXW4MPAQRGIZSDATLBD336FTHSEWQVU",
+      "budget": {
+        "token": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+        "limit": "200000000",
+        "periodSeconds": 120
+      },
+      "stopped": false,
+      "says": "every charge took the money from the wallet at that moment; the wallet set one budget for all its subscriptions, stopped them all once and resumed"
+    },
+    {
+      "check": "purse",
+      "purse": "CAFL6EFNU5SY7RL456DRCMRLII3FBOX5R6723LQMTA7PEKFN4AHUNQLP",
+      "account": "445",
+      "wallet": "GDI72NGRMNG3TJUMRQ4B6ERVVYXW4MPAQRGIZSDATLBD336FTHSEWQVU",
+      "budget": {
+        "token": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
+        "limit": "5000000",
+        "periodSeconds": 120
+      },
+      "says": "the same wallet’s budget in USDC, counted apart from the one in XLM"
     },
     {
       "check": "subscription",
-      "payer": "376",
+      "payer": "445",
+      "number": 4,
+      "active": true,
+      "chargedTotal": "3000000",
+      "says": "in USDC: 0.3 charged from the wallet; a second 0.3 inside the subscription’s limit was refused by the wallet’s budget"
+    },
+    {
+      "check": "subscription",
+      "payer": "445",
       "number": 1,
       "active": true,
       "chargedTotal": "100000000",
-      "says": "charged 5 XLM from the wallet in each of two periods; a second charge of 6 XLM in the first was refused"
+      "says": "charged 5 XLM from the wallet in each of two periods; a charge above the limit, one past the budget and one while stopped were refused"
     },
     {
       "check": "subscription",
-      "payer": "376",
+      "payer": "445",
       "number": 2,
-      "active": true,
-      "chargedTotal": "30000000",
-      "says": "a plan, billed once from the wallet by a stranger’s key; the second bill in the period was refused"
+      "active": false,
+      "chargedTotal": "60000000",
+      "says": "a plan, billed twice from the wallet by a stranger’s key, then cancelled in the middle of a period: the unused share went to the wallet"
     },
     {
       "check": "subscription",
-      "payer": "376",
+      "payer": "445",
       "number": 3,
       "active": true,
       "chargedTotal": "80000000",
-      "says": "charged by the merchant’s biller, which found the account short and took the price from the wallet; a period later charged from money paid in by hand"
+      "says": "charged by the merchant’s biller from the wallet, then the 1 XLM the budget left, then from money paid in by hand"
     },
     {
       "check": "plan",
-      "account": "377",
-      "plan": "CBL3Q4HTJQC7CWCSJVF3WKI6EFXIUCNDWPUYGYWOCNFO34IRB7QGXQYU",
+      "account": "446",
+      "plan": "CCXNKX3NOQLRROW4IAU45H2RGFVCMSBAZESHEONVBON2EGTB6VFRV2MU",
       "price": "30000000",
-      "says": "the plan that was billed from the wallet"
+      "cancelled": 1,
+      "refunded": "8750000",
+      "priceRises": 0,
+      "says": "the plan that was billed from the wallet; its record counts the cancellation and what it returned"
     }
   ]
 }

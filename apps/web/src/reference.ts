@@ -10,5 +10,5 @@ export const REFERENCE_CONTRACT = 'CB375RUL2TJDECUFWPORQYXUPXYZKZ2URAAUCNBMP2VRN
  * and the SHA-256 of its code. An account enrolled with it is paid from its
  * owner's wallet at the moment of a charge, so nothing is paid in ahead.
  */
-export const REFERENCE_PURSE = 'CDSKYL626OGUVRVWHVSXYUFCVW5OPAIELLCXSY5MUFTSFFZ44VXXLCDE';
-export const PURSE_CODE = '65b14d69b61ea19c4440ab59e90cf8fdd76ff7c3dbaa6e4b39487eabe9a64e1f';
+export const REFERENCE_PURSE = 'CAFL6EFNU5SY7RL456DRCMRLII3FBOX5R6723LQMTA7PEKFN4AHUNQLP';
+export const PURSE_CODE = '5d41826cb3fa40590bd4405d18787a40a23163178c709d0ce1e8780699b60c2c';

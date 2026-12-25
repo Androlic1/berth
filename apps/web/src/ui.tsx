@@ -9,7 +9,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from 'react';
-import { BerthError, errorText, toUnits } from '@berth/sdk';
+import { BerthError, PurseError, errorText, toUnits } from '@berth/sdk';
 import { NETWORK } from './sandbox';
 import { learnTokens, tokenKnowledge, tokenName } from './tokens';
 
@@ -50,6 +50,14 @@ export function explain(error: unknown): string {
       InvalidAmount: 'The contract refused that amount.',
     };
     return known[error.errorName] ?? `The contract refused: ${error.errorName}.`;
+  }
+  if (error instanceof PurseError) {
+    if (error.reason === 'Stopped') {
+      return 'Refused by the purse (Stopped): this wallet has stopped everything paid from it. Nothing left the wallet. Resume under “My subscriptions”.';
+    }
+    if (error.reason === 'OverBudget') {
+      return 'Refused by the purse (OverBudget): the charge would take this wallet above the budget it set for all its subscriptions together. Nothing left the wallet.';
+    }
   }
   const raw = errorText(error);
   // A sentence starts with a capital, a name such as xBull keeps its own spelling.

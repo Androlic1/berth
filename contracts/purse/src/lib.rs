@@ -15,12 +15,16 @@
 //!   leaves in the current period, whatever the allowance says. The
 //!   allowance is a second bound, not the only one;
 //! - the money can go to one place only: the wallet's own account in Berth,
-//!   where it is the subscriber's to withdraw until it is charged.
+//!   and only in a call that charges it there;
+//! - the wallet can set one budget for everything this contract takes from
+//!   it in a period, across all its subscriptions and merchants, and can
+//!   stop all of them with one call and resume them with another.
 //!
 //! Who can make it move: the owner of the merchant account, who could charge
-//! under the subscription anyway (`fund_and_charge`, `fund`), and anyone at
-//! all through `fund_and_bill`, which bills a plan contract its price and
-//! is refused whenever the plan would not bill.
+//! under the subscription anyway (`fund_and_charge`), and anyone at all
+//! through `fund_and_bill`, which bills a plan contract its price and is
+//! refused whenever the plan would not bill. There is no call that moves
+//! money without charging it.
 //!
 //! The contract has no admin, no upgrade and no function that pays out. It
 //! holds money only inside a call and holds none when the call returns. The
@@ -31,14 +35,14 @@
 use soroban_sdk::{
     auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation},
     contract, contracterror, contractevent, contractimpl, contracttype, symbol_short, token, vec,
-    Address, Env, IntoVal, Symbol,
+    Address, Env, IntoVal, Symbol, Vec,
 };
 
 mod berth {
     soroban_sdk::contractimport!(file = "../../packages/cli/wasm/berth.wasm");
 }
 
-// The plan's constructor takes nine arguments, and the import writes a function for it.
+// The plan's constructor takes ten arguments, and the import writes a function for it.
 #[allow(clippy::too_many_arguments)]
 mod plan {
     soroban_sdk::contractimport!(file = "../../packages/cli/wasm/berth_plan.wasm");
@@ -56,6 +60,36 @@ const KEEP_BELOW: u32 = 30 * DAY;
 enum Key {
     /// The wallet that backs a Berth account.
     Wallet(u64),
+    /// What a wallet has said about all its accounts here: which they are, and whether it has stopped them.
+    Holder(Address),
+    /// A wallet's budget in one token.
+    Budget(Address, Address),
+}
+
+/// The most accounts one wallet can enroll.
+const MOST_ACCOUNTS: u32 = 50;
+
+/// What a wallet keeps here besides its allowance.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Holder {
+    /// While true nothing moves from the wallet, for any of its accounts.
+    pub stopped: bool,
+    /// The accounts the wallet enrolled and has not left.
+    pub accounts: Vec<u64>,
+}
+
+/// The most this contract may take from a wallet in one token per period,
+/// for all its subscriptions together.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Budget {
+    pub limit: i128,
+    /// The length of a period in seconds, and when the current one began.
+    pub period: u64,
+    pub from: u64,
+    /// What has left the wallet in the current period.
+    pub used: i128,
 }
 
 /// Numbered from 201, clear of Berth's errors and the plan's, which pass through this contract unchanged.
@@ -85,6 +119,34 @@ pub enum Error {
     NotThisPlan = 210,
     /// The plan returned without charging its price.
     NotBilled = 211,
+    /// The wallet has stopped everything paid from it. Only the wallet resumes.
+    Stopped = 212,
+    /// The charge would take more from the wallet than its budget leaves in this period.
+    OverBudget = 213,
+    /// A budget needs a period above zero and a limit that is not negative.
+    BadBudget = 214,
+    /// The wallet has enrolled as many accounts as one wallet can.
+    TooManyAccounts = 215,
+}
+
+/// A wallet set, changed or removed its budget in a token. A limit of -1 means removed.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BudgetSet {
+    #[topic]
+    pub wallet: Address,
+    pub token: Address,
+    pub limit: i128,
+    pub period: u64,
+}
+
+/// A wallet stopped, or resumed, everything paid from it.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Switched {
+    #[topic]
+    pub wallet: Address,
+    pub stopped: bool,
 }
 
 /// A wallet backs an account from now on.
@@ -144,8 +206,8 @@ impl Purse {
 
     /// What can still be charged under a subscription in the current period:
     /// what the subscriber's limits leave, whatever the account holds. 0 when
-    /// the subscription has ended or does not exist. This is the most `fund`
-    /// accepts as an amount.
+    /// the subscription has ended or does not exist. This is the most a
+    /// charge can be.
     pub fn room(env: Env, payer: u64, number: u32) -> i128 {
         let client = berth::Client::new(&env, &berth_address(&env));
         match (client.subscription(&payer, &number), client.account(&payer)) {
@@ -155,8 +217,8 @@ impl Purse {
     }
 
     /// What a charge of `amount` would take from the wallet now: the amount
-    /// less what the account already holds. Fails as `fund` would, except
-    /// that nobody's signature is asked.
+    /// less what the account already holds. Fails as the charge would,
+    /// except that nobody's signature is asked.
     pub fn shortfall(env: Env, payer: u64, number: u32, amount: i128) -> Result<i128, Error> {
         Ok(check(&env, payer, number, amount)?.shortfall)
     }
@@ -173,6 +235,19 @@ impl Purse {
             return Err(Error::NotOwner);
         }
         let key = Key::Wallet(payer);
+        // An account that came to this wallet from another leaves the other's list.
+        let before: Option<Address> = env.storage().persistent().get(&key);
+        if let Some(other) = before.filter(|other| *other != wallet) {
+            forget(&env, &other, payer);
+        }
+        let mut holder = holder(&env, &wallet);
+        if !holder.accounts.contains(payer) {
+            if holder.accounts.len() >= MOST_ACCOUNTS {
+                return Err(Error::TooManyAccounts);
+            }
+            holder.accounts.push_back(payer);
+        }
+        set_holder(&env, &wallet, &holder);
         env.storage().persistent().set(&key, &wallet);
         keep_record(&env, &key);
         Enrolled { payer, wallet }.publish(&env);
@@ -189,20 +264,93 @@ impl Purse {
             return Err(Error::NotEnrolled);
         }
         env.storage().persistent().remove(&key);
+        forget(&env, &wallet, payer);
         Left { payer, wallet }.publish(&env);
         Ok(())
     }
 
-    /// Moves into account `payer` what a charge of `amount` under its
-    /// subscription `number` is short of, from the wallet that backs the
-    /// account, and returns what it moved. Signed by the owner of the
-    /// merchant account, the one who could send that charge. For a merchant
-    /// whose charge has to be a transaction of its own; `fund_and_charge`
-    /// does both in one.
-    pub fn fund(env: Env, payer: u64, number: u32, amount: i128) -> Result<i128, Error> {
-        let checked = check(&env, payer, number, amount)?;
-        merchant_owner(&env, &checked)?.require_auth();
-        pay_in(&env, payer, number, amount, &checked)
+    /// The accounts `wallet` enrolled and has not left.
+    pub fn accounts_of(env: Env, wallet: Address) -> Vec<u64> {
+        holder(&env, &wallet).accounts
+    }
+
+    /// Whether `wallet` has stopped everything paid from it.
+    pub fn stopped(env: Env, wallet: Address) -> bool {
+        holder(&env, &wallet).stopped
+    }
+
+    /// The budget of `wallet` in `token` as it stands now, with what has
+    /// left the wallet in the current period. None when it set none: then
+    /// only the limits of each subscription and the allowance bound it.
+    pub fn budget(env: Env, wallet: Address, token: Address) -> Option<Budget> {
+        budget(&env, &wallet, &token)
+    }
+
+    /// Sets the most this contract may take from `wallet` in `token` per
+    /// `period` seconds, for all its subscriptions and merchants together.
+    /// Signed by the wallet, and nobody else can set or change it. A new
+    /// period length starts a new period now; the same length keeps the
+    /// current period and what was used in it. A limit of 0 lets nothing
+    /// through.
+    pub fn set_budget(
+        env: Env,
+        wallet: Address,
+        token: Address,
+        limit: i128,
+        period: u64,
+    ) -> Result<(), Error> {
+        wallet.require_auth();
+        if limit < 0 || period == 0 {
+            return Err(Error::BadBudget);
+        }
+        let now = env.ledger().timestamp();
+        let next = match budget(&env, &wallet, &token) {
+            Some(old) if old.period == period => Budget { limit, ..old },
+            _ => Budget {
+                limit,
+                period,
+                from: now,
+                used: 0,
+            },
+        };
+        set_budget(&env, &wallet, &token, &next);
+        BudgetSet {
+            wallet,
+            token,
+            limit,
+            period,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Removes the budget of `wallet` in `token`. Signed by the wallet.
+    pub fn clear_budget(env: Env, wallet: Address, token: Address) {
+        wallet.require_auth();
+        env.storage()
+            .persistent()
+            .remove(&Key::Budget(wallet.clone(), token.clone()));
+        BudgetSet {
+            wallet,
+            token,
+            limit: -1,
+            period: 0,
+        }
+        .publish(&env);
+    }
+
+    /// Stops everything paid from `wallet` through this contract, for all
+    /// its accounts and merchants, until the wallet resumes. Signed by the
+    /// wallet. The subscriptions themselves stay as they are in Berth.
+    pub fn stop(env: Env, wallet: Address) {
+        wallet.require_auth();
+        switch(&env, wallet, true);
+    }
+
+    /// Lets charges be paid from `wallet` again. Signed by the wallet.
+    pub fn resume(env: Env, wallet: Address) {
+        wallet.require_auth();
+        switch(&env, wallet, false);
     }
 
     /// Charges `amount` under subscription `number` of account `payer`,
@@ -311,9 +459,17 @@ fn check(env: &Env, payer: u64, number: u32, amount: i128) -> Result<Checked, Er
     if amount > room(env, &sub, &account)? {
         return Err(Error::AboveLimit);
     }
+    if holder(env, &wallet).stopped {
+        return Err(Error::Stopped);
+    }
     let held = client.balance(&payer, &sub.token);
     let shortfall = amount.checked_sub(held).ok_or(Error::BadAmount)?.max(0);
     if shortfall > 0 {
+        if let Some(budget) = budget(env, &wallet, &sub.token) {
+            if budget.limit - budget.used < shortfall {
+                return Err(Error::OverBudget);
+            }
+        }
         let token = token::TokenClient::new(env, &sub.token);
         if token.allowance(&wallet, &env.current_contract_address()) < shortfall {
             return Err(Error::AllowanceTooLow);
@@ -356,6 +512,11 @@ fn pay_in(
     let this = env.current_contract_address();
     let berth_id = berth_address(env);
     let token_id = &checked.sub.token;
+    // Counted against the wallet's budget before anything moves.
+    if let Some(mut budget) = budget(env, &checked.wallet, token_id) {
+        budget.used += moved;
+        set_budget(env, &checked.wallet, token_id, &budget);
+    }
     token::TokenClient::new(env, token_id).transfer_from(&this, &checked.wallet, &this, &moved);
     // Berth's deposit takes the money from this contract with a transfer of
     // the token. This contract is not the direct caller of that transfer,
@@ -388,6 +549,59 @@ fn pay_in(
     Ok(moved)
 }
 
+fn holder(env: &Env, wallet: &Address) -> Holder {
+    env.storage()
+        .persistent()
+        .get(&Key::Holder(wallet.clone()))
+        .unwrap_or(Holder {
+            stopped: false,
+            accounts: Vec::new(env),
+        })
+}
+
+fn set_holder(env: &Env, wallet: &Address, holder: &Holder) {
+    let key = Key::Holder(wallet.clone());
+    env.storage().persistent().set(&key, holder);
+    keep_record(env, &key);
+}
+
+/// Takes an account off a wallet's list.
+fn forget(env: &Env, wallet: &Address, payer: u64) {
+    let mut holder = holder(env, wallet);
+    if let Some(index) = holder.accounts.first_index_of(payer) {
+        holder.accounts.remove(index);
+        set_holder(env, wallet, &holder);
+    }
+}
+
+fn switch(env: &Env, wallet: Address, stopped: bool) {
+    let mut holder = holder(env, &wallet);
+    holder.stopped = stopped;
+    set_holder(env, &wallet, &holder);
+    keep(env);
+    Switched { wallet, stopped }.publish(env);
+}
+
+/// A wallet's budget with its period moved on to the one that contains now.
+fn budget(env: &Env, wallet: &Address, token: &Address) -> Option<Budget> {
+    let mut budget: Budget = env
+        .storage()
+        .persistent()
+        .get(&Key::Budget(wallet.clone(), token.clone()))?;
+    let passed = env.ledger().timestamp().saturating_sub(budget.from);
+    if passed >= budget.period {
+        budget.from += (passed / budget.period) * budget.period;
+        budget.used = 0;
+    }
+    Some(budget)
+}
+
+fn set_budget(env: &Env, wallet: &Address, token: &Address, budget: &Budget) {
+    let key = Key::Budget(wallet.clone(), token.clone());
+    env.storage().persistent().set(&key, budget);
+    keep_record(env, &key);
+}
+
 /// A purse that is used stays on the ledger.
 fn keep(env: &Env) {
     let most = env.storage().max_ttl();
@@ -396,9 +610,10 @@ fn keep(env: &Env) {
         .extend_ttl(KEEP_BELOW.min(most), KEEP_FOR.min(most));
 }
 
-/// The record of a wallet is kept for as long as the network keeps anything,
-/// from enrolling and again from each charge, so that a subscription billed
-/// every few months still finds it. It is a single address.
+/// What a wallet keeps here is kept for as long as the network keeps
+/// anything, from when it is written and, for the wallet of an account,
+/// again from each charge, so that a subscription billed every few months
+/// still finds it.
 fn keep_record(env: &Env, key: &Key) {
     let most = env.storage().max_ttl();
     env.storage()
@@ -406,5 +621,7 @@ fn keep_record(env: &Env, key: &Key) {
         .extend_ttl(key, most.saturating_sub(KEEP_BELOW), most);
 }
 
+#[cfg(test)]
+mod prop;
 #[cfg(test)]
 mod test;

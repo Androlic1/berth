@@ -1,48 +1,58 @@
 # Berth
 
-Subscriptions on Stellar in which the merchant cannot overcharge you, you can take the last charge back, and
-your money can stay in your own wallet until the moment of the charge.
+Subscriptions on Stellar that the merchant cannot overcharge, that give back the days you did not use, under
+one budget you set.
 
-1. **The merchant cannot overcharge.** A plan is a small contract that owns the merchant account in place of a
-   key. It bills exactly the price, once a period, whoever sends the transaction. The merchant's own key cannot
-   charge, and a higher price is charged only after the notice written in the plan.
-2. **The subscriber takes the last charge back.** For as long as the plan says, the subscriber undoes the latest
-   charge and gets all of it back without asking anyone. Until then the merchant cannot take that money out.
-3. **The money stays in the wallet.** Nothing has to be paid in ahead. With a purse, a small contract that the
-   customer gives an ordinary token allowance, the amount leaves the customer's wallet in the transaction of
-   the charge itself. The merchant is handed no allowance, and a charge that is refused takes nothing.
+One subscriber, one merchant, on the first card of the live site: you subscribe to a plan of 2 XLM every ten
+minutes and are billed once; a second charge in the same period is refused; you cancel, and the part of the
+period you did not use comes back in the same transaction, without asking the merchant. Five real transactions
+on testnet, about 50 seconds on a first visit, nothing to install.
+
+1. **Unused days come back.** A plan is a small contract that owns the merchant account in place of a key. It
+   bills exactly the price, once a period, whoever sends the transaction; the merchant's own key cannot charge.
+   Every charge is set aside and earned by time: a subscriber who cancels gets the unused share back at once,
+   and the merchant can take out only what has been earned. The latest charge can also be undone whole for as
+   long, and as often per paying account, as the plan says.
+2. **One budget and one switch for all subscriptions.** With a purse the money stays in the customer's wallet
+   until the transaction of the charge; the merchant is handed no allowance, and a refused charge takes
+   nothing. The wallet sets one ceiling across every merchant it pays ("at most 50 USDC every 30 days to all
+   subscriptions together") and stops all of them with one call. The purse rests on an ordinary token
+   allowance, which expires and is renewed (the SDK asks for 90 days).
+3. **A plan's track record, before you sign.** The plan counts what it does: charges made, charges undone,
+   cancellations with a refund, price rises. The subscribe page shows it from the ledger ("charged 14 times, 1
+   undone, price never raised"), and no call can write it.
 
 Also in the contract:
 
 - **A ceiling the customer signs.** "At most this much per period", signed once. The contract refuses a charge
   above it or twice in a period, so a biller keeps no database.
 - **A subscriber without a wallet.** A passkey owns the account through a small contract that checks its
-  signature on chain. It has been run with virtual and software authenticators, not yet on a physical phone.
+  signature on chain. Run with virtual and software authenticators, not yet on a physical phone.
 - **Drop addresses.** Every customer and every invoice has an address of its own. A plain payment to it is
   credited by the contract itself, which measures what the token moved; no server and no attester is in that path.
 - **An audit with no key.** One read-only command, or a web page, sets what the contract owes in each token
   against what the token says it holds. A daily job runs it against the deployments on testnet and mainnet.
 - **A guardian key.** A post-quantum key (ML-DSA-65). With it set, the admin alone cannot replace the code, and
-  a lost admin key is replaced after a delay. The guardian key moves no money by itself, but whoever holds it
-  can become the admin once that delay has passed, so it belongs offline.
+  a lost admin key is replaced after a delay; whoever holds it can become the admin then, so it belongs offline.
 
 **Live on Stellar testnet: <https://androlic1.github.io/berth/>**, with nothing to install.
-[docs/demo.mp4](docs/demo.mp4) shows the live site in 105 seconds. The same contract is
-[deployed on mainnet](docs/DEPLOYMENTS.md#on-mainnet), as proof that it runs there and not as a service to put
-money in.
+[docs/demo.mp4](docs/demo.mp4) shows the site in 105 seconds, as it was before the three points above were
+added. The main contract is also [deployed on mainnet](docs/DEPLOYMENTS.md#on-mainnet), as proof that it runs
+there and not as a service to put money in; the plan and the purse are on testnet only.
 
-![The first page after a payment and a subscription on the live contract, each step with its transaction](docs/img/live.webp)
+![The first card after one press: subscribed, billed, a second charge refused, cancelled with the unused share back, and the plan's own record](docs/img/story.webp)
 
 ## For judges
 
-**In ten seconds, with nothing installed.** Open <https://androlic1.github.io/berth/> and press the first
-button, **Charge a live subscription**: a standing subscription in Circle's test USDC is charged once and then
-refused above its limit, with nothing for you to hold or sign. The next card makes **you the merchant** of a
-plan, and your own key is refused when it tries to charge more, to charge twice and to take the money while the
-subscriber can still undo. The card after it charges a subscription **from your own wallet** with nothing paid
-in ahead. The last is for a subscriber with **no wallet**, only a passkey.
+**In under a minute, with nothing installed.** Open <https://androlic1.github.io/berth/> and press the first
+button, **Subscribe, be charged, cancel, get the rest back**: the story above, each step linked to its
+transaction. Then open [My subscriptions](https://androlic1.github.io/berth/#/mine): what the wallet has across
+merchants, what cancelling now would return, the budget, and **Stop all**. Further cards charge a
+standing subscription in Circle's test USDC (15 seconds), make **you the merchant** of a plan whose own key is
+refused three times (80 seconds), charge a subscription **from your own wallet** with nothing paid in ahead (a
+minute), and subscribe with **no wallet**, only a passkey (a minute).
 
-**In a minute, from a clone.** `npm install && npm run judge`. It reads only and needs no key. It compares the
+**In two minutes, from a clone.** `npm install && npm run judge`. It reads only and needs no key. It compares the
 contract code in this repository with the code deployed on testnet and on mainnet, looks up every transaction
 listed in [docs/DEPLOYMENTS.md](docs/DEPLOYMENTS.md) and reads from each that it did what the list says, and
 sets what each contract holds against what it owes. It prints one line per claim. The same command runs on
@@ -61,9 +71,9 @@ On the testnet deployment the author runs both attesters and holds the admin key
 
 ```
 npm install
-npm run judge     # one minute, reads only: checks the listed deployments against testnet and mainnet
-npm test          # two minutes: 250 tests of the SDK and the services
-cargo test        # seven minutes on a first build: 155 contract tests
+npm run judge     # two minutes, reads only: checks the listed deployments against testnet and mainnet
+npm test          # two minutes: 254 tests of the SDK and the services
+cargo test        # nine minutes on a first build: 184 contract tests, two of them property tests
 npm run web       # the site on http://localhost:5173, the same as the live one
 ```
 
@@ -76,25 +86,27 @@ Node 22.12 or newer; Rust only for `cargo test`. No key, account or secret is ne
   Berth: the customer signs one limit, and the contract refuses a charge above it or twice in a period. Six
   billers racing charge once.
 - **What the merchant can take.** The common build: whatever the allowance or the limit lets through; a refund
-  is a favour. Berth: a plan owns the merchant account, bills the price once a period and nothing else, and the
-  subscriber undoes the latest charge in full, pauses, and gets notice of a higher price.
+  is a favour. Berth: a plan owns the merchant account, bills the price once a period and nothing else, returns
+  the unused share of a period to a subscriber who cancels, and lets the merchant take out only what time has
+  earned. The subscriber also undoes the latest charge in full, pauses, and gets notice of a higher price.
 - **Where the money waits.** The common build: paid in ahead to a contract, or in the wallet under an allowance
   the merchant holds. Berth: in the customer's wallet until the charge, if they choose. A purse holds the
-  allowance, not the merchant, and moves only what a charge inside the signed limit is short of, into the
-  customer's own account.
+  allowance, not the merchant, and moves only what a charge inside the signed limit is short of, in the
+  transaction of that charge.
+- **All subscriptions together.** The common build: each subscription is its own allowance, and nothing bounds
+  their sum. Berth: one budget set by the wallet across every merchant, enforced in the charging transaction,
+  one call that stops them all, and each plan's own record to read before signing.
 - **Who can subscribe.** The common build: someone who has a wallet and its seed phrase. Berth: also someone
   with a passkey and no wallet; money arrives by a plain payment to the account's drop address.
 - **Trusting the books.** The common build: the operator's word. Berth: anyone audits them from a web page or
   with one command, with no key.
 
-Outside Stellar the nearest relatives are spend permissions on smart wallets (Coinbase's Spend Permissions on
-Base, the permission requests of ERC-7715) and payment streams (Superfluid, Sablier). A spend permission is the
-same signed ceiling per period, and it stops there: inside the ceiling the merchant charges what and when it
-likes. A stream fixes the rate, but it pays by the second whether or not the service was delivered, and the
-payer has no step at which a payment comes back. On Stellar, passkey accounts are built with passkey-kit and
-OpenZeppelin's smart accounts; Berth's passkey owner is a small contract of the same kind and claims nothing new
-there. The part we have found nowhere else is the plan: the merchant gives up its own key's right to charge, and
-the subscriber takes the latest charge back without asking.
+Outside Stellar the nearest relatives are spend permissions on smart wallets (Coinbase's Spend Permissions,
+ERC-7715) and payment streams (Superfluid, Sablier). A spend permission is the same signed ceiling and stops
+there: inside it the merchant charges what and when it likes. A stream fixes the rate but pays by the second
+whether or not the service was delivered. The parts we have found nowhere else are the plan, in which the
+merchant gives up its own key's right to charge and a cancellation returns the unused time without asking, and
+one budget across merchants.
 
 [docs/COMPARISON.md](docs/COMPARISON.md) has the comparison in full, row by row.
 
@@ -108,15 +120,22 @@ USDC every 30 days". From then on `berth bill run` charges the plan once per per
 server `billing.paid`, or `billing.past_due` when the account is short. The customer has a page of their own
 that shows what was charged, ends the subscription and takes their money out.
 
+A merchant that binds itself by a plan pays for it in two ways, both its own choice. Where Berth keeps a fee on
+a charge (1% on the reference deployment), a refund is counted on the whole price, so the merchant is out that
+fee on a charge that is undone and on the share returned by a cancellation; and it keeps a small float of its
+own in the plan's account, without which the plan bills nobody. What it gets is a subscribe page that can say
+"this merchant cannot overcharge you, and you can leave at any moment with the rest of your money".
+
 What that costs on the network, as measured on testnet ([docs/COSTS.md](docs/COSTS.md) has the dates and the
 rest):
 
 - **Each month.** The merchant pays 0.0012935 XLM for the charge. The subscriber pays 0.0006496 XLM for the
   transfer to the account's address, or makes no transaction at all when the money stays in the wallet; a
-  charge from the wallet cost the merchant 0.002511 XLM.
+  charge from the wallet cost the merchant 0.0027174 XLM, and a plan's bill 0.0016602 XLM for whoever sends it.
 - **Once.** The subscriber pays 0.1790986 XLM to open an account and 0.451599 XLM to sign the limit, and the
-  merchant 0.1790986 XLM for its account. With a purse the subscriber also pays 0.0355775 XLM to enroll and
-  0.0190667 XLM for an allowance of 90 days; those two were measured on a day when storage cost less.
+  merchant 0.1790986 XLM for its account. With a purse the subscriber also pays 0.0868682 XLM to enroll,
+  0.0190667 XLM for an allowance of 90 days and 0.075592 XLM to set a budget; those were measured on a day when
+  storage cost less. Cancelling a plan with the refund costs the subscriber 0.0015067 XLM.
 
 Most of the one-time fees is the network's price for storage, which moves from day to day; the same calls cost
 between a fifth and a half as much on mainnet on 23 December 2026. Berth has no pilot user yet: everything above
@@ -138,7 +157,7 @@ Both run the same code, hash `db501e376ce270b41b94589ad4e9aebad9dbd755e024b570bf
 [on testnet](docs/DEPLOYMENTS.md#on-testnet), [in USDC](docs/DEPLOYMENTS.md#in-usdc),
 [with a passkey](docs/DEPLOYMENTS.md#with-no-wallet-a-passkey),
 [a plan](docs/DEPLOYMENTS.md#a-plan-the-merchant-cannot-break),
-[paid from the wallet](docs/DEPLOYMENTS.md#paid-from-the-wallet-nothing-paid-in-ahead) and
+[paid from the wallet](docs/DEPLOYMENTS.md#paid-from-the-wallet-nothing-paid-in-ahead-one-budget-one-switch) and
 [on mainnet](docs/DEPLOYMENTS.md#on-mainnet). The web app reads and writes testnet only.
 
 ## How it works
@@ -153,9 +172,11 @@ who wants to use it.
 ## Tests
 
 ```
-cargo test            155 contract tests: 92 of Berth with a randomised solvency invariant, 14 of the passkey
-                      account, 21 of the plan, 28 of the purse
-npm test              250 tests of the SDK, the attester, the audit, the notifier, the biller and the command line
+cargo test            184 contract tests: 92 of Berth with a randomised solvency invariant, 14 of the passkey
+                      account, 38 of the plan, 40 of the purse. The plan and the purse each have a property
+                      test: random sequences of calls with the rules checked after every call, 64 sequences
+                      here, and 1,500 each passed with BERTH_CASES=1500 (docs/THREATS.md lists the rules)
+npm test              254 tests of the SDK, the attester, the audit, the notifier, the biller and the command line
 npm run judge         every listed deployment and transaction, against testnet and mainnet
 npm run billing:test  billing against testnet: six billers racing for a period, short accounts, notices
 npm run load          a load test against testnet: nothing lost or doubled when many pay and collect at once
@@ -174,9 +195,10 @@ npm run web:e2e       the site driven in a browser by Playwright, ten scripts, a
 - Attesters at the threshold can misdirect a deposit that is not credited yet (never create money), which is
   why drop addresses and direct deposits exist.
 - The public RPC keeps a week of events, and the audit can only check what it can still read.
-- A biller charges about twelve subscriptions a minute per key.
-- The passkey account has not been run with a phone's passkey, and the purse has been run in XLM only.
-- The subscribe and account pages were tried with two wallets, Varial and Albedo.
+- The passkey account has not been run with a phone's passkey.
+- A plan remembers a paying account, not a person: a new account gets a new trial. Its record counts activity
+  and is not a recommendation. The budget and the switch cover what is paid from the wallet through the purse,
+  not a balance kept in the contract.
 
 [docs/LIMITS.md](docs/LIMITS.md) has the full list, with measurements.
 
