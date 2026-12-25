@@ -469,6 +469,40 @@ with a `reason` such as `NotDue`, `Paused`, `HeldBack` or `TooLate`; Berth's own
 price is above what the subscriber signed, stay `BerthError`. `PLAN_CODE` is the SHA-256 of `contracts/plan` as
 uploaded to the network; `scripts/plan.mjs` uploads it and prints it.
 
+### Paid from the wallet
+
+A subscriber who would rather not pay in ahead enrolls the account with a purse and gives it a token allowance.
+A charge then takes from the wallet what the account is short of, in the same transaction.
+
+```ts
+import { approvePurse, enrollPurse, chargeFromWallet, billFromWallet, purseShortfall } from '@berth/sdk';
+
+// The subscriber, once: the limit as ever, then the wallet behind the account and an allowance.
+await berth.as(walletKey).subscribe({ payer, merchant, token, limit, periodSeconds });
+await enrollPurse({ network, purse, payer: walletKey, account: payer, wallet: walletKey });
+await approvePurse({ network, wallet: walletKey, purse, token, amount: toUnits('60') }); // 90 days
+
+// The merchant: one call moves the shortfall in and charges. `moved` is what left the wallet.
+const { moved } = await chargeFromWallet({
+  network,
+  purse,
+  merchant: merchantKey,
+  subscriber: payer,
+  number,
+  amount,
+});
+// A plan's price, sent by anyone:
+await billFromWallet({ network, purse, plan, payer: anyKey, subscriber: payer, number });
+// What a charge would take from the wallet now; fails with the refusal the charge would meet.
+await purseShortfall(network, purse, payer, number, amount);
+```
+
+A biller made with `berth.withPurse(purse)`, or run as `berth bill run --purse <contract>`, charges an account
+it finds short from its wallet in the same round. The purse's refusals arrive as `PurseError` with a `reason`
+such as `AboveLimit`, `AllowanceTooLow`, `WalletTooLow` or `NotEnrolled`. For a wallet in a browser,
+`buildPurseCall` builds the allowance, `enroll` and `leave` as transactions for the wallet to sign.
+`scripts/purse.mjs` uploads the code, makes a purse for a Berth contract and runs all of it on testnet.
+
 ## Layout
 
 ```
@@ -476,6 +510,7 @@ contracts/berth     the contract (Rust, Soroban SDK 30)
 contracts/drop      the fifty-line contract behind every drop address
 contracts/passkey   an account contract that lets one passkey own a Berth account
 contracts/plan      a plan that owns a merchant account: fixed price, undo, pause, notice
+contracts/purse     pays a subscriber's account from their wallet at the moment of a charge
 packages/sdk        TypeScript client: calls, addresses, events, billing state, calls for a wallet
 packages/attester   attester service, audit, notifier and biller
 packages/cli        command line, with the built contract in wasm/ and the reference record

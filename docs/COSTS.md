@@ -51,3 +51,37 @@ or a report costs a hundredth of what creating something does, because nothing n
 lines are paid once: an account is opened once, a limit is signed once. What that buys is storage
 ahead of time: the contract keeps every entry it writes alive for the next 30 to 60 days and extends it whenever
 it is used, and the network charges for that time when the entry is written.
+
+## Paid from the wallet
+
+A subscriber who uses a purse ([`contracts/purse`](../contracts/purse/src/lib.rs)) pays nothing in ahead: each
+charge moves its amount from the wallet. These are the fees of the run listed in the README under
+[Paid from the wallet](../README.md#paid-from-the-wallet-nothing-paid-in-ahead), with two calls of the way
+without a purse made in the same run for comparison.
+
+| What happens                                                                | Who pays the network | Fee, XLM  |
+| --------------------------------------------------------------------------- | -------------------- | --------- |
+| The purse's code is uploaded, once for a network                            | whoever uploads it   | 0.9950711 |
+| A purse is made, once for a Berth deployment                                | whoever makes it     | 7.5137129 |
+| A subscriber signs a limit, as without a purse                              | the subscriber       | 0.0586716 |
+| The wallet enrolls the account with the purse, once                         | the subscriber       | 0.0355775 |
+| The wallet gives the purse an allowance for 90 days                         | the subscriber       | 0.0190667 |
+| The first charge from the wallet                                            | the merchant         | 0.038223  |
+| A later charge from the wallet                                              | the merchant         | 0.002511  |
+| A plan's price billed from the wallet, the first time                       | whoever sends it     | 0.0823468 |
+| The wallet leaves the purse                                                 | the subscriber       | 0.0008167 |
+| For comparison, without a purse: the subscriber pays 4 XLM in ahead of time | the subscriber       | 0.0011942 |
+| For comparison, without a purse: a charge from money that was paid in       | the merchant         | 0.0010769 |
+
+They were measured on 24 December 2026 (UTC), when testnet's price for storage was lower than on the evening
+of the tables above: signing a limit cost 0.0586716 XLM that day and 0.451599 there. So this table is to be read
+by itself, not line by line against the other.
+
+Most of what a purse costs is rent. Making it pays for 60 days of its code and its own entry at once, so that
+the first subscriber does not meet that charge. Enrolling writes one entry, the wallet the purse names for
+the account, and pays for it for as long as the network lets an entry be paid ahead; each charge extends it. An
+allowance is an entry of the token, paid for the days it lasts. The first charge costs more than a later one
+because the account's balance in that token and the merchant's are new entries then. After that a charge from
+the wallet stores nothing new and cost 0.002511 XLM, against 0.0022711 for the two transactions it replaces,
+the subscriber paying in and the merchant charging: about the same for the network, with no transaction left
+for the subscriber to make.

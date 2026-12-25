@@ -31,3 +31,7 @@ console.log('packages/cli/wasm/berth_passkey.wasm updated');
 // The plan a merchant binds itself with; the checker names it by this copy's hash.
 copyFileSync('target/wasm32v1-none/release/berth_plan.wasm', 'packages/cli/wasm/berth_plan.wasm');
 console.log('packages/cli/wasm/berth_plan.wasm updated');
+
+// The purse that pays a subscription from the subscriber's wallet; the checker names it by this copy's hash.
+copyFileSync('target/wasm32v1-none/release/berth_purse.wasm', 'packages/cli/wasm/berth_purse.wasm');
+console.log('packages/cli/wasm/berth_purse.wasm updated');

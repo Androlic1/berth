@@ -17,6 +17,8 @@ import {
 import { BERTH, PAYER, TOKEN } from './fixtures.js';
 
 const OTHER_TOKEN = 'CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA';
+/** Stands for a purse contract; nothing is asked of it here. */
+const PURSE = OTHER_TOKEN;
 const PRICE = 50_000_000n;
 const MONTH = 2_592_000n;
 const START = 1_800_000_000n;
@@ -206,10 +208,20 @@ function ledgerWith(start: Partial<Subscription> = {}) {
 /** A Berth whose reads and charges go to `world` instead of a network. */
 function berthOn(
   world: ReturnType<typeof ledgerWith>,
-  hooks: { beforeBuild?: () => Promise<void>; staleReads?: number } = {},
+  hooks: {
+    beforeBuild?: () => Promise<void>;
+    staleReads?: number;
+    /** A purse, and whether the subscriber's wallet enrolled with it and allows it enough. */
+    purse?: { backed: boolean };
+  } = {},
 ) {
   const key = Keypair.random();
-  const berth = new Berth({ contractId: BERTH, network: TESTNET, signer: key });
+  const berth = new Berth({
+    contractId: BERTH,
+    network: TESTNET,
+    signer: key,
+    ...(hooks.purse ? { purse: PURSE } : {}),
+  });
   const client = (berth as unknown as { client: Record<string, unknown> }).client;
   const { state } = world;
   let stale = hooks.staleReads ?? 0;
@@ -244,7 +256,36 @@ function berthOn(
       },
     };
   };
-  return { berth, builds: () => builds };
+  // The purse's call: the wallet pays in what the account is short of, and the charge follows in the same transaction.
+  let fromWallet = 0;
+  (berth as unknown as Record<string, unknown>).chargeFromWallet = async (
+    _payer: bigint,
+    _number: number,
+    amount: bigint,
+  ) => {
+    if (!hooks.purse?.backed) return undefined;
+    fromWallet += 1;
+    const sequence = state.sequence + 1n;
+    return {
+      built: { sequence: sequence.toString() },
+      signAndSend: async () => {
+        const short = amount - state.balance;
+        if (short > 0n) state.balance += short;
+        if (!world.apply(sequence, amount)) {
+          throw new Error(
+            'Sending the transaction to the network failed!\n' +
+              JSON.stringify({ status: 'ERROR', errorResult: { result: 'tx_bad_seq' } }),
+          );
+        }
+        return {
+          sendTransactionResponse: { hash: `purse${state.applied.length}` },
+          getTransactionResponse: { status: 'SUCCESS' },
+          result: undefined,
+        };
+      },
+    };
+  };
+  return { berth, builds: () => builds, fromWallet: () => fromWallet };
 }
 
 /** Points the server reads the SDK makes itself at `world`, until `restore`. */
@@ -479,6 +520,87 @@ test('a contract refusal while billing is passed on by its name', async () => {
   } finally {
     restore();
   }
+});
+
+test('with a purse, an account that is short is charged from the wallet, once a period', async () => {
+  const world = ledgerWith();
+  world.state.balance = 0n;
+  const restore = serverOn(world);
+  try {
+    const { berth, builds, fromWallet } = berthOn(world, { purse: { backed: true } });
+    const billed = await berth.bill(7n, 1, PRICE);
+    assert.equal(billed.before.state, 'short');
+    assert.equal(billed.charged, PRICE);
+    assert.equal(billed.hash, 'purse1');
+    // The plain charge was never built: the account could not have paid it.
+    assert.equal(builds(), 0);
+    assert.equal(world.state.balance, 0n);
+    const again = await berth.bill(7n, 1, PRICE);
+    assert.equal(again.before.state, 'paid');
+    assert.equal(again.charged, 0n);
+    assert.equal(fromWallet(), 1);
+    assert.deepEqual(world.state.applied, [PRICE]);
+  } finally {
+    restore();
+  }
+});
+
+test('with a purse, a wallet that has not enrolled or allows too little leaves the account short', async () => {
+  const world = ledgerWith();
+  world.state.balance = PRICE - 1n;
+  const restore = serverOn(world);
+  try {
+    const { berth, builds, fromWallet } = berthOn(world, { purse: { backed: false } });
+    const billed = await berth.bill(7n, 1, PRICE);
+    assert.equal(billed.before.state, 'short');
+    assert.equal(billed.charged, 0n);
+    assert.equal(billed.hash, undefined);
+    assert.equal(builds() + fromWallet(), 0);
+    assert.deepEqual(world.state.applied, []);
+  } finally {
+    restore();
+  }
+});
+
+test('with a purse, an account that holds the price is charged from the account as ever', async () => {
+  const world = ledgerWith();
+  const restore = serverOn(world);
+  try {
+    const { berth, builds, fromWallet } = berthOn(world, { purse: { backed: true } });
+    const billed = await berth.bill(7n, 1, PRICE);
+    assert.equal(billed.before.state, 'due');
+    assert.equal(billed.hash, 'charge1');
+    assert.equal(builds(), 1);
+    assert.equal(fromWallet(), 0);
+  } finally {
+    restore();
+  }
+});
+
+test('two billers with a purse and one key do not take a period from the wallet twice', async () => {
+  const world = ledgerWith({ limit: PRICE * 3n });
+  world.state.balance = 0n;
+  const restore = serverOn(world);
+  try {
+    const one = berthOn(world, { purse: { backed: true } }).berth;
+    const other = berthOn(world, { purse: { backed: true } }).berth;
+    const billed = await Promise.all([one.bill(7n, 1, PRICE), other.bill(7n, 1, PRICE)]);
+    assert.equal(billed[0].charged + billed[1].charged, PRICE);
+    assert.deepEqual(world.state.applied, [PRICE]);
+  } finally {
+    restore();
+  }
+});
+
+test('the purse a deployment was given stays with it under another key or fee limit', () => {
+  const berth = new Berth({ contractId: BERTH, network: TESTNET });
+  assert.equal(berth.purse, undefined);
+  const withPurse = berth.withPurse(PURSE);
+  assert.equal(withPurse.purse, PURSE);
+  assert.equal(withPurse.as(Keypair.random()).purse, PURSE);
+  assert.equal(withPurse.withMaxFee(1_000_000n).purse, PURSE);
+  assert.equal(withPurse.withMaxFee(1_000_000n).maxFee, 1_000_000n);
+  assert.equal(withPurse.withPurse(undefined).purse, undefined);
 });
 
 test('a price of nothing is refused before anything is read', async () => {

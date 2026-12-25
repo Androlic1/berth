@@ -209,6 +209,17 @@ test('plans for billing are checked before anything is read or sent', async () =
   const odd = context({ merchant: '1', url: 'ftp://shop.example' });
   odd.c.flags.plan = ['pro:5:30d'];
   await assert.rejects(run(['bill', 'once'], odd.c), /--url must be an http\(s\) address/);
+  // A purse is a contract, named by its address.
+  for (const wrong of ['purse', 'GA7QYNF7SOWQ3GLR2BGMZEHXAVIRZA4KVWLTJJFC7MGXUA74P7UJVSGZ']) {
+    const named = context({ merchant: '1', purse: wrong });
+    named.c.flags.plan = ['pro:5:30d'];
+    await assert.rejects(run(['bill', 'once'], named.c), /--purse must be the address of a purse contract/);
+  }
+  assert.equal(
+    parse(['bill', 'once', '--purse', 'CB375RUL2TJDECUFWPORQYXUPXYZKZ2URAAUCNBMP2VRNMSOWOKPPM4A']).flags
+      .purse,
+    'CB375RUL2TJDECUFWPORQYXUPXYZKZ2URAAUCNBMP2VRNMSOWOKPPM4A',
+  );
 });
 
 test('asking where a subscription stands needs a price', async () => {
@@ -359,6 +370,31 @@ test('the reference record is one verify can check, and a misspelt or missing fi
     planned((record) => (record.transactions.find((one: any) => one.does?.of).does.of = 'CABC')),
     /does\.of is "CABC", expected a contract id/,
   );
+  // A record may say that a wallet backs an account through a purse, and list calls of that purse; the purse record does.
+  const purse = () => JSON.parse(readFileSync(new URL('../purse.json', import.meta.url), 'utf8'));
+  assert.deepEqual(recordProblems(purse()), []);
+  const backed = (change: (one: any) => void) => {
+    const record = purse();
+    change(record.expect.find((one: any) => one.check === 'purse'));
+    return recordProblems(record)[0]!;
+  };
+  assert.match(
+    backed((one) => (one.purse = 'GABC')),
+    /purse is "GABC", expected a contract id/,
+  );
+  assert.match(
+    backed((one) => (one.wallet = one.purse)),
+    /wallet is "C[A-Z2-7]{55}", expected a wallet address/,
+  );
+  assert.match(
+    backed((one) => delete one.account),
+    /account is missing/,
+  );
+  assert.match(
+    backed((one) => (one.allowance = '1')),
+    /has "allowance", which is not a field of a record/,
+  );
+  assert.ok(purse().transactions.some((one: any) => one.does?.fn === 'fund_and_charge'));
   assert.match(recordProblems([])[0]!, /not an object/);
   assert.match(recordProblems(null)[0]!, /not an object/);
 });

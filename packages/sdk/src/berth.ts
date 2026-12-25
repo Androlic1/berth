@@ -18,7 +18,7 @@ import {
   scValToNative,
   xdr,
 } from '@stellar/stellar-sdk';
-import { basicNodeSigner } from '@stellar/stellar-sdk/contract';
+import { AssembledTransaction as ContractCall, basicNodeSigner } from '@stellar/stellar-sdk/contract';
 import type { AssembledTransaction } from '@stellar/stellar-sdk/contract';
 import {
   Client,
@@ -51,6 +51,7 @@ import {
   FeeTooHighError,
 } from './errors.js';
 import { depositAddress, dropAddress, invoiceId, isInvoiceId } from './ids.js';
+import { purseErrorOf } from './purse.js';
 import { allowsHttp, isNetworkError, rpcServer, type Network } from './networks.js';
 
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -66,6 +67,12 @@ export interface BerthOptions {
    * `FeeTooHighError`. Omit for no limit.
    */
   maxFee?: bigint;
+  /**
+   * A purse contract of this deployment (contracts/purse). With it `bill`
+   * charges a subscriber whose account holds too little from their wallet,
+   * when the wallet enrolled with the purse and allows it enough.
+   */
+  purse?: string;
 }
 
 /** The outcome of a transaction that changed the contract. */
@@ -141,7 +148,9 @@ export class Berth {
   readonly network: Network;
   readonly signer?: Keypair;
   readonly maxFee?: bigint;
+  readonly purse?: string;
   private readonly client: Client;
+  private readonly clientOptions: ConstructorParameters<typeof Client>[0];
 
   constructor(options: BerthOptions) {
     this.contractId = options.contractId;
@@ -151,7 +160,8 @@ export class Berth {
       throw new Error('maxFee must be more than zero');
     }
     this.maxFee = options.maxFee;
-    this.client = new Client({
+    this.purse = options.purse;
+    this.clientOptions = {
       contractId: options.contractId,
       rpcUrl: options.network.rpcUrl,
       allowHttp: allowsHttp(options.network),
@@ -164,17 +174,33 @@ export class Berth {
             signTransaction: markingSigner(options.signer, options.network.networkPassphrase),
           }
         : {}),
-    });
+    };
+    this.client = new Client(this.clientOptions);
   }
 
   /** The same deployment, signing with another key. */
   as(signer: Keypair): Berth {
-    return new Berth({ contractId: this.contractId, network: this.network, signer, maxFee: this.maxFee });
+    return new Berth({ ...this.options(), signer });
   }
 
   /** The same deployment and key, with a limit on what one call may pay the network. See `maxFee`. */
   withMaxFee(maxFee: bigint | undefined): Berth {
-    return new Berth({ contractId: this.contractId, network: this.network, signer: this.signer, maxFee });
+    return new Berth({ ...this.options(), maxFee });
+  }
+
+  /** The same deployment and key, charging from subscribers' wallets through this purse where they allow it. */
+  withPurse(purse: string | undefined): Berth {
+    return new Berth({ ...this.options(), purse });
+  }
+
+  private options(): BerthOptions {
+    return {
+      contractId: this.contractId,
+      network: this.network,
+      signer: this.signer,
+      maxFee: this.maxFee,
+      purse: this.purse,
+    };
   }
 
   /** The deposit address of an account or invoice. */
@@ -509,8 +535,16 @@ export class Berth {
       const sent = await this.write(async () => {
         for (let round = 1; ; round += 1) {
           before = await readBilling(reads, price);
-          if (before.billing.state !== 'due') throw new NothingDue();
-          const assembled = await this.client.charge({ payer, number, amount: before.billing.due });
+          const { state, due } = before.billing;
+          if (state !== 'due' && !(state === 'short' && this.purse)) throw new NothingDue();
+          // An account that holds too little is charged through the purse,
+          // which takes the rest from the wallet in the same transaction.
+          const assembled =
+            state === 'due'
+              ? await this.client.charge({ payer, number, amount: due })
+              : ((await this.chargeFromWallet(payer, number, due)) as
+                  Awaited<ReturnType<Client['charge']>> | undefined);
+          if (!assembled) throw new NothingDue();
           // The transaction must carry the number that was read before the
           // subscription was. A newer one means the key was used in between,
           // and what was read about the subscription may be from before that.
@@ -528,6 +562,36 @@ export class Berth {
       if (error instanceof NothingDue && before) return { before: before.billing, charged: 0n };
       throw error;
     }
+  }
+
+  /**
+   * The purse's `fund_and_charge` for this charge, simulated. Undefined
+   * when the purse would refuse it: the wallet has not enrolled, allows too
+   * little or holds too little, and the subscription simply stays short.
+   */
+  private async chargeFromWallet(
+    payer: bigint,
+    number: number,
+    amount: bigint,
+  ): Promise<AssembledTransaction<void> | undefined> {
+    const assembled = await ContractCall.build({
+      ...this.clientOptions,
+      contractId: this.purse!,
+      method: 'fund_and_charge',
+      args: [
+        nativeToScVal(payer, { type: 'u64' }),
+        nativeToScVal(number, { type: 'u32' }),
+        nativeToScVal(amount, { type: 'i128' }),
+      ],
+      // `bill` reports what was charged, which it knows; what left the wallet is not passed on.
+      parseResultXdr: () => undefined,
+    });
+    const simulation = assembled.simulation;
+    if (simulation && rpc.Api.isSimulationError(simulation)) {
+      if (purseErrorOf(new Error(simulation.error))) return undefined;
+      rethrow(new Error(simulation.error));
+    }
+    return assembled;
   }
 
   // ---- drop addresses ----------------------------------------------------

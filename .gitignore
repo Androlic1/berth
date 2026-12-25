@@ -11,4 +11,5 @@ dist/
 contracts/berth/test_snapshots/
 contracts/passkey/test_snapshots/
 contracts/plan/test_snapshots/
+contracts/purse/test_snapshots/
 .DS_Store

@@ -1,7 +1,7 @@
 // Drives the landing page against the reference deployment on testnet: the
 // live figures it reads when it opens, and a payment a visitor makes into
 // that contract with no sandbox and no wallet. Then the visitor's account
-// page and the public audit. Setup is in web-lib.mjs. About two minutes.
+// page and the public audit. Setup is in web-lib.mjs. About four minutes.
 import { SorobanDataBuilder } from '@stellar/stellar-sdk';
 import { openSite } from './web-lib.mjs';
 
@@ -102,6 +102,106 @@ try {
     .catch(() => {});
   const links = await card.locator('.step a').count();
   check(links === 3, `the shop’s account was not opened a second time: ${links} transactions linked`);
+
+  // Paid from the wallet: the account stays empty, and the money leaves the wallet in the charge itself.
+  const purseCard = page.locator('[data-live-purse]');
+  check(
+    /the money stays in the wallet until the moment of the charge/.test(await text(purseCard)),
+    'the card says where the money waits',
+  );
+  const pursed = Date.now();
+  await page.getByTestId('live-purse').click();
+  check(
+    await page.getByTestId('live-pay').isDisabled(),
+    'no payment can be started while the charge from the wallet runs',
+  );
+  await purseCard
+    .locator('.step-done')
+    .nth(5)
+    .waitFor({ timeout: 300_000 })
+    .catch(() => {});
+  let purseText = await text(purseCard);
+  if (process.env.SAY) console.log(purseText);
+  check(
+    (await purseCard.locator('.step-done').count()) === 6,
+    `the six steps of a charge from the wallet finished in ${Math.round((Date.now() - pursed) / 1000)} s`,
+  );
+  check(
+    /account \d+ holds 0 XLM in the contract; the wallet G\w+…\w+ holds [\d.,]+ XLM/.test(purseText),
+    'an account was opened and nothing was paid into it',
+  );
+  check(
+    /subscription \d+\/1 to the shop, account \d+/.test(purseText) &&
+      /now pays account \d+ from this wallet and no other/.test(purseText) &&
+      /2 XLM until ledger \d+/.test(purseText),
+    'the wallet signed a limit, enrolled with the purse and gave it an allowance',
+  );
+  const moved = purseText.match(
+    /The wallet held ([\d.,]+) XLM and holds ([\d.,]+) XLM: 2 XLM left it\. Account \d+ holds 0 XLM in the contract, as before/,
+  );
+  const figure = (words) => Math.round(Number(words.replace(/,/g, '')) * 1e7);
+  check(
+    moved !== null && figure(moved[1]) - figure(moved[2]) === 20_000_000,
+    `the charge took exactly 2 XLM from the wallet and the account in the contract stayed at 0: ${moved?.[1]} then ${moved?.[2]}`,
+  );
+  const still = purseText.match(
+    /refused by the purse \(AboveLimit\): nothing was sent, and the wallet still holds ([\d.,]+) XLM/,
+  );
+  check(
+    still !== null && moved !== null && still[1] === moved[2],
+    'a charge above the limit is refused by the purse and the wallet does not change',
+  );
+  check(
+    (await purseCard.locator('.step a').count()) === 5,
+    'five transactions linked: the account, the limit, the enrolment, the allowance, the charge',
+  );
+  const purseFees = await page.evaluate(
+    async (hrefs) => {
+      const fees = [];
+      for (const href of hrefs) {
+        const hash = href.match(/[0-9a-f]{64}/)?.[0];
+        const tx = await (await fetch(`https://horizon-testnet.stellar.org/transactions/${hash}`)).json();
+        fees.push(tx.successful === true ? Number(tx.fee_charged) / 1e7 : NaN);
+      }
+      return fees;
+    },
+    await purseCard.locator('.step a').evaluateAll((links) => links.map((link) => link.href)),
+  );
+  check(
+    purseFees.length === 5 && purseFees.every((fee) => fee >= 0),
+    `each of them is on the ledger; they paid ${purseFees.join(', ')} XLM in fees`,
+  );
+  await shot(page, 'live-purse');
+  // On a phone the card and its steps stay inside the screen.
+  await page.setViewportSize({ width: 390, height: 844 });
+  const widths = await page.evaluate(() => {
+    const card = document.querySelector('[data-live-purse]').getBoundingClientRect();
+    return { page: document.scrollingElement.scrollWidth, left: card.left, right: card.right };
+  });
+  check(
+    widths.page <= 390 && widths.left >= 0 && widths.right <= 390,
+    `at 390 px nothing overflows: the page is ${widths.page} px wide, the card from ${Math.round(widths.left)} to ${Math.round(widths.right)}`,
+  );
+  await shot(page, 'live-purse-phone');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const repeated = Date.now();
+  await page.getByTestId('live-purse').click();
+  await page
+    .getByRole('button', { name: 'Be charged from the wallet once more' })
+    .and(page.locator(':not([disabled])'))
+    .waitFor({ timeout: 240_000 })
+    .catch(() => {});
+  purseText = await text(purseCard);
+  check(
+    (await purseCard.locator('.step-done').count()) === 6 &&
+      /already names this wallet/.test(purseText) &&
+      /subscription \d+\/2 to the shop/.test(purseText),
+    `a second press opens no second account and enrolls nothing twice, and is charged under a new limit, in ${Math.round((Date.now() - repeated) / 1000)} s`,
+  );
+  check(
+    (await purseCard.locator('.step a').count()) === 3,
+    'three transactions this time: the limit, the allowance, the charge',
+  );
 
   // The run on accounts that exist already: nothing is opened, so it costs the network's floor.
   await page.locator('[data-action="live-use-shared"]').click();
@@ -236,6 +336,17 @@ try {
     `a payment that cannot be afforded stops with a sentence: ${said.slice(0, 120)}`,
   );
   check(!/uint32|undefined|\[object/.test(said), 'in plain words, with no raw error');
+  await visitor.getByTestId('live-purse').click();
+  const purseRefusal = visitor.locator('[data-live-purse] .error');
+  await purseRefusal.waitFor({ timeout: 120_000 });
+  const purseSaid = await text(purseRefusal);
+  check(
+    /the network asks 500(\.\d+)? XLM for this call/i.test(purseSaid) &&
+      /Nothing was sent/.test(purseSaid) &&
+      /testnet’s price for storage/.test(purseSaid) &&
+      !/uint32|undefined|\[object/.test(purseSaid),
+    `the charge from the wallet stops with the same sentence: ${purseSaid.slice(0, 100)}`,
+  );
   await visitor.unrouteAll({ behavior: 'ignoreErrors' });
   await visitor.getByTestId('live-shared').click();
   await visitor

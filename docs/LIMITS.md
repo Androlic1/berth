@@ -61,6 +61,22 @@ What Berth does not do, where it needs trust, and what was measured. The README 
   upgrade and no admin, so its terms other than the price cannot change: a merchant who wants others makes a new
   plan, and subscribers agree to it anew. The plan's code was written for this submission and has its own tests
   and a run on testnet; it has not been reviewed by anyone else, and it is not deployed on mainnet.
+- A purse (`contracts/purse`) pays a subscriber's own account from their wallet at the moment of a charge. It
+  rests on an ordinary token allowance, which has an amount and a last ledger: the SDK asks for 90 days, the
+  network allows about six months, and the subscriber renews both. When the allowance is used up or over, a
+  charge is refused and the biller reports the account as short. The purse never moves more than the signed
+  limit leaves in a period, but inside that the owner of the merchant account can have it pay the amount into
+  the subscriber's account without charging it (`fund`): the money is then the subscriber's in the contract,
+  theirs to withdraw, and no longer in the wallet. Anyone can send `fund_and_bill`, and money moves only when
+  the plan named in it bills that subscription its price in the same call. One purse serves one Berth
+  contract. An account whose rule passes income on cannot be paid through a purse (`NotCovered`), because the
+  money would leave before the charge. The purse keeps the wallet it names for an account for the longest time
+  the network lets an entry be paid ahead, counted from enrolling and from each charge; after a longer gap the
+  entry has to be restored first. With XLM, the wallet's minimum reserve cannot be drawn. A wallet that pays
+  for several accounts gives one allowance, which they share. The purse has no admin and no upgrade. Its code
+  was written for this submission and has its own tests and a run on testnet; it has not been reviewed by
+  anyone else and is not deployed on mainnet. It was run in XLM with wallets that hold a key, not in USDC and
+  not with a wallet owned by a passkey.
 - A contract pays for the lifetime of its code. Berth extends it by itself, to 30 days whenever less than 15
   are left, inside an ordinary call; at testnet's price on 22 December that extension would have cost about
   12,900 XLM, more than one transaction can pay, and every call would have failed from then on. Anyone can
@@ -108,8 +124,9 @@ What Berth does not do, where it needs trust, and what was measured. The README 
 - An exact invoice returns extra money to the address the transfer came from. If the payer used an exchange or
   another custodian, that address is the custodian's, not the payer's, and getting it back from there is between
   them. For such payers a merchant should use an ordinary invoice and refund by hand.
-- A subscription charges the payer's balance inside the contract. It cannot reach into a wallet, so a payer who
-  wants to be charged keeps the account funded.
+- A subscription charges the payer's balance inside the contract. Berth itself cannot reach into a wallet, so a
+  payer who wants to be charged keeps the account funded, or enrolls it with a purse, which moves each charge
+  in from the wallet (its own limits are above).
 - Periods are measured with the ledger's clock, which closes a ledger about every five seconds.
 - The notifier delivers each notice at least once and gives up after thirty tries, about a day. A receiver must
   treat a repeated id as already handled. The id is `id` in the signed body; the `berth-delivery` header repeats it

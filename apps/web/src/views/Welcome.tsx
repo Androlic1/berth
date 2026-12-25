@@ -119,7 +119,8 @@ export function Welcome(props: { steps: SetupStep[] | null; error: string | null
             The customer signs one limit, at most this much per period, and the contract refuses anything
             above it. A merchant can bind itself too: a plan contract owns its account, bills only the price,
             and lets the customer undo the last charge. Charges come out of a balance the customer keeps in
-            the contract and can take out at any time. Soroban contracts, with books anyone can audit.
+            the contract and can take out at any time, or straight out of the customer’s wallet at the moment
+            of the charge. Soroban contracts, with books anyone can audit.
           </p>
           {!steps ? (
             <>

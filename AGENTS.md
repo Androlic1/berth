@@ -130,7 +130,7 @@ makes its own keys and deploys its own contract.
 
 To check it without a person, `npm run web:e2e` drives the pages in a browser with Playwright, which is not a
 dependency of this repository (the first lines of `scripts/web-lib.mjs` have the command that installs it). It
-builds the site, then runs seven scripts, each of which can be run alone once the site is built and prints
+builds the site, then runs ten scripts, each of which can be run alone once the site is built and prints
 `PASSED`:
 
 - `scripts/web-walkthrough.mjs`: the sandbox through the whole flow, in XLM and in its test USDC
@@ -143,7 +143,10 @@ builds the site, then runs seven scripts, each of which can be run alone once th
 - `scripts/web-button.mjs`: the script tag the sandbox gives for its plan, on the sample shop page
   (`button-demo.html`), through the button to a finished subscription; a broken tag and a hostile plan name
 - `scripts/web-live.mjs`: the landing page reading the reference deployment, a payment into it with no
-  sandbox, and a subscription on it that is charged once, refused a second charge and ended
+  sandbox, a subscription on it that is charged once, refused a second charge and ended, and a charge paid
+  from the visitor's wallet through the purse with nothing paid in ahead
+- `scripts/web-passkey.mjs`: the landing page's card for a subscriber with no wallet: a passkey of Chromium's
+  virtual authenticator opens an account, agrees to a limit, is charged, cancels and takes its money out
 - `scripts/web-plan.mjs`: the landing page's merchant card: a plan made by the browser's key, billed, the
   merchant's key refused three times, and the charge paused and undone by the subscriber; then the real
   subscribe and account pages reading the recorded plan
@@ -160,8 +163,8 @@ example http://localhost:5173/#/audit/ followed by the contract id from the READ
 ## Tests
 
 ```
-npm test             # SDK, attester, audit, biller, command line, plan links, button tag: 237 tests, no network
-cargo test           # contracts: 127 tests, about a minute
+npm test             # SDK, attester, audit, biller, command line, plan links, button tag: 248 tests, no network
+cargo test           # contracts: 155 tests, about a minute
 ```
 
 ## If something fails
@@ -185,6 +188,11 @@ cargo test           # contracts: 127 tests, about a minute
   `packages/cli/wasm/berth.wasm`, and `npm run bindings` copies its own wasm there too. After changing it, upload
   it and run it on testnet with `OUT=packages/cli/plan.json node scripts/plan.mjs`, then put the hash that run
   prints into `apps/web/src/plan-code.ts`.
+- The purse that pays a subscription from the subscriber's wallet is in `contracts/purse/src`. It imports the
+  built Berth and plan contracts from `packages/cli/wasm`, and `npm run bindings` copies its own wasm there too.
+  After changing it, upload it, make a purse for the reference contract and run it on testnet with
+  `OUT=packages/cli/purse.json node scripts/purse.mjs`, then put the purse and the hash that run prints into
+  `apps/web/src/reference.ts`. `npm run verify:purse` checks that record.
 - `npm run format` formats the TypeScript, `cargo fmt` the Rust.
 - To make a run of the demo the reference deployment: `node scripts/reference.mjs .berth/record.json`. It writes
   `packages/cli/reference.json`, the table in the README with the fee each transaction paid (read from Horizon),

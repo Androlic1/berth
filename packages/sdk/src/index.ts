@@ -178,3 +178,25 @@ export {
   undoFixedPlanBill,
 } from './fixed-plan.js';
 export type { FixedPlanBill, FixedPlanCall, FixedPlanTerms, PlanSigner } from './fixed-plan.js';
+export {
+  LEDGERS_PER_DAY,
+  PURSE_ALLOWANCE_DAYS,
+  PURSE_ERRORS,
+  PurseError,
+  approvePurse,
+  billFromWallet,
+  buildPurseCall,
+  chargeFromWallet,
+  deployPurse,
+  enrollPurse,
+  fundFromWallet,
+  leavePurse,
+  purseAllowance,
+  purseAllowanceUntil,
+  purseBerth,
+  purseErrorOf,
+  purseRoom,
+  purseShortfall,
+  purseWalletOf,
+} from './purse.js';
+export type { PurseCall } from './purse.js';

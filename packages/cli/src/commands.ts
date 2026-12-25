@@ -43,6 +43,7 @@ import {
   type EventRef,
   type Plan,
 } from '@berth/sdk';
+import { StrKey } from '@stellar/stellar-sdk';
 import { Context, UsageError, str, type Flags } from './context.js';
 import { demo } from './demo.js';
 import { verify } from './verify.js';
@@ -111,13 +112,17 @@ Subscriptions
 Billing
   bill once|run --merchant <id> --plan <name>:<price>:<period> [--plan ...]
       [--url <https://...> --secret <text>] [--grace <period>] [--cancel-lapsed]
-      [--interval <s>]           charges every subscription to the merchant the
+      [--interval <s>] [--purse <contract>]
+                                 charges every subscription to the merchant the
                                  price of the plan it fits, once per period. Safe
                                  to stop, restart or run again: the ledger is the
                                  record, a period is never charged twice. Accounts
                                  that are short are charged once topped up. Posts
                                  signed notices: billing.paid, billing.past_due,
-                                 billing.lapsed, billing.ended
+                                 billing.lapsed, billing.ended. With --purse, an
+                                 account that is short is charged from its owner's
+                                 wallet where the wallet enrolled with that purse
+                                 contract and allows it enough
   plan-link --merchant <id> --plan <name>:<price>:<period> [--site <https://...>]
                                  the link a customer opens to subscribe to the plan
                                  with a wallet of their own
@@ -235,6 +240,7 @@ const VALUED = new Set([
   'owner',
   'plan',
   'price',
+  'purse',
   'rescan-every',
   'rpc-url',
   'secret',
@@ -1070,7 +1076,11 @@ const COMMANDS: Record<string, Handler> = {
     if (url && !/^https?:\/\//.test(url)) throw new UsageError('--url must be an http(s) address');
     if (url && !secret) throw new UsageError('--secret is required with --url (or set BERTH_WEBHOOK_SECRET)');
     const merchant = c.id(str(c.flags.merchant));
-    const berth = c.signing;
+    const purse = str(c.flags.purse);
+    if (purse !== undefined && !StrKey.isValidContract(purse)) {
+      throw new UsageError('--purse must be the address of a purse contract (C...)');
+    }
+    const berth = purse ? c.signing.withPurse(purse) : c.signing;
     // Charging is signed by the owner of the merchant account: said before a round, not after it found nothing.
     const account = await c.berth.account(merchant);
     if (!account) throw new UsageError(`${c.describeId(merchant)} does not exist`);

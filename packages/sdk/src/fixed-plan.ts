@@ -84,7 +84,7 @@ export class FixedPlanError extends Error {
   }
 }
 
-function refused(error: unknown): never {
+export function refused(error: unknown): never {
   const text = error instanceof Error ? error.message : JSON.stringify(error);
   const match = /Error\(Contract, #(\d+)\)/.exec(text);
   const code = match ? Number(match[1]) : 0;
@@ -100,7 +100,7 @@ const u32 = (value: number) => nativeToScVal(value, { type: 'u32' });
 const i128 = (value: bigint) => nativeToScVal(value, { type: 'i128' });
 
 /** Sends one call of the plan contract; `payer` pays the fee, `signer` authorizes if the call asks someone. */
-async function call(
+function call(
   network: Network,
   plan: string,
   payer: Keypair,
@@ -108,12 +108,34 @@ async function call(
   args: xdr.ScVal[],
   signer?: PlanSigner,
 ): Promise<{ hash: string; returned?: xdr.ScVal }> {
+  return callContract(network, plan, payer, name, args, signer, refused);
+}
+
+/** Reads from the plan contract without sending anything. */
+function read(network: Network, plan: string, name: string, args: xdr.ScVal[] = []): Promise<unknown> {
+  return readContract(network, plan, name, args, refused);
+}
+
+/**
+ * Sends one call of a contract that stands beside Berth. `payer` pays the
+ * fee, `signer` authorizes if the call asks someone, and `refused` turns a
+ * refusal into the error of the contract it came from.
+ */
+export async function callContract(
+  network: Network,
+  contract: string,
+  payer: Keypair,
+  name: string,
+  args: xdr.ScVal[],
+  signer: PlanSigner | undefined,
+  refused: (error: unknown) => never,
+): Promise<{ hash: string; returned?: xdr.ScVal }> {
   const who = signer instanceof Keypair ? signer.publicKey() : signer?.account;
   try {
     return await send(
       network,
       payer,
-      (auth) => Operation.invokeContractFunction({ contract: plan, function: name, args, auth }),
+      (auth) => Operation.invokeContractFunction({ contract, function: name, args, auth }),
       async (entries, latestLedger) => {
         const signed: xdr.SorobanAuthorizationEntry[] = [];
         for (const entry of entries) {
@@ -150,19 +172,26 @@ async function call(
   }
 }
 
-/** Reads from the plan contract without sending anything. */
-async function read(network: Network, plan: string, name: string, args: xdr.ScVal[] = []): Promise<unknown> {
+/** Reads from a contract that stands beside Berth without sending anything. */
+export async function readContract(
+  network: Network,
+  contract: string,
+  name: string,
+  args: xdr.ScVal[],
+  refused: (error: unknown) => never,
+): Promise<unknown> {
   // A simulation is never submitted, so its source account does not have to exist.
   const tx = new TransactionBuilder(new Account(Keypair.random().publicKey(), '0'), {
     fee: '100',
     networkPassphrase: network.networkPassphrase,
   })
-    .addOperation(new Contract(plan).call(name, ...args))
+    .addOperation(new Contract(contract).call(name, ...args))
     .setTimeout(30)
     .build();
   const sim = await rpcServer(network).simulateTransaction(tx);
   if (rpc.Api.isSimulationError(sim)) return refused(new Error(sim.error));
-  if (!rpc.Api.isSimulationSuccess(sim) || !sim.result) throw new Error(`could not read ${name} of ${plan}`);
+  if (!rpc.Api.isSimulationSuccess(sim) || !sim.result)
+    throw new Error(`could not read ${name} of ${contract}`);
   return scValToNative(sim.result.retval);
 }
 

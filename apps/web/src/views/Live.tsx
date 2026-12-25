@@ -5,6 +5,7 @@ import {
   BerthError,
   FeeTooHighError,
   FixedPlanError,
+  PurseError,
   TransactionFailedError,
   WrongSignerError,
   billFixedPlan,
@@ -22,14 +23,19 @@ import {
   latestLedger,
   passkeyPublicKeyFromSpki,
   passkeySignatureFromDer,
+  approvePurse,
+  chargeFromWallet,
+  enrollPurse,
   payToAddress,
+  purseRoom,
+  purseWalletOf,
   type PasskeySign,
   toUnits,
   tokenBalance,
 } from '@berth/sdk';
 import { PASSKEY_ACCOUNT_CODE } from '../passkey-code';
 import { PLAN_CODE } from '../plan-code';
-import { REFERENCE_CONTRACT } from '../reference';
+import { REFERENCE_CONTRACT, REFERENCE_PURSE } from '../reference';
 import { SHARED_DEMO } from '../shared-demo';
 import { SHARED_USDC } from '../shared-usdc';
 import { labelToken } from '../tokens';
@@ -86,6 +92,8 @@ interface Visitor {
   id?: string;
   /** A second key made here that plays the shop in the subscription, and its account. */
   shop?: { secret: string; funded?: boolean; id?: string };
+  /** A second account of this key that is paid from the wallet: nothing is ever paid into it ahead. */
+  fromWallet?: string;
 }
 
 // Not among the sandbox's own entries: starting or resetting a sandbox leaves the visitor's account alone.
@@ -119,6 +127,7 @@ function usable(found: Visitor | null | undefined): Visitor | undefined {
     funded: found.funded === true,
     id: number(found.id),
     shop,
+    fromWallet: number(found.fromWallet),
   };
 }
 
@@ -336,7 +345,13 @@ function showStablecoin(next: Partial<Payment>): void {
 }
 
 const anyBusy = () =>
-  payment.busy || subscribing.busy || sharing.busy || stablecoin.busy || passkeying.busy || planning.busy;
+  payment.busy ||
+  subscribing.busy ||
+  sharing.busy ||
+  stablecoin.busy ||
+  passkeying.busy ||
+  planning.busy ||
+  pursing.busy;
 
 /**
  * A charge in a stablecoin on the live contract: the demo shop takes 0.01
@@ -1272,6 +1287,191 @@ function showSubscribing(next: Partial<Payment>): void {
   for (const tell of watchers) tell();
 }
 
+/** What the subscriber lets the shop take a day when the money stays in the wallet, and what the shop asks beyond it. */
+const WALLET_LIMIT = toUnits('2');
+const WALLET_OVER = toUnits('1');
+const WALLET_PLAN = [
+  'Your test wallet opens an account on the live contract and pays nothing in',
+  'It signs a limit for a demo shop: at most 2 XLM a day',
+  'It names itself to the purse contract as the wallet behind that account',
+  'It lets the purse take up to 2 XLM: an ordinary token allowance',
+  'The shop charges 2 XLM; the money leaves the wallet in that same transaction',
+  'The shop tries to take 1 XLM more the same day',
+];
+/** The run that is paid from the wallet; kept outside the component like the payment. */
+interface PurseRun extends Payment {
+  /** The whole way went through: the charge was paid from the wallet and the second was refused. */
+  shown?: boolean;
+}
+let pursing: PurseRun = { steps: null, busy: false, problem: null };
+function showPursing(next: Partial<PurseRun>): void {
+  pursing = { ...pursing, ...next };
+  for (const tell of watchers) tell();
+}
+
+/**
+ * A subscription with nothing paid in ahead. The visitor's key opens an
+ * account that stays empty, signs a limit for the shop, and gives the purse
+ * contract an allowance on the wallet. When the shop charges, the purse
+ * moves the amount from the wallet into the account and Berth charges it,
+ * in one transaction; a charge above the limit moves nothing. What is
+ * already on the ledger is used, so a second press opens nothing twice.
+ */
+async function runPurse(): Promise<void> {
+  if (anyBusy()) return;
+  showPursing({ shown: false });
+  await inSteps(WALLET_PLAN, showPursing, async (run) => {
+    await fundedVisitor();
+    const key = Keypair.fromSecret(loadVisitor()!.secret);
+    const wallet = key.publicKey();
+    const berth = new Berth({
+      contractId: REFERENCE_CONTRACT,
+      network: NETWORK,
+      signer: key,
+      maxFee: MOST_FEE,
+    });
+    // The shop is another key, so its faucet and its account go on beside the first step.
+    readyShop().catch(() => undefined);
+
+    let id = 0n;
+    await run(0, async () => {
+      const kept = loadVisitor()!.fromWallet;
+      let hash: string | undefined;
+      if (kept) {
+        id = BigInt(kept);
+      } else {
+        const opened = await berth.openAccount();
+        id = opened.value;
+        hash = opened.hash;
+        saveVisitor({ ...loadVisitor()!, fromWallet: id.toString() });
+      }
+      const [held, inWallet] = await Promise.all([
+        berth.balance(id, XLM),
+        tokenBalance(NETWORK, XLM, wallet),
+      ]);
+      return {
+        detail: `account ${id} holds ${money(held, XLM)} in the contract; the wallet ${short(wallet, 6, 6)} holds ${money(inWallet, XLM)}`,
+        hash,
+      };
+    });
+
+    let shopId = 0n;
+    let shopKey = Keypair.random();
+    let number = 0;
+    await run(1, async () => {
+      const shop = await readyShop();
+      shopKey = shop.key;
+      shopId = shop.id;
+      // One that still has the whole day's limit left is used; a second is not signed.
+      const standing = (await berth.subscriptions(id)).filter(
+        (found) =>
+          found.subscription.active &&
+          found.subscription.merchant === shopId &&
+          found.subscription.token === XLM &&
+          found.subscription.limit === WALLET_LIMIT &&
+          found.subscription.period === BigInt(PERIOD),
+      );
+      for (const found of standing.reverse()) {
+        if ((await purseRoom(NETWORK, REFERENCE_PURSE, id, found.number)) >= WALLET_LIMIT) {
+          number = found.number;
+          return {
+            detail: `subscription ${id}/${number} to the shop, account ${shopId}, already stands on the ledger`,
+          };
+        }
+      }
+      const agreed = await berth.subscribe({
+        payer: id,
+        merchant: shopId,
+        token: XLM,
+        limit: WALLET_LIMIT,
+        periodSeconds: PERIOD,
+      });
+      number = agreed.value;
+      return {
+        detail: `subscription ${id}/${number} to the shop, account ${shopId}, a second key made here`,
+        hash: agreed.hash,
+      };
+    });
+
+    await run(2, async () => {
+      if ((await purseWalletOf(NETWORK, REFERENCE_PURSE, id)) === wallet) {
+        return { detail: `the purse ${short(REFERENCE_PURSE)} already names this wallet for account ${id}` };
+      }
+      const enrolled = await enrollPurse({
+        network: NETWORK,
+        purse: REFERENCE_PURSE,
+        payer: key,
+        account: id,
+        wallet: key,
+      });
+      return {
+        detail: `the purse ${short(REFERENCE_PURSE)} now pays account ${id} from this wallet and no other. This alone moves nothing`,
+        hash: enrolled.hash,
+      };
+    });
+
+    await run(3, async () => {
+      const allowed = await approvePurse({
+        network: NETWORK,
+        wallet: key,
+        purse: REFERENCE_PURSE,
+        token: XLM,
+        amount: WALLET_LIMIT,
+      });
+      return {
+        detail: `2 XLM until ledger ${allowed.until}. The purse takes only what a charge inside the signed limit needs, and pays it into your own account`,
+        hash: allowed.hash,
+      };
+    });
+
+    let left = 0n;
+    await run(4, async () => {
+      const before = await tokenBalance(NETWORK, XLM, wallet);
+      const charged = await chargeFromWallet({
+        network: NETWORK,
+        purse: REFERENCE_PURSE,
+        merchant: shopKey,
+        subscriber: id,
+        number,
+        amount: WALLET_LIMIT,
+      });
+      const [after, held] = await Promise.all([tokenBalance(NETWORK, XLM, wallet), berth.balance(id, XLM)]);
+      left = after;
+      if (before - after !== charged.moved) {
+        throw new Error(
+          `the wallet held ${money(before, XLM)} and now holds ${money(after, XLM)}, which is not the ${money(charged.moved, XLM)} the purse reported`,
+        );
+      }
+      return {
+        detail: `signed by the shop alone. The wallet held ${money(before, XLM)} and holds ${money(after, XLM)}: ${money(charged.moved, XLM)} left it. Account ${id} holds ${money(held, XLM)} in the contract, as before`,
+        hash: charged.hash,
+      };
+    });
+
+    await run(5, async () => {
+      try {
+        await chargeFromWallet({
+          network: NETWORK,
+          purse: REFERENCE_PURSE,
+          merchant: shopKey,
+          subscriber: id,
+          number,
+          amount: WALLET_OVER,
+        });
+      } catch (error) {
+        if (!(error instanceof PurseError) || error.reason !== 'AboveLimit') throw error;
+        const now = await tokenBalance(NETWORK, XLM, wallet);
+        if (now !== left) throw new Error('the wallet changed though the charge was refused');
+        return {
+          detail: `refused by the purse (AboveLimit): nothing was sent, and the wallet still holds ${money(now, XLM)}`,
+        };
+      }
+      throw new Error('a charge above the limit went through');
+    });
+    showPursing({ shown: true });
+  });
+}
+
 /**
  * A subscription on the live contract, from the visitor's account to a shop
  * that is a second key of this browser: agreed to once, charged by the shop
@@ -1374,6 +1574,7 @@ export function Live() {
   const [usdc, setUsdc] = useState(stablecoin);
   const [pk, setPk] = useState(passkeying);
   const [plan, setPlan] = useState(planning);
+  const [purse, setPurse] = useState(pursing);
   const [cost, setCost] = useState(openingCosts);
   const [wanted, setWanted] = useState(false);
   const [mine, setMine] = useState<{ id: bigint; balance: bigint } | null>(null);
@@ -1420,6 +1621,7 @@ export function Live() {
       setUsdc(stablecoin);
       setPk(passkeying);
       setPlan(planning);
+      setPurse(pursing);
       setCost(openingCosts);
       if (payment.credited) {
         // Shown once: a later read of the ledger is newer than this.
@@ -1541,7 +1743,7 @@ export function Live() {
             <button
               type="button"
               className="btn btn-primary"
-              disabled={busy || sub.busy || share.busy || usdc.busy || pk.busy || plan.busy}
+              disabled={busy || sub.busy || share.busy || usdc.busy || pk.busy || plan.busy || purse.busy}
               aria-busy={usdc.busy}
               data-testid="live-usdc"
               onClick={() => void runStablecoin()}
@@ -1594,7 +1796,7 @@ export function Live() {
             <button
               type="button"
               className="btn btn-primary"
-              disabled={busy || sub.busy || share.busy || usdc.busy || pk.busy || plan.busy}
+              disabled={busy || sub.busy || share.busy || usdc.busy || pk.busy || plan.busy || purse.busy}
               aria-busy={plan.busy}
               data-testid="live-plan-end"
               onClick={() => void endPlan()}
@@ -1606,7 +1808,7 @@ export function Live() {
             <button
               type="button"
               className="btn btn-primary"
-              disabled={busy || sub.busy || share.busy || usdc.busy || pk.busy || plan.busy}
+              disabled={busy || sub.busy || share.busy || usdc.busy || pk.busy || plan.busy || purse.busy}
               aria-busy={plan.busy}
               data-testid="live-plan"
               onClick={() => void runPlan()}
@@ -1619,6 +1821,57 @@ export function Live() {
                   : 'Be the merchant and try to overcharge'}
             </button>
           )}
+        </div>
+      </article>
+
+      <article className="live-card live-try live-subscribe live-shared" data-live-purse>
+        <header>
+          <span className="eyebrow">Pay from your own wallet: nothing paid in ahead</span>
+          <Chip tone="info">about a minute</Chip>
+        </header>
+        {!purse.steps && (
+          <p>
+            Elsewhere on this page a charge comes out of what an account holds in the contract. Here the
+            account stays empty and the money stays in the wallet until the moment of the charge. Your test
+            wallet signs a limit of 2 XLM a day for a demo shop and gives a small contract, the purse, an
+            ordinary allowance. When the shop charges, the purse moves the amount from the wallet into your
+            account and the contract charges it, in one transaction. Then the shop asks for more than the
+            limit and is refused, and the wallet does not change.
+          </p>
+        )}
+        {purse.steps && <StepList steps={purse.steps} />}
+        {purse.shown && !purse.busy && !purse.problem && (
+          <p>
+            Nothing was paid in ahead, and the shop held no allowance: the allowance belongs to the purse,
+            which moves money only into your own account and only for a charge inside the limit you signed.
+          </p>
+        )}
+        {purse.problem === ELSEWHERE ? (
+          <p className="error">{purse.problem}</p>
+        ) : (
+          purse.problem && (
+            <p className="error">
+              That did not go through: {purse.problem} Press the button to go on: the page first reads what is
+              already on the ledger, so nothing is opened twice.
+            </p>
+          )
+        )}
+        <div className="hero-cta">
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={busy || sub.busy || share.busy || usdc.busy || pk.busy || plan.busy || purse.busy}
+            aria-busy={purse.busy}
+            data-testid="live-purse"
+            onClick={() => void runPurse()}
+          >
+            {purse.busy && <span className="spinner" aria-hidden />}
+            {purse.problem && purse.problem !== ELSEWHERE
+              ? 'Go on'
+              : purse.shown
+                ? 'Be charged from the wallet once more'
+                : 'Be charged from your wallet, with nothing paid in'}
+          </button>
         </div>
       </article>
 
@@ -1662,7 +1915,7 @@ export function Live() {
           <button
             type="button"
             className="btn btn-primary"
-            disabled={busy || sub.busy || share.busy || usdc.busy || pk.busy || plan.busy}
+            disabled={busy || sub.busy || share.busy || usdc.busy || pk.busy || plan.busy || purse.busy}
             aria-busy={busy}
             data-testid="live-pay"
             onClick={() => void pay()}
@@ -1724,7 +1977,15 @@ export function Live() {
               type="button"
               className="btn btn-primary"
               disabled={
-                busy || sub.busy || share.busy || usdc.busy || pk.busy || !mine || mine.balance < PRICE
+                busy ||
+                sub.busy ||
+                share.busy ||
+                usdc.busy ||
+                pk.busy ||
+                plan.busy ||
+                purse.busy ||
+                !mine ||
+                mine.balance < PRICE
               }
               aria-busy={sub.busy}
               data-testid="live-subscribe"
@@ -1773,7 +2034,7 @@ export function Live() {
             <button
               type="button"
               className="btn btn-primary"
-              disabled={busy || sub.busy || share.busy || usdc.busy || pk.busy || plan.busy}
+              disabled={busy || sub.busy || share.busy || usdc.busy || pk.busy || plan.busy || purse.busy}
               aria-busy={share.busy}
               data-testid="live-shared"
               onClick={() => void runShared()}
@@ -1821,7 +2082,7 @@ export function Live() {
               <button
                 type="button"
                 className="btn btn-primary"
-                disabled={busy || sub.busy || share.busy || usdc.busy || pk.busy || plan.busy}
+                disabled={busy || sub.busy || share.busy || usdc.busy || pk.busy || plan.busy || purse.busy}
                 aria-busy={pk.busy}
                 data-testid="live-passkey-end"
                 onClick={() => void endPasskey()}
@@ -1833,7 +2094,7 @@ export function Live() {
               <button
                 type="button"
                 className="btn btn-primary"
-                disabled={busy || sub.busy || share.busy || usdc.busy || pk.busy || plan.busy}
+                disabled={busy || sub.busy || share.busy || usdc.busy || pk.busy || plan.busy || purse.busy}
                 aria-busy={pk.busy}
                 data-testid="live-passkey"
                 onClick={() => void (pk.standing ? endPasskey() : runPasskey())}

@@ -14,6 +14,8 @@ import {
   parseDepositAddress,
   fixedPlanTerms,
   passkeyOf,
+  purseBerth,
+  purseWalletOf,
   findTransaction,
   rpcServer,
   tokenBalance,
@@ -45,9 +47,15 @@ export interface DemoRecord {
  * existence and success can be confirmed.
  */
 export type Does =
-  /** Creates the contract from the recorded code. */
-  | { kind: 'deploy' }
-  /** Calls this function of the contract, or of the contract `of` names: a plan that bills through it. */
+  /**
+   * Creates the contract from the recorded code; or, with `of`, creates that contract from the code of a
+   * plan, a purse or a passkey account in this repository.
+   */
+  | { kind: 'deploy'; of?: string }
+  /**
+   * Calls this function of the contract, or of the contract `of` names: a plan that bills through it, a purse
+   * that pays into it, or the token a purse is given an allowance on.
+   */
   | { kind: 'call'; fn: string; of?: string }
   /** Transfers the record's token (XLM unless it names another) to the W address or the drop address of this id. */
   | { kind: 'pay'; id: string; via: 'w' | 'drop' };
@@ -70,7 +78,12 @@ export type Expectation =
   /** An account whose owner is no wallet: a contract that runs the passkey account code and holds a passkey's key. */
   | { check: 'passkey'; account: string; owner: string; says: string }
   /** A merchant account whose owner is no key: a contract that runs the plan code, with this price written in it. */
-  | { check: 'plan'; account: string; plan: string; price: string; says: string };
+  | { check: 'plan'; account: string; plan: string; price: string; says: string }
+  /**
+   * A purse: a contract that runs the purse code, pays into this contract only, holds no money, and names
+   * this wallet as the one that backs the account.
+   */
+  | { check: 'purse'; purse: string; account: string; wallet: string; says: string };
 
 const here = dirname(fileURLToPath(import.meta.url));
 /** The record of the reference deployment the README describes. */
@@ -174,20 +187,20 @@ export function recordProblems(record: unknown): string[] {
     if (!kinds.includes(kind as string)) {
       problems.push(`${where}.does.kind is ${shown(kind)}, expected "deploy", "call" or "pay"`);
     } else if (kind === 'deploy') {
-      fields(`${where}.does`, does, { kind: any });
+      fields(`${where}.does`, does, { kind: any, of: contract }, ['of']);
     } else if (kind === 'call') {
       fields(`${where}.does`, does, { kind: any, fn: fnName, of: contract }, ['of']);
     } else {
       fields(`${where}.does`, does, { kind: any, id, via: oneOf('w', 'drop') });
     }
   }
-  const checks = ['invoice', 'rule', 'subscription', 'drop', 'guardian', 'passkey', 'plan'];
+  const checks = ['invoice', 'rule', 'subscription', 'drop', 'guardian', 'passkey', 'plan', 'purse'];
   for (const [index, one] of (Array.isArray(record.expect) ? record.expect : []).entries()) {
     const where = `expect[${index}]`;
     const check = isObject(one) ? one.check : undefined;
     if (!checks.includes(check as string)) {
       problems.push(
-        `${where}.check is ${shown(check)}, expected "invoice", "rule", "subscription", "drop", "guardian" or "passkey"`,
+        `${where}.check is ${shown(check)}, expected "invoice", "rule", "subscription", "drop", "guardian", "passkey", "plan" or "purse"`,
       );
     } else if (check === 'invoice') {
       fields(where, one, { check: any, id: invoice, label: text, status: oneOf('Paid'), says: text });
@@ -226,6 +239,14 @@ export function recordProblems(record: unknown): string[] {
       fields(where, one, { check: any, account: accountId, owner: contract, says: text });
     } else if (check === 'plan') {
       fields(where, one, { check: any, account: accountId, plan: contract, price: whole, says: text });
+    } else if (check === 'purse') {
+      fields(where, one, {
+        check: any,
+        purse: contract,
+        account: accountId,
+        wallet: (v) => (typeof v === 'string' && StrKey.isValidEd25519PublicKey(v)) || 'a wallet address',
+        says: text,
+      });
     } else {
       fields(where, one, { check: any, id, address: contract, says: text });
     }
@@ -413,6 +434,35 @@ export async function verify(c: Context, file?: string): Promise<void> {
     args.some((arg) => (arg as { address?: unknown } | null)?.address === address);
   /** Says what is wrong with what the transaction asked for, or in words what it did. */
   const read = (does: Does, asked: Asked[]): { ok: boolean; text: string } => {
+    if (does.kind === 'deploy' && does.of) {
+      // A contract that stands beside this one: made from one of the other pieces of code in this repository.
+      const beside = {
+        purse: 'berth_purse.wasm',
+        plan: 'berth_plan.wasm',
+        'passkey account': 'berth_passkey.wasm',
+      };
+      for (const [name, file] of Object.entries(beside)) {
+        const code = local(file);
+        const made = asked.some(
+          (one) =>
+            one.does === 'create' &&
+            one.wasm === code &&
+            one.deployer !== undefined &&
+            one.salt !== undefined &&
+            contractCreatedBy(network, one.deployer, one.salt) === does.of,
+        );
+        if (made) {
+          return {
+            ok: true,
+            text: `creates the ${name} ${does.of.slice(0, 6)}… from the code in this repository (sha256 ${brief(code)})`,
+          };
+        }
+      }
+      return {
+        ok: false,
+        text: `does not create ${does.of.slice(0, 6)}… from the code of a plan, a purse or a passkey account in this repository`,
+      };
+    }
     if (does.kind === 'deploy') {
       // The id of a contract follows from who deployed it and with what salt.
       const made = asked.some(
@@ -429,7 +479,15 @@ export async function verify(c: Context, file?: string): Promise<void> {
     }
     if (does.kind === 'call') {
       const target = does.of ?? record.contract;
-      const whose = does.of ? `the plan ${does.of.slice(0, 6)}…` : 'this contract';
+      // What the other contract is follows from the record's own checks; anything else is a plan.
+      const kind = !does.of
+        ? ''
+        : record.expect.some((one) => one.check === 'purse' && one.purse === does.of)
+          ? 'the purse'
+          : does.of === paidIn
+            ? 'the token'
+            : 'the plan';
+      const whose = does.of ? `${kind} ${does.of.slice(0, 6)}…` : 'this contract';
       const made = asked.some((one) => one.does === 'call' && one.contract === target && one.fn === does.fn);
       return made
         ? { ok: true, text: `calls ${does.fn} of ${whose}` }
@@ -507,7 +565,9 @@ export async function verify(c: Context, file?: string): Promise<void> {
               ? 'the guardian key'
               : expected.check === 'passkey' || expected.check === 'plan'
                 ? `the owner of account ${expected.account}`
-                : `the drop address of ${c.describeId(BigInt(expected.id))}`;
+                : expected.check === 'purse'
+                  ? `the purse ${expected.purse.slice(0, 6)}…`
+                  : `the drop address of ${c.describeId(BigInt(expected.id))}`;
     await attempt(subject, async () => {
       if (expected.check === 'invoice') {
         // The label follows from the id; a record that gives another is wrong about it.
@@ -596,6 +656,34 @@ export async function verify(c: Context, file?: string): Promise<void> {
                 : bound
                   ? `merchant account ${expected.account} is owned by no key: its owner ${owner.slice(0, 6)}… runs the plan in this repository (sha256 ${brief(mine)}), bills through this contract and has the recorded price written in it`
                   : `the plan that owns account ${expected.account} names another contract, account or price than the record`,
+          { note: expected.says },
+        );
+      } else if (expected.check === 'purse') {
+        const mine = local('berth_purse.wasm');
+        const runs = sha256(await rpcServer(network).getContractWasmByContractId(expected.purse));
+        const [paysInto, wallet, owner, held] =
+          runs === mine
+            ? await Promise.all([
+                purseBerth(network, expected.purse),
+                purseWalletOf(network, expected.purse, BigInt(expected.account)),
+                berth.account(BigInt(expected.account)).then((account) => account?.owner),
+                Promise.all(tokens.map((token) => tokenBalance(network, token, expected.purse))),
+              ])
+            : [undefined, undefined, undefined, []];
+        const empty = held.every((amount) => amount === 0n);
+        const backed = wallet === expected.wallet && owner === expected.wallet;
+        const short = expected.purse.slice(0, 6);
+        line(
+          runs === mine && paysInto === record.contract && backed && empty ? 'ok' : 'FAIL',
+          runs !== mine
+            ? `the contract ${short}… runs ${brief(runs)}, the purse in this repository is ${brief(mine)}`
+            : paysInto !== record.contract
+              ? `the purse ${short}… pays into another contract than this one`
+              : !empty
+                ? `the purse ${short}… holds money, which it should only ever do inside a call`
+                : backed
+                  ? `the purse ${short}… runs the purse in this repository (sha256 ${brief(mine)}), pays into this contract only, holds nothing, and names the owner of account ${expected.account} as the wallet that backs it`
+                  : `the purse ${short}… names ${wallet ? `${wallet.slice(0, 6)}…` : 'no wallet'} for account ${expected.account}, where the record names another, or that wallet no longer owns the account`,
           { note: expected.says },
         );
       } else if (expected.check === 'passkey') {
