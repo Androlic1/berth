@@ -74,7 +74,7 @@ try {
   check(state === (recorded ? 'mainnet' : 'absent'), `the switch opens the mainnet page (${state})`);
   if (recorded) {
     check(
-      /This is real money, kept tiny on purpose.*not audited.*above 1 XLM/.test(
+      /This is real money, kept tiny on purpose.*above 1 XLM.*not audited/.test(
         await text(page.locator('[data-real-notice]')),
       ),
       'the mainnet page says before anything else that the money is real, the amounts and that it is not audited',

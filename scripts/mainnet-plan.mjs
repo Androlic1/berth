@@ -502,6 +502,19 @@ console.log(
 // be simulated yet is counted at the most it may cost when the total is held to --max-total.
 let expected = 0n;
 let atMost = 0n;
+// A hash an earlier run wrote down and never saw applied: a transaction lives 180 seconds, so one the ledger
+// still does not know after that was never taken, and its record must not count as the step done.
+for (const [id, before] of Object.entries(state.steps)) {
+  if (!before?.hash || before.fee !== undefined) continue;
+  const was = await server.getTransaction(before.hash);
+  if (was.status === 'SUCCESS') continue;
+  if (was.status === 'NOT_FOUND' && Date.now() - Date.parse(before.sent) < 200_000) {
+    console.error(`The outcome of ${before.hash} is not known yet. Wait three minutes and run again.`);
+    process.exit(1);
+  }
+  delete state.steps[id];
+  if (sending) save();
+}
 const todo = [];
 for (const step of steps) {
   if (await step.done()) {

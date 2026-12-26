@@ -1,0 +1,71 @@
+{
+  "network": "mainnet",
+  "contract": "CD7FV6KL2WPISAR75NSZS3RJZSD7OHL7TYARSBGOJE4G6ZNHT7RU2D7P",
+  "codeHash": "db501e376ce270b41b94589ad4e9aebad9dbd755e024b570bf51666bc67096c4",
+  "dropCodeHash": "38b3ffc7d9364e9c2874f56ee33b83ee3c42794e9967d75c821a1c733e22f1bc",
+  "transactions": [
+    {
+      "what": "The plan’s code is stored on the ledger (27961 bytes, sha256 a82226d9…)",
+      "hash": "917efd89cd4a55547691c848cda8ed2e50d33cb00cb6138d51e322427a529bb4"
+    },
+    {
+      "what": "A plan is made: 0.1 XLM every 30 days, no trial, a week of notice before a higher price",
+      "hash": "beea7a47a7cc2a129c77cec020b72b78d9af6e05b525e67bdc278b65ab3bbf36",
+      "does": {
+        "kind": "deploy",
+        "of": "CBKGRCZEA6ZHZCD5FNELAOIG4DOZ4KK7TBKBJR4H7IG2QMJVBNQJRCB5"
+      }
+    },
+    {
+      "what": "The merchant puts 0.1 XLM of its own into the plan’s account",
+      "hash": "10580f58484975f59b0bd9cf813c496a40ba9a52bb2ada4b4a4f7cc7724c4882",
+      "does": {
+        "kind": "call",
+        "fn": "deposit"
+      }
+    },
+    {
+      "what": "It signs a limit for the plan: at most 0.1 XLM every 30 days",
+      "hash": "cf95390fac5762a11aecc8a41a8beaaad0fdfb01639d5bc05a208788e8e84180",
+      "does": {
+        "kind": "call",
+        "fn": "subscribe"
+      }
+    },
+    {
+      "what": "The plan bills its price, 0.1 XLM",
+      "hash": "6ff46b07765b2e647a5cc58b56e66630ab1ac39f34321ebdbf9a73933253fcdf",
+      "does": {
+        "kind": "call",
+        "fn": "bill",
+        "of": "CBKGRCZEA6ZHZCD5FNELAOIG4DOZ4KK7TBKBJR4H7IG2QMJVBNQJRCB5"
+      }
+    },
+    {
+      "what": "The subscriber cancels; the plan returns the unused part of the 30 days to the wallet",
+      "hash": "80b07157282d528bb199d36af7d61c20131022ed91044500fb1f022ea31227c4",
+      "does": {
+        "kind": "call",
+        "fn": "cancel_out",
+        "of": "CBKGRCZEA6ZHZCD5FNELAOIG4DOZ4KK7TBKBJR4H7IG2QMJVBNQJRCB5"
+      }
+    }
+  ],
+  "expect": [
+    {
+      "check": "plan",
+      "account": "3",
+      "plan": "CBKGRCZEA6ZHZCD5FNELAOIG4DOZ4KK7TBKBJR4H7IG2QMJVBNQJRCB5",
+      "price": "1000000",
+      "says": "the merchant account belongs to the plan from its first moment: 0.1 XLM every 30 days, and the unused part of a period goes back on cancelling"
+    },
+    {
+      "check": "subscription",
+      "payer": "1",
+      "number": 1,
+      "active": false,
+      "chargedTotal": "1000000",
+      "says": "billed 0.1 XLM once by the plan and cancelled; the plan sent the unused part back to the wallet in the same transaction"
+    }
+  ]
+}

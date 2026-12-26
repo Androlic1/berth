@@ -241,11 +241,23 @@ visitor's own wallet and with the plan described next, when there is one.
 
 <!-- mainnet-plan:start -->
 
-No plan is on mainnet yet, and the page `#/mainnet` of the site says so and asks no wallet for anything.
-`node scripts/mainnet-plan.mjs` shows what making one would cost without sending anything; with `--send` it
-makes a plan of 0.1 XLM every 30 days, runs it once, writes `packages/cli/mainnet-plan.json` and replaces this
-paragraph with the plan's address and its transactions. `npm run verify:mainnet` checks that record once it
-exists.
+One small plan stands on mainnet beside the contract: `CBKGRCZEA6ZHZCD5FNELAOIG4DOZ4KK7TBKBJR4H7IG2QMJVBNQJRCB5`, 0.1 XLM every 30 days,
+with a week of notice before a higher price. It owns merchant account 3; its code hash is the one of
+the plan on testnet (`a82226d9…`). The page `#/mainnet` of the site subscribes to it with the
+visitor's own wallet, has it billed and cancels, and the plan sends the unused part of the 30 days back.
+`npm run verify:mainnet` checks the record of it, `packages/cli/mainnet-plan.json`, as well.
+
+| What happens                                                                            | Transaction                                                                                                               | Fee paid, XLM |
+| --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ------------- |
+| The plan’s code is stored on the ledger (27961 bytes, sha256 a82226d9…)                 | [`917efd89…`](https://stellar.expert/explorer/public/tx/917efd89cd4a55547691c848cda8ed2e50d33cb00cb6138d51e322427a529bb4) | 29.3139169    |
+| A plan is made: 0.1 XLM every 30 days, no trial, a week of notice before a higher price | [`beea7a47…`](https://stellar.expert/explorer/public/tx/beea7a47a7cc2a129c77cec020b72b78d9af6e05b525e67bdc278b65ab3bbf36) | 0.1937997     |
+| The merchant puts 0.1 XLM of its own into the plan’s account                            | [`10580f58…`](https://stellar.expert/explorer/public/tx/10580f58484975f59b0bd9cf813c496a40ba9a52bb2ada4b4a4f7cc7724c4882) | 0.0273202     |
+| It signs a limit for the plan: at most 0.1 XLM every 30 days                            | [`cf95390f…`](https://stellar.expert/explorer/public/tx/cf95390fac5762a11aecc8a41a8beaaad0fdfb01639d5bc05a208788e8e84180) | 0.1163374     |
+| The plan bills its price, 0.1 XLM                                                       | [`6ff46b07…`](https://stellar.expert/explorer/public/tx/6ff46b07765b2e647a5cc58b56e66630ab1ac39f34321ebdbf9a73933253fcdf) | 0.0940342     |
+| The subscriber cancels; the plan returns the unused part of the 30 days to the wallet   | [`80b07157…`](https://stellar.expert/explorer/public/tx/80b07157282d528bb199d36af7d61c20131022ed91044500fb1f022ea31227c4) | 0.0019073     |
+
+Making it cost 29.7473157 XLM in fees, nearly all of it for storing 27961 bytes of plan code.
+The run in the table is the deployer's own account doing once what the page asks of a visitor.
 
 <!-- mainnet-plan:end -->
 
