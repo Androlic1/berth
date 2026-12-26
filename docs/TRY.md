@@ -108,9 +108,8 @@ long it takes, and open when pressed. From the top:
   with no attester; the page hands over the download when the ledger says the order is paid. The same order can
   be paid from Varial, xBull or Albedo, or by scanning a QR code.
 - **On mainnet, with real XLM.** The last item under **Try more**, and the second tab of **My subscriptions**
-  (`#/mainnet`). It works once a plan is recorded on mainnet
-  ([docs/DEPLOYMENTS.md](DEPLOYMENTS.md#a-plan-on-mainnet) says whether one is); until then the item reads "not
-  available yet" and the page asks no wallet for anything. With a plan there, connect a wallet of your own that
+  (`#/mainnet`). It uses the one plan recorded on mainnet
+  ([docs/DEPLOYMENTS.md](DEPLOYMENTS.md#a-plan-on-mainnet)). Connect a wallet of your own that
   is on mainnet (Varial, xBull or Albedo) and make five signatures: open an account, pay 0.1 XLM in, subscribe,
   have the plan bill 0.1 XLM, cancel. The plan sends the unused part of the 30 days back to the wallet in the
   cancelling transaction. Before each signature the page says what it moves and shows the network's fee; the fees

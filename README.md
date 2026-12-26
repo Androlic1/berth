@@ -43,8 +43,9 @@ Also in the contract:
 **Live on Stellar testnet: <https://androlic1.github.io/berth/>**, with nothing to install.
 [docs/demo.mp4](docs/demo.mp4) shows the site in 105 seconds, as it was before the three points above were
 added. The main contract is also [deployed on mainnet](docs/DEPLOYMENTS.md#on-mainnet), as proof that it runs
-there and not as a service to put money in. The plan and the purse are on testnet; one plan of 0.1 XLM is made
-on mainnet by `scripts/mainnet-plan.mjs`, and [the list](docs/DEPLOYMENTS.md#a-plan-on-mainnet) says whether it is there.
+there and not as a service to put money in. One plan of 0.1 XLM every 30 days stands on mainnet beside it since
+26 December 2026, made, billed once and cancelled with a refund by `scripts/mainnet-plan.mjs`
+([the list](docs/DEPLOYMENTS.md#a-plan-on-mainnet)); the purse is on testnet only.
 
 ![The first card after one press: subscribed, billed, a second charge refused, cancelled with the unused share back, and the plan's own record](docs/img/story.webp)
 
@@ -179,7 +180,7 @@ Both run the same code, hash `db501e376ce270b41b94589ad4e9aebad9dbd755e024b570bf
 [a plan](docs/DEPLOYMENTS.md#a-plan-the-merchant-cannot-break),
 [paid from the wallet](docs/DEPLOYMENTS.md#paid-from-the-wallet-nothing-paid-in-ahead-one-budget-one-switch) and
 [on mainnet](docs/DEPLOYMENTS.md#on-mainnet). The web app reads and writes testnet, except its page `#/mainnet`,
-which asks the visitor's own wallet and nothing else, and only once a plan is recorded on mainnet.
+which asks the visitor's own wallet and nothing else, for the one plan recorded on mainnet.
 
 ## How it works
 

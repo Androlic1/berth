@@ -27,8 +27,9 @@ What Berth does not do, where it needs trust, and what was measured. The README 
   was about 9 XLM at the price of 25 December 2026 (keeping the code for 61 more days was simulated at 35.76 XLM
   that day); after the end the code must be restored before any call works.
 - The mainnet page of the site (`#/mainnet`) exists to let someone with a wallet see a subscription billed and
-  refunded with real XLM, and for nothing else. It works only when a plan is recorded on mainnet
-  ([docs/DEPLOYMENTS.md](DEPLOYMENTS.md#a-plan-on-mainnet)); until then it asks no wallet for anything. The plan
+  refunded with real XLM, and for nothing else. It uses the one plan recorded on mainnet since 26 December 2026
+  ([docs/DEPLOYMENTS.md](DEPLOYMENTS.md#a-plan-on-mainnet)); were that record absent, it would ask no wallet for
+  anything. The plan
   is 0.1 XLM every 30 days, and the page asks for exactly that to be paid in. The network's fees for its five
   signatures are larger than the price. Only a wallet the visitor connected signs there: the keys the site makes
   for testnet are refused for any other network before a transaction is built (`apps/web/src/places.ts`, held by
@@ -95,7 +96,8 @@ What Berth does not do, where it needs trust, and what was measured. The README 
   others makes a new plan, and subscribers agree to it anew. A refund sent out with `cancel_out` goes to the
   address that owns the account; an account owned by a passkey contract receives it there. The plan's code was
   written for this submission and has its own tests, a property test and a run on testnet; it has not been
-  reviewed by anyone else, and it is not deployed on mainnet.
+  reviewed by anyone else. One plan with this code stands on mainnet, for 0.1 XLM every 30 days, as a proof that
+  it runs there ([DEPLOYMENTS.md](DEPLOYMENTS.md#a-plan-on-mainnet)).
 - A purse (`contracts/purse`) pays a subscriber's own account from their wallet at the moment of a charge. It
   rests on an ordinary token allowance, which has an amount and a last ledger: the SDK asks for 90 days, the
   network allows about six months, and the subscriber renews both, so the purse is not signed once and for
