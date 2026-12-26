@@ -71,12 +71,10 @@ try {
   // The whole way through, with the sandbox's customer key in place of a wallet.
   await subscribe.locator('[data-action="use-sandbox"]').click();
   await subscribe.locator('.sub-steps').waitFor({ timeout: 60_000 });
-  await subscribe.locator('[data-action="sub-deposit"]').click();
-  await subscribe.getByText('3 XLM is in your account.').waitFor({ timeout: 90_000 });
-  await subscribe.locator('[data-action="sub-agree"]').click();
+  await subscribe.locator('[data-action="sub-go"]').click();
   const done = await subscribe
     .locator('[data-subscribed]')
-    .waitFor({ timeout: 90_000 })
+    .waitFor({ timeout: 150_000 })
     .then(
       () => true,
       () => false,

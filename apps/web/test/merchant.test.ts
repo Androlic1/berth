@@ -6,6 +6,7 @@ import type { FixedPlanBill } from '@berth/sdk';
 import {
   earnedNotFreed,
   feeOn,
+  freesFirst,
   paidFrom,
   refusalText,
   subscriberState,
@@ -109,6 +110,19 @@ test('an allowance given on the subscribe page covers the charges of 90 days, at
   assert.equal(chargesAllowed(2_592_000), 3);
   assert.equal(chargesAllowed(600), 100);
   assert.equal(chargesAllowed(365 * 86_400), 1);
+});
+
+test('taking income out frees first only when that frees more than is free, and something is above the float', () => {
+  const float = 1_000_000n;
+  // Nothing is free above the float and a charge has earned well above it: free first.
+  assert.equal(freesFirst({ earned: 2_300_000n, free: 800_000n, float }), true);
+  // Right after a freeing the next seconds have earned a little: take out what is free, one signature.
+  assert.equal(freesFirst({ earned: 300n, free: 3_100_000n, float }), false);
+  // What is earned would not lift the account above its float: nothing would come out.
+  assert.equal(freesFirst({ earned: 100_000n, free: 800_000n, float }), false);
+  assert.equal(freesFirst({ earned: 0n, free: 0n, float }), false);
+  // More is earned than is free above the float: one press takes both.
+  assert.equal(freesFirst({ earned: 900_000n, free: 1_500_000n, float }), true);
 });
 
 test('the merchant’s page and what it reads with hold no key', () => {

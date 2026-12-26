@@ -123,9 +123,9 @@ charge in USDC, an account of your own, the shared demo accounts, the sandbox, t
   customer with a wallet of their own would open, and the script tag that puts a subscribe button for the plan on
   any other site, with a sample shop page that carries it.
 
-| The demo shop                                                      | Subscribing with a wallet                                                    |
-| ------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
-| ![A paid order in the demo shop, with its download](img/shop.webp) | ![The page a subscribe link opens, with its three steps](img/subscribe.webp) |
+| The demo shop                                                      | Subscribing with a wallet                                              |
+| ------------------------------------------------------------------ | ---------------------------------------------------------------------- |
+| ![A paid order in the demo shop, with its download](img/shop.webp) | ![The page a subscribe link opens, with its steps](img/subscribe.webp) |
 
 Four pages of the app need no sandbox and work for any Berth contract on testnet. They hold no key and read the
 public ledger. Before one of them offers a wallet, it checks that the contract in the address runs exactly the
@@ -135,9 +135,11 @@ that code again right before the wallet is asked; for anything else it says so a
 - `#/pay/<W address>` is what a payer gets: what is due, a QR code for the `W...` address or the drop address, a
   choice of wallets, live progress, and a receipt in which every payment is checked against the ledger.
 - `#/subscribe/<the merchant's W address>?price=5&every=2592000` is what a subscribe link opens: the plan, what
-  the customer agrees to, and three steps signed by the customer's wallet (an account, money in it, the limit).
+  the customer agrees to, and one button, **Subscribe**, that takes the customer's wallet through the steps that
+  are left (an account, money in it, the limit), one signature each.
 - `#/account/<the customer's W address>` is the customer's own page: balances, every subscription with what was
-  charged, a button to end each one and a way to take the money out.
+  charged, a button to end each one and a way to take the money out; with nothing typed, one press takes out
+  all of it.
 - `#/audit/<contract id>` runs the audit in the visitor's browser and shows the verdict.
 
 | The page a payer gets                                             | The audit anyone can run                              |
@@ -163,17 +165,23 @@ With a testnet wallet (Varial, xBull or Albedo) and nothing installed, open
 <https://androlic1.github.io/berth/#/merchant>, or `#/merchant` of `npm run web`:
 
 1. **Make the plan.** Connect the wallet, type a price, choose a period ("10 minutes" lets you watch a second
-   charge fall due) and press **Make the plan**. One signature creates the plan contract, which opens a
-   merchant account that only it owns. A second signature, **Put 0.1 XLM in** for a price of 1 XLM, is the
-   float: the reference deployment keeps 1% of each charge, a refund is counted on the whole price, and the
-   plan bills only while its account already holds the difference. The page's address now ends in the plan's
+   charge fall due) and press **Make the plan**. That one press asks the wallet for two signatures, one after
+   the other, because a Stellar transaction carries one contract call. The first creates the plan contract,
+   which opens a merchant account that only it owns. The second puts in the float, 0.1 XLM for a price of
+   1 XLM: the reference deployment keeps 1% of each charge, a refund is counted on the whole price, and the
+   plan bills only while its account already holds the difference. The page lists both steps with their
+   transactions. If the second signature is declined the plan stands, and the page offers **Put 0.1 XLM in**
+   alone, also after a reload; the plan is not made a second time. The page's address now ends in the plan's
    address; that link brings the page back from any browser.
 2. **Give customers the link.** Step 2 shows the subscribe link and, under it, one script tag that becomes a
-   subscribe button on your own site. Open the link with a second wallet to be your own first customer: an
-   account, money in it, and a signature under "at most the price every period". On the reference contract
-   the customer can press **Or pay from your wallet at each charge, with nothing paid in** instead of paying
-   in: two signatures name the wallet for the account and give the purse an allowance of up to a hundred
-   charges for 90 days, and each bill then takes the price from the wallet.
+   subscribe button on your own site. Open the link with a second wallet to be your own first customer: one
+   button, **Subscribe**, opens an account, pays money in and signs "at most the price every period". These
+   are three transactions, so the wallet asks three times; the page says so beside the button, ticks each
+   step with its transaction, and after a declined signature or a reload goes on from the step that is left
+   without sending an earlier one again. On the reference contract the customer can choose **Pay from your
+   wallet at each charge** before pressing, instead of paying in: then the same button takes four
+   signatures, two of which name the wallet for the account and give the purse an allowance of up to a
+   hundred charges for 90 days, and each bill takes the price from the wallet.
 3. **Bill, and take out what is earned.** A subscriber appears in step 3 by itself, marked **due now**, with
    where its price comes from: its account, or its wallet. **Bill what is due** bills every subscriber that is
    due, one transaction each, signed by your wallet, which pays only the network fee: the plan's `bill` where
@@ -182,8 +190,10 @@ With a testnet wallet (Varial, xBull or Albedo) and nothing installed, open
    would not pay, the row says so by the purse's name for it before anything is pressed, **OverBudget**,
    **Stopped** or **AllowanceTooLow**; that bill is built into no transaction and asks no signature, and the
    others are still billed. A second bill in the same period is not offered because the plan would refuse it.
-   A charge is earned second by second: **Free what is earned** releases what the time so far has earned, and
-   **Take ... out to my wallet** sends it to the wallet that made the plan. The float stays in.
+   A charge is earned second by second: **Free what is earned and take it out** releases what the time so far
+   has earned and sends it to the wallet that made the plan, two signatures from one press. Where what is
+   free already is the larger part, the button reads **Take ... out to my wallet** and takes one signature.
+   The float stays in.
 
 The same from the command line, with a key in place of the wallet (`npm run berth -- key new shop` makes and
 funds one, `npm run berth -- use <contract id from the README>` points at the reference deployment):
@@ -208,10 +218,12 @@ passes over one that cannot pay and bills it in the round after the money is the
 have earned. `bill once --fixed-plan` is one round. The merchant's page bills both kinds as well, with the
 merchant's wallet; from a server the same is the SDK's `billFixedPlan` and `billFromWallet`, or for a wallet
 `buildFixedPlanCall` and `buildPurseCall` with `purse_bill`. `node scripts/web-merchant.mjs` drives the page
-through all three steps with stand-ins for three wallets, a merchant and two customers: one customer pays
-into an account and one from the wallet, one press bills both, and in the plan's next period the second
+through all three steps with stand-ins for wallets, a merchant and three customers: one customer pays
+into an account and one from the wallet, each with one press, a stand-in declines a signature in the middle
+and the page goes on from that step after the next press and after a reload, one press bills both, one frees
+and takes out what was earned, and in the plan's next period the second
 customer's budget, then **Stop all**, then an allowance set to zero refuse the bill by name, until a new
-allowance lets it through. It takes about fifteen minutes, ten of them waiting for the second period.
+allowance lets it through. It takes about twenty minutes, ten of them waiting for the second period.
 
 ### The daily job
 
@@ -301,7 +313,7 @@ anyone can run, not a network that exists today; the xBull browser extension has
 
 ```
 cargo test          184 contract tests: 92 of Berth, including a randomised solvency invariant (a 93rd, the long run of it, is run on request), 14 of the passkey account, 38 of the plan and 40 of the purse; the last of each of those two is a property test of 64 random sequences of calls
-npm test            290 tests of the SDK, the attester, the audit, the notifier, the biller, the biller of a plan, the command line, plan links, the button's tag and the merchant's page
+npm test            300 tests of the SDK, the attester, the audit, the notifier, the biller, the biller of a plan, the command line, plan links, the button's tag, the merchant's page and the steps of a subscription
 npm run demo        the whole flow against testnet
 npm run verify      what DEPLOYMENTS.md says about the reference deployment, against the network
 npm run billing:test  billing against testnet: the race for a period, short accounts, notices; five minutes

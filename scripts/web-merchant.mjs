@@ -2,13 +2,16 @@
 // contract: the page "For merchants" makes a plan, gives its subscribe link
 // and button, two customers with wallets of their own subscribe through
 // that link, one paying into an account and one paying from the wallet
-// through the purse, and the merchant bills both with one button, frees
-// what the charges have earned and takes it out. In the next period the
+// through the purse, each with one button, and the merchant bills both with
+// one button and with one more frees what the charges have earned and takes
+// it out. A signature declined in the middle stops a flow with the reason,
+// and the next press, or a reload, goes on from the step that is left
+// without sending an earlier one again. In the next period the
 // second customer's budget, then its stop switch, then an allowance set to
 // zero refuse the bill, each by its name, and a new allowance lets it
 // through. The wallets are stand-ins for the wallet extension
 // (web-lib.mjs): the pages are driven as a visitor with a wallet drives
-// them, and each signature is made here. About fifteen minutes, ten of
+// them, and each signature is made here. About twenty minutes, ten of
 // them waiting for the plan's second period.
 import { Keypair, TransactionBuilder } from '@stellar/stellar-sdk';
 import {
@@ -67,6 +70,18 @@ try {
   );
   const admin = card.locator('[data-berth-admin]');
   await admin.waitFor({ timeout: 60_000 }).catch(() => {});
+  const below = await admin.evaluate((line) =>
+    Boolean(
+      document.querySelector('.merchant-steps').compareDocumentPosition(line) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    ),
+  );
+  const folded = (await admin.count()) ? await text(admin) : '';
+  check(
+    below && /Berth itself has an admin/.test(folded) && !/While the admin pauses Berth/.test(folded),
+    'the line on Berth’s admin stands below the three steps, one line until it is pressed',
+  );
+  await admin.locator('summary').click({ position: { x: 4, y: 8 } });
   const adminText = (await admin.count()) ? await text(admin) : '';
   check(
     /Berth itself has an admin, G[A-Z2-7]+…[A-Z2-7]+ ?, which no plan binds/.test(adminText) &&
@@ -113,7 +128,16 @@ try {
   const customer = Keypair.random();
   const walleted = Keypair.random();
   await Promise.all([merchant, customer, walleted].map((key) => fundWithFriendbot(network, key.publicKey())));
+  // A stand-in wallet signs what it is asked, and can be told to decline once: `declineAfter` is
+  // the number of signatures it has given when it says no.
+  const declining = new Map();
+  const declined = new Map();
   const signedBy = (key, list) => async (xdr, passphrase) => {
+    if (declining.get(list) === list.length) {
+      declining.delete(list);
+      declined.set(list, (declined.get(list) ?? 0) + 1);
+      return null;
+    }
     const tx = TransactionBuilder.fromXDR(xdr, passphrase);
     list.push(passphrase);
     tx.sign(key);
@@ -135,12 +159,26 @@ try {
   );
   await shop.locator('[data-merchant-price]').fill('1');
   await shop.getByLabel('Name of the plan').fill('Pro & more');
+  // What Berth keeps of a charge is read from the ledger; the float is named once it is.
+  await shop.locator('[data-merchant-asks]').filter({ hasText: '0.1 XLM' }).waitFor({ timeout: 60_000 });
+  const makeAsks = await text(shop.locator('[data-merchant-asks]'));
+  check(
+    /asks for 2 signatures, one after another/.test(makeAsks) &&
+      /The second puts 0\.1 XLM of your own into that account/.test(makeAsks) &&
+      /A Stellar transaction carries one contract call/.test(makeAsks) &&
+      /Berth keeps 0\.01 XLM of each charge.*covers 10 subscribers.*stays yours/.test(
+        await text(shop.locator('[data-merchant-float-why]')),
+      ),
+    'beside the one button: two signatures, what each does, why they are not one, and what the float is for',
+  );
+  // The wallet signs the plan and declines the float: the press stops there, with the reason.
+  declining.set(merchantSigned, 1);
   await shop.locator('[data-action="merchant-make"]').click();
   await shop.locator('[data-merchant-plan]').waitFor({ timeout: 120_000 });
   const plan = /#\/merchant\/(C[A-Z2-7]{55})/.exec(shop.url())?.[1];
   check(
     Boolean(plan),
-    `one signature makes the plan, and the page moves to its own link (${plan?.slice(0, 8)}…)`,
+    `the first signature makes the plan, and the page moves to its own link (${plan?.slice(0, 8)}…)`,
   );
   const terms = await fixedPlanTerms(network, plan);
   const berth = new Berth({ contractId: contract, network });
@@ -162,19 +200,39 @@ try {
 
   // Berth keeps 1% of a charge on this deployment: the plan needs a float before it bills anyone.
   const float = shop.locator('[data-action="merchant-float"]');
-  await float.waitFor({ timeout: 30_000 });
+  await float.waitFor({ timeout: 60_000 });
+  const stoppedAt = await text(shop.locator('[data-merchant-note]'));
+  check(
+    declined.get(merchantSigned) === 1 &&
+      merchantSigned.length === 1 &&
+      /The plan is made, and its float is not in yet: You declined the request/.test(stoppedAt) &&
+      /the plan is not made a second time/.test(stoppedAt) &&
+      (await berth.balance(terms.account, token)) === 0n,
+    `the declined second signature stops the press with the reason; the plan stands and nothing was paid in: ${stoppedAt.slice(0, 70)}`,
+  );
+  check(
+    /The plan is made\./.test(await text(shop.locator('[data-merchant-made]'))) &&
+      (await shop.locator('[data-merchant-made] a[href*="/tx/"]').count()) === 1 &&
+      /The float is not in yet/.test(await text(shop.locator('[data-merchant-made]'))),
+    'the list shows the plan as made, with its transaction, and the float as not in yet',
+  );
+  // A reload offers the same one step: the ledger says what is left.
+  await shop.reload();
+  await connectWallet(shop);
+  await float.waitFor({ timeout: 120_000 });
   check(
     /Put 0\.1 XLM in/.test(await text(float)) &&
       /Berth keeps 0\.01 XLM of each charge.*covers 10 subscribers.*stays yours/.test(
         await text(shop.locator('[data-merchant-float]')),
-      ),
-    'the page asks for the float the plan bills on, and says why and how much',
+      ) &&
+      (await shop.locator('[data-action="merchant-make"]').count()) === 0,
+    'after a reload the page offers the float alone, says why and how much, and offers to make no second plan',
   );
   await float.click();
   await float.waitFor({ state: 'detached', timeout: 120_000 });
   check(
-    (await berth.balance(terms.account, token)) === toUnits('0.1'),
-    'a second signature puts 0.1 XLM of the merchant’s own into the plan’s account',
+    (await berth.balance(terms.account, token)) === toUnits('0.1') && merchantSigned.length === 2,
+    'one more signature puts 0.1 XLM of the merchant’s own into the plan’s account: two signatures in all',
   );
   check(
     (await shop.locator('[data-merchant-step="1"] .merchant-n-done').count()) === 1,
@@ -226,26 +284,42 @@ try {
   const notice = sub.locator('[data-plan-notice]');
   const who = sub.locator('[data-berth-admin]');
   await who.waitFor({ timeout: 60_000 }).catch(() => {});
+  await who.locator('summary').click({ position: { x: 4, y: 8 } });
   check(
     /A higher price applies only .+ after it is announced/.test(await text(notice)) &&
       (await who.getAttribute('data-guardian')) === 'set' &&
-      /Berth itself has an admin/.test(await text(who)),
+      /Berth itself has an admin/.test(await text(who)) &&
+      /A guardian key \([0-9a-f]{16}…\) is set on this deployment/.test(await text(who)),
     'it shows the notice written in the plan, and who Berth’s admin is and that a guardian key is set',
   );
   await connectWallet(sub);
-  await sub.locator('[data-action="sub-open"]').click();
   await sub.getByLabel(/Amount to put in/).waitFor({ timeout: 120_000 });
+  check(
+    (await sub.locator('[data-action="sub-from-account"]').isChecked()) &&
+      (await sub.locator('[data-sub-from="account"]').count()) === 1,
+    'of the two ways to pay, paying in ahead is the one chosen to begin with',
+  );
   await sub.getByLabel(/Amount to put in/).fill('3');
-  await sub.locator('[data-action="sub-deposit"]').click();
-  await sub.getByText('3 XLM is in your account.').waitFor({ timeout: 120_000 });
-  await sub.locator('[data-action="sub-agree"]').click();
-  await sub.locator('[data-subscribed]').waitFor({ timeout: 120_000 });
+  check(
+    /Varial asks for 3 signatures, one after another: open your account, pay in 3 XLM, sign the limit\..*one contract call/.test(
+      await text(sub.locator('[data-sub-asks]')),
+    ) && (await sub.locator('.sub-steps button').count()) === 0,
+    'one button, and beside it: three signatures, for what, and why they are not one',
+  );
+  await sub.locator('[data-action="sub-go"]').click();
+  await sub.locator('[data-subscribed]').waitFor({ timeout: 180_000 });
+  check(
+    (await sub.locator('[data-sub-step][data-state="done"]').count()) === 3 &&
+      (await sub.locator('[data-sub-tx]').count()) === 3 &&
+      (declined.get(customerSigned) ?? 0) === 0,
+    'one press went through all three steps: each is ticked and has its transaction',
+  );
   const [, payer, number] = /Subscription (\d+)\/(\d+) is on the ledger/.exec(
     await text(sub.locator('.sub-done')),
   );
   check(
     customerSigned.length === 3,
-    `the customer subscribed with three signatures of their own wallet: ${payer}/${number}`,
+    `the customer subscribed with one press and three signatures of their own wallet: ${payer}/${number}`,
   );
 
   // ---- a second customer subscribes through the same link and pays from the wallet ----
@@ -260,26 +334,79 @@ try {
   await sub2.goto(link);
   await sub2.locator('[data-bound-by-plan]').waitFor({ timeout: 60_000 });
   await connectWallet(sub2);
-  await sub2.locator('[data-action="sub-open"]').click();
   const choose = sub2.locator('[data-action="sub-from-wallet"]');
   await choose.waitFor({ timeout: 120_000 });
   check(
-    /Or pay from your wallet at each charge, with nothing paid in/.test(await text(choose)),
-    'with an account open, the subscribe page offers to pay from the wallet at each charge',
+    /Pay in ahead.*Pay from your wallet at each charge.*Nothing is paid in/.test(
+      await text(sub2.locator('[data-sub-way]')),
+    ),
+    'before anything is pressed, the subscribe page offers to pay from the wallet at each charge',
   );
-  await choose.click();
+  await choose.check();
   const fromWalletStep = sub2.locator('[data-sub-from="wallet"]');
+  const go2 = sub2.locator('[data-action="sub-go"]');
+  const asks2 = sub2.locator('[data-sub-asks]');
+  const state2 = (key) => sub2.locator(`[data-sub-step="${key}"]`).getAttribute('data-state');
   check(
     /Nothing is paid in ahead.*never above the limit you sign/.test(await text(fromWalletStep)) &&
       /an allowance on the token of 100 XLM, 100 charges, good for 90 days/.test(await text(fromWalletStep)),
     'it says what that means: nothing paid in, the limit holds, and an allowance of 100 charges for 90 days',
   );
-  await sub2.locator('[data-action="sub-enroll"]').click();
-  await sub2.locator('[data-action="sub-allow"]').waitFor({ timeout: 120_000 });
-  await sub2.locator('[data-action="sub-allow"]').click();
-  await sub2.locator('[data-action="sub-agree"]').waitFor({ timeout: 120_000 });
-  await sub2.locator('[data-action="sub-agree"]').click();
-  await sub2.locator('[data-subscribed]').waitFor({ timeout: 120_000 });
+  check(
+    /asks for 4 signatures, one after another: open your account, name your wallet for the account, allow the purse up to 100 XLM, sign the limit\./.test(
+      await text(asks2),
+    ),
+    'beside the one button: four signatures, and what each is for',
+  );
+  // The wallet signs twice and declines the third request, the allowance.
+  declining.set(walletedSigned, 2);
+  await go2.click();
+  const stopped2 = sub2.locator('[data-sub-stopped="allow"]');
+  await stopped2.waitFor({ timeout: 180_000 });
+  check(
+    /You declined the request in Varial, so nothing was signed or sent/.test(await text(stopped2)) &&
+      walletedSigned.length === 2 &&
+      declined.get(walletedSigned) === 1 &&
+      (await state2('open')) === 'done' &&
+      (await state2('enroll')) === 'done' &&
+      (await state2('allow')) === 'waiting' &&
+      (await sub2.locator('[data-sub-tx]').count()) === 2,
+    'a signature declined in the middle stops the press at that step with the reason; the two steps before it are ticked, with their transactions',
+  );
+  check(
+    /^Continue/.test(await text(go2)) &&
+      /asks for 2 signatures, one after another: allow the purse up to 100 XLM, sign the limit\..*What is done already is not sent again/.test(
+        await text(asks2),
+      ),
+    'the one button now reads “Continue” and names the two signatures that are left',
+  );
+  // A reload in the middle: the ledger says what is done, and the page goes on from there.
+  await sub2.reload();
+  await connectWallet(sub2);
+  await go2.waitFor({ timeout: 120_000 });
+  check(
+    (await sub2.locator('[data-action="sub-from-wallet"]').isChecked()) &&
+      (await state2('open')) === 'done' &&
+      (await state2('enroll')) === 'done' &&
+      (await state2('allow')) === 'waiting' &&
+      /asks for 2 signatures, one after another: allow the purse up to 100 XLM, sign the limit\./.test(
+        await text(asks2),
+      ),
+    'after a reload the page finds the account and the named wallet on the ledger and offers the two steps that are left',
+  );
+  // This time the allowance is signed and the last request, the limit, is declined.
+  declining.set(walletedSigned, 3);
+  await go2.click();
+  await sub2.locator('[data-sub-stopped="agree"]').waitFor({ timeout: 180_000 });
+  check(
+    walletedSigned.length === 3 &&
+      (await state2('allow')) === 'done' &&
+      /^Continue/.test(await text(go2)) &&
+      /asks for 1 signature: sign the limit\./.test(await text(asks2)),
+    'declined at the last step, the page keeps the allowance as done and offers the one signature that is left',
+  );
+  await go2.click();
+  await sub2.locator('[data-subscribed]').waitFor({ timeout: 180_000 });
   const [, payer2, number2] = /Subscription (\d+)\/(\d+) is on the ledger/.exec(
     await text(sub2.locator('.sub-done')),
   );
@@ -288,7 +415,7 @@ try {
       /The merchant’s next bill takes this period’s 1 XLM from your wallet/.test(
         await text(sub2.locator('.sub-done')),
       ),
-    `the second customer subscribed with four signatures and paid nothing in: ${payer2}/${number2}`,
+    `“Continue” finished it: four signatures in all, none given twice, and nothing paid in: ${payer2}/${number2}`,
   );
   check(
     (await berth.balance(BigInt(payer2), token)) === 0n &&
@@ -372,24 +499,32 @@ try {
   await shot(shop, 'merchant-billed');
 
   // A charge is earned second by second; after a while a part of it can be freed and taken out.
-  const release = shop.locator('[data-action="merchant-release"]');
-  await release.waitFor({ timeout: 60_000 });
+  const payout = shop.locator('[data-action="merchant-payout"]');
+  await shop.locator('[data-action="merchant-payout"][data-frees-first="yes"]').waitFor({ timeout: 90_000 });
   await new Promise((resolve) => setTimeout(resolve, 70_000));
   check(
     /has been earned by time/.test(await text(shop.locator('[data-merchant-income]'))),
     'the page counts what the charge has earned so far',
   );
-  await release.click();
-  await shop.getByText('What the charges have earned so far is freed.').waitFor({ timeout: 120_000 });
-  const payout = shop.locator('[data-action="merchant-payout"]');
-  const offered = /Take ([\d.]+) XLM out to my wallet/.exec(await text(payout))?.[1];
   check(
-    offered !== undefined && Number(offered) > 0.05 && Number(offered) < 1,
-    `one signature frees what was earned; ${offered} XLM can be taken out, the float stays in`,
+    (await text(payout)) === 'Free what is earned and take it out' &&
+      (await shop.locator('[data-action="merchant-release"]').count()) === 0 &&
+      /asks for 2 signatures, one after another: one frees what the charges have earned, one sends everything above the float to your wallet.*one contract call/.test(
+        await text(shop.locator('[data-merchant-take-asks]')),
+      ),
+    'one button frees what is earned and takes it out, and says beside it that the wallet is asked twice and why',
   );
   const before = await tokenBalance(network, token, merchant.publicKey());
   await payout.click();
-  await shop.getByText(/XLM left the contract for/).waitFor({ timeout: 120_000 });
+  await shop.getByText(/XLM left the contract for/).waitFor({ timeout: 180_000 });
+  const offered = /([\d.]+) XLM left the contract for/.exec(await text(said))?.[1];
+  check(
+    offered !== undefined &&
+      Number(offered) > 0.05 &&
+      Number(offered) < 1 &&
+      (await shop.locator('[data-merchant-taking] a[href*="/tx/"]').count()) === 2,
+    `one press freed what was earned and took ${offered} XLM out, each step with its transaction; the float stays in`,
+  );
   let after = await tokenBalance(network, token, merchant.publicKey());
   for (let tries = 0; tries < 6 && after <= before - toUnits('0.5'); tries += 1) {
     await new Promise((resolve) => setTimeout(resolve, 1500));
@@ -558,6 +693,52 @@ try {
   check(
     await page.locator('[data-action="merchant-payout"]').isDisabled(),
     'opened with no wallet, the plan’s page shows its subscribers and lets nothing be taken out',
+  );
+
+  // ---- one press, nothing declined: a second plan, and a subscriber who pays from the wallet ----
+  const shop2 = await shopContext.newPage();
+  shop2.on('pageerror', (error) => errors.push(String(error)));
+  await shop2.goto(`${url}#/merchant`);
+  await connectWallet(shop2);
+  await shop2.locator('[data-merchant-price]').fill('2');
+  const signedSoFar = merchantSigned.length;
+  await shop2.locator('[data-action="merchant-make"]').click();
+  await shop2.locator('[data-merchant-step="1"] .merchant-n-done').waitFor({ timeout: 240_000 });
+  const plan2 = /#\/merchant\/(C[A-Z2-7]{55})/.exec(shop2.url())?.[1];
+  const terms2 = await fixedPlanTerms(network, plan2);
+  check(
+    merchantSigned.length === signedSoFar + 2 &&
+      (await berth.balance(terms2.account, token)) === toUnits('0.2') &&
+      (await shop2.locator('[data-merchant-made] a[href*="/tx/"]').count()) === 2 &&
+      (await shop2.locator('[data-action="merchant-float"]').count()) === 0,
+    'one press of “Make the plan” makes a second plan and puts its float in: two signatures, each step with its transaction, and no second button',
+  );
+  const link2 = await shop2.locator('[data-merchant-link]').getAttribute('href');
+  const third = Keypair.random();
+  await fundWithFriendbot(network, third.publicKey());
+  const thirdSigned = [];
+  const thirdContext = await walletContext(browser, {
+    address: third.publicKey(),
+    passphrase: network.networkPassphrase,
+    sign: signedBy(third, thirdSigned),
+  });
+  const sub3 = await thirdContext.newPage();
+  sub3.on('pageerror', (error) => errors.push(String(error)));
+  await sub3.goto(link2);
+  await sub3.locator('[data-bound-by-plan]').waitFor({ timeout: 60_000 });
+  await connectWallet(sub3);
+  await sub3.locator('[data-action="sub-from-wallet"]').check({ timeout: 120_000 });
+  await sub3.locator('[data-action="sub-go"]').click();
+  await sub3.locator('[data-subscribed]').waitFor({ timeout: 240_000 });
+  const payer3 = /Subscription (\d+)\/\d+ is on the ledger/.exec(await text(sub3.locator('.sub-done')))[1];
+  check(
+    thirdSigned.length === 4 &&
+      (await sub3.locator('[data-sub-step][data-state="done"]').count()) === 4 &&
+      (await sub3.locator('[data-sub-tx]').count()) === 4 &&
+      (await berth.balance(BigInt(payer3), token)) === 0n &&
+      (await purseWalletOf(network, purse, BigInt(payer3))) === third.publicKey() &&
+      (await purseAllowance(network, { token, wallet: third.publicKey(), purse })) === toUnits('200'),
+    'one press subscribes a third customer who pays from the wallet: four signatures, four ticked steps, nothing paid in, and the purse named and allowed on the ledger',
   );
   check(errors.length === 0, `no errors on the page${errors.length ? `: ${errors[0]}` : ''}`);
   await finish();

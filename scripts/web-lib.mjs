@@ -116,8 +116,9 @@ export async function openTry(page, id) {
  * A browser context in which a stand-in answers what the page asks a wallet
  * extension, the way the extension would: it shares `address`, names the
  * network by `passphrase`, and has each transaction signed by `sign`, which
- * runs in the script. The pages cannot tell it from the extension, so they
- * are driven exactly as a visitor with a wallet drives them.
+ * runs in the script. When `sign` gives null the stand-in answers as the
+ * extension does when its owner declines. The pages cannot tell it from the
+ * extension, so they are driven exactly as a visitor with a wallet drives them.
  */
 export async function walletContext(browser, { address, passphrase, sign, viewport }) {
   const context = await browser.newContext({ viewport: viewport ?? { width: 1280, height: 900 } });
@@ -141,13 +142,15 @@ export async function walletContext(browser, { address, passphrase, sign, viewpo
               networkPassphrase: wallet.passphrase,
             },
           }),
-          SUBMIT_TRANSACTION: async () => ({
-            signedTransaction: await window.walletSigns(
+          SUBMIT_TRANSACTION: async () => {
+            const signedTransaction = await window.walletSigns(
               asked.transactionXdr,
               asked.networkPassphrase ?? wallet.passphrase,
-            ),
-            signerAddress: wallet.address,
-          }),
+            );
+            return signedTransaction === null
+              ? { apiError: { code: -4, message: 'The user rejected this request.' } }
+              : { signedTransaction, signerAddress: wallet.address };
+          },
         };
         const answer = await answers[asked.type]?.();
         if (!answer) return;

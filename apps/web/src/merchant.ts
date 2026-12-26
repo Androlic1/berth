@@ -228,6 +228,17 @@ export function feeOn(price: bigint, feeBps: number): bigint {
   return (price * BigInt(feeBps) + 9999n) / 10000n;
 }
 
+/**
+ * Whether taking income out should free what is earned first. Freeing is a
+ * transaction of its own. It is worth its signature when it frees more than
+ * can be taken out without it, and when something is above the float once
+ * it is freed; right after a freeing, what the next seconds earn is not.
+ */
+export function freesFirst(now: { earned: bigint; free: bigint; float: bigint }): boolean {
+  const payable = now.free > now.float ? now.free - now.float : 0n;
+  return now.earned > payable && now.free + now.earned > now.float;
+}
+
 export type SubscriberState = 'ended' | 'paused' | 'paid' | 'short' | 'refused' | 'due';
 
 /**

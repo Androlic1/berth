@@ -1,6 +1,6 @@
 // Drives a subscribe link and the payer's own page on testnet, signing with
 // the sandbox's customer key in place of a wallet: the plan as the customer
-// sees it, the three steps, a double click, the merchant's biller, taking
+// sees it, one press that does the steps that are left, a double click, the merchant's biller, taking
 // money out, ending the subscription, links that do not work and a phone
 // screen. Setup is in web-lib.mjs. About six minutes.
 import { TESTNET, depositAddress, invoiceId, nativeToken } from '@berth/sdk';
@@ -46,45 +46,59 @@ try {
     /Account 2 is yours/.test(steps0) && /The account holds 0 XLM/.test(steps0),
     `the customer’s account is found: ${steps0.slice(0, 60)}`,
   );
+  const go = sub.locator('[data-action="sub-go"]');
+  const asks = sub.locator('[data-sub-asks]');
+  const stepState = (key) => sub.locator(`[data-sub-step="${key}"]`).getAttribute('data-state');
   check(
-    (await sub.locator('[data-action="sub-agree"]').count()) === 0,
-    'no subscribe button before there is money',
+    (await go.count()) === 1 &&
+      /^Subscribe/.test(await text(go)) &&
+      (await sub.locator('.sub-steps button').count()) === 0,
+    'there is one button, “Subscribe”, and none per step',
+  );
+  // Nothing typed pays in what is missing, here one period's price.
+  check(
+    /It takes 2 signatures, one after another: pay in 3 XLM, sign the limit\./.test(await text(asks)) &&
+      /A Stellar transaction carries one contract call/.test(await text(asks)),
+    `beside the button: how many signatures, for what, and why they are not one: ${(await text(asks)).slice(0, 70)}`,
+  );
+  check(
+    (await stepState('open')) === 'done' &&
+      (await stepState('deposit')) === 'waiting' &&
+      (await stepState('agree')) === 'waiting',
+    'the list shows the account as done and the two steps that are left',
   );
   await shot(sub, 'subscribe-steps');
-
-  // Money in: nothing typed puts in what is missing, here one period's price.
+  await sub.getByLabel(/Amount to put in/).fill('1');
   check(
-    /Put 3 XLM in the account/.test(await text(sub.locator('[data-action="sub-deposit"]'))),
-    'the button offers one period’s price',
+    (await go.isDisabled()) && /One period needs 3 XLM in the account/.test(await text(asks)),
+    'an amount below one period’s price cannot be started',
   );
   await sub.getByLabel(/Amount to put in/).fill('7');
-  await sub.locator('[data-action="sub-deposit"]').click();
-  await sub.getByText('7 XLM is in your account.').waitFor({ timeout: 90_000 });
-  check(
-    /The account holds 7 XLM/.test(await text(sub.locator('.sub-steps'))),
-    'the deposit shows in the account',
-  );
+  check(/pay in 7 XLM, sign the limit/.test(await text(asks)), 'a larger amount typed is what is paid in');
 
-  // The signature.
-  await sub.locator('[data-action="sub-agree"]').dblclick();
-  await sub.locator('[data-subscribed]').waitFor({ timeout: 90_000 });
+  // One press, clicked twice: the deposit and the signature, each once.
+  await go.dblclick();
+  await sub.locator('[data-subscribed]').waitFor({ timeout: 120_000 });
+  check(
+    /The account holds 7 XLM/.test(await text(sub.locator('.sub-steps'))) &&
+      (await sub.locator('[data-sub-tx]').count()) === 2 &&
+      (await sub.locator('[data-sub-step][data-state="done"]').count()) === 3,
+    'one press paid 7 XLM in and signed the limit: every step is ticked, the two made here with their transactions',
+  );
   const done = await text(sub.locator('.sub-done'));
   check(
     /Subscription 2\/1 is on the ledger/.test(done) &&
       /charges this period’s 3 XLM at its next run/.test(done),
     `subscribed: ${done.slice(0, 110)}`,
   );
-  check((await sub.locator('[data-action="sub-agree"]').count()) === 0, 'the subscribe button is gone');
+  check((await go.count()) === 0, 'the subscribe button is gone');
   await shot(sub, 'subscribe-done');
 
   // A second visit finds the subscription instead of offering another.
   await sub.reload();
   await sub.locator('[data-action="use-sandbox"]').click();
   await sub.locator('[data-subscribed]').waitFor({ timeout: 60_000 });
-  check(
-    (await sub.locator('[data-action="sub-agree"]').count()) === 0,
-    'opened again, the page shows the subscription and offers no second one',
-  );
+  check((await go.count()) === 0, 'opened again, the page shows the subscription and offers no second one');
 
   // The merchant's biller charges it, and the customer's page says so.
   await page.bringToFront();
@@ -131,6 +145,10 @@ try {
   await sub.locator('[data-action="use-sandbox"]').click();
   await sub.locator('[data-action="account-withdraw"]').waitFor({ timeout: 30_000 });
   await shot(sub, 'account');
+  check(
+    /^Take out 4 XLM/.test(await text(sub.locator('[data-action="account-withdraw"]'))),
+    'with nothing typed, one press takes out everything the account holds',
+  );
 
   // Take money out.
   await sub.getByLabel('Amount to take out').fill('9');
@@ -172,8 +190,11 @@ try {
   // The subscribe page for the same plan now offers a new subscription again.
   await sub.goto(`${url}${link}`);
   await sub.locator('[data-action="use-sandbox"]').click();
-  await sub.locator('[data-action="sub-agree"]').waitFor({ timeout: 60_000 });
-  check(true, 'after the end the plan can be subscribed to anew');
+  await go.waitFor({ timeout: 60_000 });
+  check(
+    /It takes 1 signature: sign the limit\./.test(await text(asks)),
+    'after the end the plan can be subscribed to anew, with one signature: the account holds the price',
+  );
 
   // A wallet that owns nothing here cannot change the account.
   // (The page is about account 1, the merchant's; the customer key does not own it.)

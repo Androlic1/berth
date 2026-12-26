@@ -1980,6 +1980,49 @@ button.link {
 .sub-amount {
   width: 130px;
 }
+.sub-way {
+  display: grid;
+  gap: 8px;
+  margin-top: 14px;
+}
+.sub-way label {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+.sub-way input {
+  margin-top: 4px;
+}
+.sub-way small {
+  display: block;
+  color: var(--ink-2);
+}
+.sub-go {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  margin-top: 16px;
+}
+.sub-go .hint {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.sub-stopped {
+  display: block;
+  margin-top: 8px;
+}
+.flow-steps {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+  font-size: 14px;
+  line-height: 1.5;
+}
 .sub-done {
   margin-top: 16px;
   padding-top: 14px;

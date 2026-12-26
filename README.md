@@ -103,7 +103,7 @@ On the testnet deployment the author runs both attesters and holds the admin key
 ```
 npm install
 npm run judge     # two minutes, reads only: checks the listed deployments against testnet and mainnet
-npm test          # two minutes: 290 tests of the SDK and the services
+npm test          # two minutes: 300 tests of the SDK and the services
 cargo test        # nine minutes on a first build: 184 contract tests, two of them property tests
 npm run web       # the site on http://localhost:5173, the same as the live one
 ```
@@ -167,8 +167,10 @@ else below is secondary to that.
 
 The merchant's path, which works today on testnet with Varial, xBull or Albedo:
 
-1. **Make the plan.** On [For merchants](https://androlic1.github.io/berth/#/merchant) the merchant's wallet
-   signs one transaction that creates the plan contract, and a second that puts in a small float. From the
+1. **Make the plan.** On [For merchants](https://androlic1.github.io/berth/#/merchant) one press of **Make
+   the plan** asks the merchant's wallet for two signatures, one after the other: a transaction that creates
+   the plan contract, and one that puts in a small float. A Stellar transaction carries one contract call, so
+   they cannot be one. From the
    command line: `berth fixed-plan create --price 5 --every 30d`.
 2. **Give customers the link.** The page and the command print a subscribe link and one script tag that becomes
    a subscribe button. The customer opens it, connects a wallet and signs "at most 5 USDC every 30 days"; the
@@ -258,7 +260,7 @@ cargo test            184 contract tests: 92 of Berth with a randomised solvency
                       account, 38 of the plan, 40 of the purse. The plan and the purse each have a property
                       test: random sequences of calls with the rules checked after every call, 64 sequences
                       here, and 1,500 each passed with BERTH_CASES=1500 (docs/THREATS.md lists the rules)
-npm test              290 tests of the SDK, the attester, the audit, the notifier, the two billers and the command line
+npm test              300 tests of the SDK, the attester, the audit, the notifier, the two billers and the command line
 npm run judge         every listed deployment and transaction, against testnet and mainnet
 npm run billing:test  billing against testnet: six billers racing for a period, short accounts, notices
 npm run load          a load test against testnet: nothing lost or doubled when many pay and collect at once

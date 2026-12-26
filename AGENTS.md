@@ -157,8 +157,8 @@ builds the site, then runs twelve scripts, each of which can be run alone once t
 
 - `scripts/web-walkthrough.mjs`: the sandbox through the whole flow, in XLM and in its test USDC
 - `scripts/web-shop.mjs`: the demo shop, from order to download, receipt and audit
-- `scripts/web-subscribe.mjs`: a subscribe link and the customer's account page, with the sandbox's customer key
-  signing in place of a wallet
+- `scripts/web-subscribe.mjs`: a subscribe link, whose one button does the steps that are left, and the
+  customer's account page, with the sandbox's customer key signing in place of a wallet
 - `scripts/web-billing.mjs`: a biller left running in the page across a period and a reload
 - `scripts/web-guardian.mjs`: the guardian key in the sandbox: a takeover refused, an upgrade with both
   signatures, a recovery through its delay
@@ -178,11 +178,12 @@ builds the site, then runs twelve scripts, each of which can be run alone once t
 - `scripts/web-plan-wallet.mjs`: a plan on the sandbox's contract, subscribed to through its link and paused,
   resumed and undone from the account page with the sandbox's customer key
 - `scripts/web-merchant.mjs`: the page for merchants (`#/merchant`) on the reference contract, with stand-ins
-  for three wallets: a plan made by the merchant's wallet, its float, the subscribe link and the button's tag, a
-  customer who subscribes through the link and pays into an account, a second who pays from the wallet through
-  the purse, one press that bills both, what the charges earned freed and taken out, and in the next period
-  the second customer's budget, stop switch and an allowance at zero each refusing the bill by name; about
-  fifteen minutes
+  for wallets: a plan and its float made by one press of the merchant's wallet, the subscribe link and the
+  button's tag, a customer who subscribes through the link with one press and pays into an account, a second
+  who pays from the wallet through the purse, a signature declined in the middle and a reload in the middle
+  after which the page goes on from the step that is left, one press that bills both, one that frees what the
+  charges earned and takes it out, and in the next period the second customer's budget, stop switch and an
+  allowance at zero each refusing the bill by name; about twenty minutes
 - `scripts/web-mainnet.mjs`: the mainnet page (`#/mainnet`): that it asks no wallet for anything while no plan is
   recorded there, and its five steps rehearsed against testnet with a stand-in for the wallet
 
@@ -198,7 +199,7 @@ example http://localhost:5173/#/audit/ followed by the contract id from the READ
 ## Tests
 
 ```
-npm test             # SDK, attester, audit, biller, command line, plan links, button tag, the merchant's page: 290 tests, no network
+npm test             # SDK, attester, audit, biller, command line, plan links, button tag, the merchant's page, the steps of a subscription: 300 tests, no network
 cargo test           # contracts: 184 tests, about three minutes once built (two property tests take most of it)
 ```
 

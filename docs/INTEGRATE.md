@@ -31,8 +31,9 @@ button ever needs to know about you. To try this against a contract of your own,
 ```
 
 The tag becomes a button, "Subscribe · 5 XLM every 30 days". It is a link to the subscribe page of the Berth
-site: there the customer connects a wallet (Varial, xBull or Albedo), puts money in an account of their own in
-the contract and signs one thing, "at most 5 XLM every 30 days to this merchant". The button holds no key,
+site: there the customer connects a wallet (Varial, xBull or Albedo) and presses one button, which puts money in
+an account of their own in the contract and signs one thing, "at most 5 XLM every 30 days to this merchant".
+The wallet asks once for each transaction, up to three. The button holds no key,
 sets no cookie and makes no request from your page. `button-demo.html` on the Berth site shows a page that
 carries one.
 

@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Berth,
   FixedPlanError,
   PurseError,
   WrongSignerError,
   depositAddress,
   fromUnits,
-  toUnits,
   type FixedPlanMaking,
   type WalletCall,
 } from '@berth/sdk';
@@ -14,6 +14,7 @@ import { DAILY_PLAN } from '../daily-plan';
 import {
   earnedNotFreed,
   feeOn,
+  freesFirst,
   paidFrom,
   readPlan,
   refusalText,
@@ -25,6 +26,7 @@ import { TESTNET_PLACE } from '../places';
 import { recordText } from '../record';
 import { REFERENCE_CONTRACT } from '../reference';
 import { XLM } from '../sandbox';
+import { signatures } from '../flow';
 import { SignerClock, SignerPick, SignerSending, type Signer } from '../signer';
 import {
   Chip,
@@ -126,6 +128,22 @@ export function Merchant({ plan }: { plan?: string }) {
   const [token, setToken] = useState(XLM);
   const [every, setEvery] = useState(600);
   const [opening, setOpening] = useState('');
+  // What one press of “Make the plan” has sent so far, by the plan it made.
+  const [making, setMaking] = useState<{ plan?: string; made?: string; float?: string } | null>(null);
+  // What one press of “Free what is earned and take it out” has sent so far.
+  const [taking, setTaking] = useState<{ freed?: string; paid?: string } | null>(null);
+  // What Berth keeps of a charge on this deployment, read before a plan exists to say what its float will be.
+  const [feeBps, setFeeBps] = useState<number>();
+  useEffect(() => {
+    let live = true;
+    new Berth({ contractId: REFERENCE_CONTRACT, network: TESTNET_PLACE.network }).config().then(
+      (config) => live && setFeeBps(Number(config.fee_bps)),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
   useTokenNames([XLM, TEST_USDC]);
 
   const valid = plan === undefined || /^C[A-Z2-7]{55}$/.test(plan);
@@ -135,6 +153,7 @@ export function Merchant({ plan }: { plan?: string }) {
     setState(undefined);
     setProblem(null);
     setResults([]);
+    setTaking(null);
     if (!plan || !valid) return;
     let live = true;
     const look = () =>
@@ -209,11 +228,20 @@ export function Merchant({ plan }: { plan?: string }) {
   const call = (what: WalletCall) => (answered: () => void) => signer!.send(what, undefined, answered);
 
   const typed = parseAmount(price);
+  // The float a new plan needs before it bills anyone, as far as the page can tell before the plan exists.
+  const floatFor =
+    feeBps !== undefined && typed !== undefined && typed > 0n ? feeOn(typed, feeBps) * FLOAT_FOR : undefined;
+  /**
+   * One press: makes the plan, then puts its float in. Two transactions, so
+   * the wallet is asked twice. If the second is declined or fails the plan
+   * stands, and the page offers the float alone, as it does after a reload.
+   */
   const make = async () => {
     if (busy !== null || !signer?.makePlan || typed === undefined || typed <= 0n) return;
     setBusy('make');
     setSigned(false);
     setNote(null);
+    setMaking({});
     const terms: Omit<FixedPlanMaking, 'berth' | 'merchant'> = {
       token,
       price: typed,
@@ -222,17 +250,71 @@ export function Merchant({ plan }: { plan?: string }) {
       noticeSeconds: Math.max(every, 604_800),
     };
     try {
-      const made = await signer.makePlan(terms, () => setSigned(true));
+      let made: { plan: string; hash: string };
+      try {
+        made = await signer.makePlan(terms, () => setSigned(true));
+      } catch (error) {
+        setMaking(null);
+        setNote({ ok: false, text: explain(error) });
+        return;
+      }
       remember(made.plan);
-      setNote({
-        ok: true,
-        text: `The plan is made. Its address is ${made.plan}; keep this page’s link to come back to it.`,
-        hash: made.hash,
-      });
+      setMaking({ plan: made.plan, made: made.hash });
       const label = name.trim();
       location.hash = `/merchant/${made.plan}${label ? `?name=${encodeURIComponent(label)}` : ''}`;
-    } catch (error) {
-      setNote({ ok: false, text: explain(error) });
+      const kept = `The plan is made. Its address is ${made.plan}; keep this page’s link to come back to it.`;
+      // The server may answer from a ledger before the one that made the plan.
+      let read: PlanState | undefined;
+      for (let tries = 0; tries < 8 && !read; tries += 1) {
+        read = await readPlan(TESTNET_PLACE, made.plan).catch(() => undefined);
+        if (!read) await pause(1500);
+      }
+      if (!read) {
+        setNote({
+          ok: true,
+          text: `${kept} The page could not read it from the ledger just now, so its float is not in yet; the page offers it as soon as it has read the plan.`,
+          hash: made.hash,
+        });
+        return;
+      }
+      setState(read);
+      setProblem(null);
+      const fee = feeOn(read.terms.price, read.feeBps);
+      if (fee === 0n || read.balance - read.held >= fee) {
+        setNote({ ok: true, text: kept, hash: made.hash });
+        return;
+      }
+      setBusy('make-float');
+      setSigned(false);
+      let hash: string;
+      try {
+        hash = await signer.send(
+          { call: 'deposit', to: read.terms.account, token: read.terms.token, amount: fee * FLOAT_FOR },
+          undefined,
+          () => setSigned(true),
+        );
+      } catch (error) {
+        setNote({
+          ok: false,
+          text: `The plan is made, and its float is not in yet: ${explain(error)} The button in step 1 puts it in; the plan is not made a second time.`,
+        });
+        return;
+      }
+      setMaking({ plan: made.plan, made: made.hash, float: hash });
+      try {
+        let after = await readPlan(TESTNET_PLACE, made.plan);
+        for (let tries = 0; tries < 8 && after.balance - after.held < fee; tries += 1) {
+          await pause(1500);
+          after = await readPlan(TESTNET_PLACE, made.plan);
+        }
+        setState(after);
+      } catch {
+        // The page reads again by itself.
+      }
+      setNote({
+        ok: true,
+        text: `The plan is made and holds its float, so it can bill. Its address is ${made.plan}; keep this page’s link to come back to it.`,
+      });
     } finally {
       setBusy(null);
       setSigned(false);
@@ -376,13 +458,108 @@ export function Merchant({ plan }: { plan?: string }) {
       (read) => read.held < state!.held,
     );
   const isMerchant = signer !== null && terms !== undefined && signer.address === terms.merchant;
-  const payOut = () =>
-    act(
+  // Where most of what the merchant could take is still to be freed, one press frees it and takes it out.
+  const freeFirst = isMerchant && state !== undefined && freesFirst({ earned, free: state.free, float });
+  /**
+   * One press: frees what the charges have earned, then sends everything
+   * above the float to the merchant's wallet. Two transactions, so the
+   * wallet is asked twice. If the second is declined or fails, what was
+   * freed stays free and the page offers to take it out alone.
+   */
+  const freeAndPayOut = async () => {
+    if (busy !== null || !plan || !signer || !state || !terms) return;
+    setBusy('release');
+    setSigned(false);
+    setNote(null);
+    setTaking({});
+    const wrong = (error: unknown) =>
+      error instanceof WrongSignerError
+        ? `This needs the signature of ${error.needed.map((who) => short(who)).join(' and ')}, not of the connected address. Nothing was sent.`
+        : explain(error);
+    try {
+      let freed: string;
+      try {
+        freed = await signer.send(
+          {
+            call: 'plan_release',
+            plan,
+            subscriptions: freeing.map((one) => ({ payer: one.account, number: one.number })),
+          },
+          undefined,
+          () => setSigned(true),
+        );
+      } catch (error) {
+        setTaking(null);
+        setNote({ ok: false, text: wrong(error) });
+        return;
+      }
+      setTaking({ freed });
+      let read: PlanState;
+      try {
+        // The server may answer from a ledger before the one that took the call.
+        read = await readPlan(TESTNET_PLACE, plan);
+        for (let tries = 0; tries < 8 && read.held >= state.held; tries += 1) {
+          await pause(1500);
+          read = await readPlan(TESTNET_PLACE, plan);
+        }
+        setState(read);
+      } catch {
+        setNote({
+          ok: true,
+          text: 'What the charges have earned so far is freed. The page could not read the ledger just now; it offers to take the income out as soon as it has.',
+          hash: freed,
+        });
+        return;
+      }
+      const amount = read.free > float ? read.free - float : 0n;
+      if (amount <= 0n) {
+        setNote({
+          ok: true,
+          text: 'What the charges have earned so far is freed. Nothing is above the float yet, so nothing was taken out.',
+          hash: freed,
+        });
+        return;
+      }
+      setBusy('payout');
+      setSigned(false);
+      let paid: string;
+      try {
+        paid = await signer.send({ call: 'plan_pay_out', plan, to: signer.address, amount }, undefined, () =>
+          setSigned(true),
+        );
+      } catch (error) {
+        setNote({
+          ok: false,
+          text: `What the charges have earned so far is freed, and it was not taken out: ${wrong(error)} The button below takes it out; nothing is freed a second time.`,
+        });
+        return;
+      }
+      setTaking({ freed, paid });
+      try {
+        let after = await readPlan(TESTNET_PLACE, plan);
+        for (let tries = 0; tries < 8 && after.free >= read.free; tries += 1) {
+          await pause(1500);
+          after = await readPlan(TESTNET_PLACE, plan);
+        }
+        setState(after);
+      } catch {
+        // The page reads again by itself.
+      }
+      setNote({ ok: true, text: `${show(amount)} left the contract for ${short(signer.address)}.` });
+    } finally {
+      setBusy(null);
+      setSigned(false);
+    }
+  };
+  const payOut = () => {
+    setTaking(null);
+    return act(
       'payout',
       call({ call: 'plan_pay_out', plan: plan!, to: signer!.address, amount: payable }),
       `${show(payable)} left the contract for ${short(signer!.address)}.`,
       (read) => read.free < state!.free,
     );
+  };
 
   const label = (() => {
     try {
@@ -420,9 +597,6 @@ export function Merchant({ plan }: { plan?: string }) {
           subscribe page can show, from the ledger, that you cannot overcharge and that leaving is free: an
           easier first payment from a customer who does not know you, and no refund requests to argue over. No
           merchant uses this in production yet.
-        </p>
-        <p className="hint" data-merchant-admin>
-          <BerthAdmin contractId={REFERENCE_CONTRACT} network={TESTNET_PLACE.network} />
         </p>
 
         {!valid && (
@@ -519,9 +693,11 @@ export function Merchant({ plan }: { plan?: string }) {
                     {busy === 'make' && <span className="spinner" aria-hidden />}
                     Make the plan
                   </button>
-                  <span className="hint">
+                  <span className="hint" data-merchant-asks>
                     {signer
-                      ? 'One signature. It creates a small contract that owns your merchant account; from then on only that contract can charge your subscribers.'
+                      ? feeBps === 0
+                        ? 'One signature. It creates a small contract that owns your merchant account; from then on only that contract can charge your subscribers.'
+                        : `Your wallet asks for ${signatures(2)}, one after another. The first creates a small contract that owns your merchant account; from then on only that contract can charge your subscribers. The second puts ${floatFor !== undefined ? show(floatFor) : 'a small float'} of your own into that account. A Stellar transaction carries one contract call, so each is a transaction of its own.`
                       : 'Connect a wallet above first. No wallet at hand? '}
                     {!signer && (
                       <a className="link" href="#">
@@ -530,6 +706,26 @@ export function Merchant({ plan }: { plan?: string }) {
                     )}
                   </span>
                 </div>
+                {signer && feeBps !== 0 && (
+                  <p className="hint" data-merchant-float-why>
+                    Why the float: Berth keeps{' '}
+                    {feeBps !== undefined && typed !== undefined && typed > 0n
+                      ? show(feeOn(typed, feeBps))
+                      : 'a share'}{' '}
+                    of each charge, and a refund is counted on the whole price, so the plan bills only while
+                    its account already holds that difference.{' '}
+                    {floatFor !== undefined ? show(floatFor) : 'The float'} covers {FLOAT_FOR.toString()}{' '}
+                    subscribers billed in the same period; it stays yours.
+                  </p>
+                )}
+                {busy === 'make' && (
+                  <ol className="flow-steps" data-merchant-made>
+                    <li data-state="running">
+                      <span className="spinner" aria-hidden /> Making the plan…
+                    </li>
+                    {feeBps !== 0 && <li data-state="waiting">Then its float.</li>}
+                  </ol>
+                )}
                 <p className="hint">
                   A higher price can be charged only after {periodText(Math.max(every, 604_800))} of notice. A
                   trial, a time to undo a charge and a pause are set when the plan is made from the SDK; this
@@ -562,7 +758,30 @@ export function Merchant({ plan }: { plan?: string }) {
                   owns merchant account {terms.account.toString()}; income is taken out by{' '}
                   <span className="mono">{short(terms.merchant, 4, 4)}</span>.
                 </p>
-                {needsFloat && (
+                {making && making.plan === plan && (
+                  <ol className="flow-steps" data-merchant-made>
+                    <li data-state="done">
+                      ✓ The plan is made. <Tx hash={making.made!} />
+                    </li>
+                    {(making.float || needsFloat) && (
+                      <li data-state={making.float ? 'done' : busy === 'make-float' ? 'running' : 'waiting'}>
+                        {making.float ? (
+                          <>
+                            ✓ {show(float)} of your own is in its account as the float.{' '}
+                            <Tx hash={making.float} />
+                          </>
+                        ) : busy === 'make-float' ? (
+                          <>
+                            <span className="spinner" aria-hidden /> Putting the float in…
+                          </>
+                        ) : (
+                          'The float is not in yet.'
+                        )}
+                      </li>
+                    )}
+                  </ol>
+                )}
+                {needsFloat && busy !== 'make-float' && (
                   <div className="account-sub-act" data-merchant-float>
                     <button
                       type="button"
@@ -576,10 +795,11 @@ export function Merchant({ plan }: { plan?: string }) {
                       Put {show(float)} in
                     </button>
                     <span className="hint">
-                      One more signature{signer ? '' : ', with a wallet connected above'}. Berth keeps{' '}
-                      {show(fee)} of each charge, and a refund is counted on the whole price, so the plan
-                      bills only while its account already holds that difference. {show(float)} covers{' '}
-                      {FLOAT_FOR.toString()} subscribers billed in the same period; it stays yours.
+                      One signature{signer ? '' : ', with a wallet connected above'}; the plan is made
+                      already. Berth keeps {show(fee)} of each charge, and a refund is counted on the whole
+                      price, so the plan bills only while its account already holds that difference.{' '}
+                      {show(float)} covers {FLOAT_FOR.toString()} subscribers billed in the same period; it
+                      stays yours.
                     </span>
                   </div>
                 )}
@@ -772,7 +992,7 @@ export function Merchant({ plan }: { plan?: string }) {
                       `${show(state.held - earned)} is set aside for time subscribers have paid for and not used yet.`}
                   </span>
                   <div className="account-sub-act">
-                    {earned > 0n && (
+                    {earned > 0n && !freeFirst && (
                       <button
                         type="button"
                         className="btn btn-plain btn-small"
@@ -789,14 +1009,56 @@ export function Merchant({ plan }: { plan?: string }) {
                       type="button"
                       className="btn btn-plain btn-small"
                       data-action="merchant-payout"
-                      disabled={busy !== null || !isMerchant || payable <= 0n}
-                      aria-busy={busy === 'payout'}
-                      onClick={() => void payOut()}
+                      data-frees-first={freeFirst ? 'yes' : 'no'}
+                      disabled={busy !== null || !isMerchant || (!freeFirst && payable <= 0n)}
+                      aria-busy={busy === 'payout' || (freeFirst && busy === 'release')}
+                      onClick={() => void (freeFirst ? freeAndPayOut() : payOut())}
                     >
-                      {busy === 'payout' && <span className="spinner" aria-hidden />}
-                      Take {show(payable)} out to my wallet
+                      {(busy === 'payout' || (freeFirst && busy === 'release')) && (
+                        <span className="spinner" aria-hidden />
+                      )}
+                      {freeFirst
+                        ? 'Free what is earned and take it out'
+                        : `Take ${show(payable)} out to my wallet`}
                     </button>
                   </div>
+                  {freeFirst && !taking && (
+                    <span className="hint" data-merchant-take-asks>
+                      Your wallet asks for {signatures(2)}, one after another: one frees what the charges have
+                      earned, one sends everything above the float to your wallet. A Stellar transaction
+                      carries one contract call, so each is a transaction of its own.
+                    </span>
+                  )}
+                  {taking && (
+                    <ol className="flow-steps" data-merchant-taking>
+                      <li data-state={taking.freed ? 'done' : 'running'}>
+                        {taking.freed ? (
+                          <>
+                            ✓ What the charges have earned is freed. <Tx hash={taking.freed} />
+                          </>
+                        ) : (
+                          <>
+                            <span className="spinner" aria-hidden /> Freeing what the charges have earned…
+                          </>
+                        )}
+                      </li>
+                      <li data-state={taking.paid ? 'done' : busy === 'payout' ? 'running' : 'waiting'}>
+                        {taking.paid ? (
+                          <>
+                            ✓ It is sent to your wallet. <Tx hash={taking.paid} />
+                          </>
+                        ) : busy === 'payout' ? (
+                          <>
+                            <span className="spinner" aria-hidden /> Sending it to your wallet…
+                          </>
+                        ) : busy === 'release' ? (
+                          'Then it is sent to your wallet.'
+                        ) : (
+                          'It is not taken out yet.'
+                        )}
+                      </li>
+                    </ol>
+                  )}
                   {signer && !isMerchant && (
                     <span className="hint">
                       Taking income out is signed by {short(terms.merchant, 4, 4)}, the wallet that made the
@@ -819,6 +1081,10 @@ export function Merchant({ plan }: { plan?: string }) {
             )}
           </li>
         </ol>
+
+        <div className="hint" data-merchant-admin>
+          <BerthAdmin contractId={REFERENCE_CONTRACT} network={TESTNET_PLACE.network} />
+        </div>
 
         <div className="merchant-open">
           {made.length > 0 && (

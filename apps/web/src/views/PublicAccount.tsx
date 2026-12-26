@@ -315,7 +315,8 @@ function Owned({ address, contractId, id }: { address: string; contractId: strin
         : `Nothing is billed under subscription ${id.toString()}/${row.number} until ${when(BigInt(until))}.`,
       (now) => (now.rows.find((r) => r.number === row.number)?.plan?.bill.pausedUntil ?? -1) === until,
     );
-  const typed = parseAmount(amount);
+  // Nothing typed takes out everything the account holds.
+  const typed = amount.trim() === '' ? balance : parseAmount(amount);
   /** A token this page cannot identify is not one it asks a wallet to sign for. */
   const known = tokenStanding(token) === 'asset';
   const takeOut = () =>
@@ -396,6 +397,29 @@ function Owned({ address, contractId, id }: { address: string; contractId: strin
           </a>{' '}
           Only the owner’s wallet can take it out or agree to a subscription.
         </p>
+
+        {genuine === undefined && <p className="pub-foot">Checking the contract in this address…</p>}
+        {genuine && (
+          <SignerPick contractId={contractId} signer={signer} onChange={setSigner} locked={busy !== null} />
+        )}
+        {signer && !isOwner && (
+          <p className="error">
+            This account belongs to <span className="mono">{short(state.account.owner, 5, 5)}</span>, not to
+            the connected address. Connect that wallet to end a subscription or take money out.
+          </p>
+        )}
+        {signer?.asks && busy !== null && !signed && <SignerClock name={signer.name} />}
+        {signer && busy !== null && signed && <SignerSending name={signer.name} />}
+        {note && (
+          <p className={note.ok ? 'notice notice-ok' : 'error'}>
+            {note.text}{' '}
+            {note.hash && (
+              <a className="link" href={NETWORK.explorerTx(note.hash)} target="_blank" rel="noreferrer">
+                transaction ↗
+              </a>
+            )}
+          </p>
+        )}
 
         <h2 className="pub-h2">Subscriptions</h2>
         {state.rows.length === 0 && <p className="hint">This account has not agreed to any subscription.</p>}
@@ -561,20 +585,10 @@ function Owned({ address, contractId, id }: { address: string; contractId: strin
           })}
         </ul>
 
-        <h2 className="pub-h2">Change something</h2>
-        {genuine === undefined && <p className="pub-foot">Checking the contract in this address…</p>}
-        {genuine && (
-          <SignerPick contractId={contractId} signer={signer} onChange={setSigner} locked={busy !== null} />
-        )}
-        {signer && !isOwner && (
-          <p className="error">
-            This account belongs to <span className="mono">{short(state.account.owner, 5, 5)}</span>, not to
-            the connected address. Connect that wallet to end a subscription or take money out.
-          </p>
-        )}
+        <h2 className="pub-h2">Take money out, to your wallet</h2>
+        {!isOwner && <p className="hint">Connect the owner’s wallet above to take money out.</p>}
         {isOwner && (
           <div className="account-out">
-            <span className="who">take money out, to your wallet</span>
             <div className="sub-act">
               <input
                 className="sub-amount"
@@ -595,15 +609,9 @@ function Owned({ address, contractId, id }: { address: string; contractId: strin
                 onClick={() => void takeOut()}
               >
                 {busy === 'withdraw' && <span className="spinner" aria-hidden />}
-                Take out{with_}
-              </button>
-              <button
-                type="button"
-                className="link"
-                disabled={busy !== null || balance === 0n}
-                onClick={() => setAmount(money(balance, token).split(' ')[0]!)}
-              >
-                all of it
+                Take out
+                {typed !== undefined && typed > 0n && typed <= balance ? ` ${money(typed, token)}` : ''}
+                {with_}
               </button>
             </div>
             {typed !== undefined && typed > balance && (
@@ -621,18 +629,6 @@ function Owned({ address, contractId, id }: { address: string; contractId: strin
               may end it after a while. Nothing is owed later for a period that was not charged.
             </p>
           </div>
-        )}
-        {signer?.asks && busy !== null && !signed && <SignerClock name={signer.name} />}
-        {signer && busy !== null && signed && <SignerSending name={signer.name} />}
-        {note && (
-          <p className={note.ok ? 'notice notice-ok' : 'error'}>
-            {note.text}{' '}
-            {note.hash && (
-              <a className="link" href={NETWORK.explorerTx(note.hash)} target="_blank" rel="noreferrer">
-                transaction ↗
-              </a>
-            )}
-          </p>
         )}
         {problem && <p className="pub-foot">Last read failed, trying again: {problem}</p>}
       </div>

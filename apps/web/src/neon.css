@@ -1862,6 +1862,9 @@ td,
   border-top: 1px solid var(--line);
   padding-top: 12px;
 }
+[data-merchant-admin] {
+  margin-top: 14px;
+}
 .merchant-open {
   display: grid;
   gap: 10px;

@@ -16,6 +16,16 @@ import {
   type PurseCall,
 } from '@berth/sdk';
 import { TESTNET_PLACE } from '../places';
+import {
+  FlowStopped,
+  payInAmount,
+  runSubscribe,
+  signatures,
+  subscribeSteps,
+  subscribeStepsLeft,
+  type SubscribeStep,
+  type SubscribeWay,
+} from '../flow';
 import { ALLOWANCE_DAYS, chargesAllowed, parsePlanLink, periodText, type LinkedPlan } from '../plan';
 import { PLAN_CODE } from '../plan-code';
 import { PlanRecord } from '../record';
@@ -78,13 +88,16 @@ export function when(seconds: bigint): string {
 }
 
 /**
- * The page a merchant's subscribe link opens. It shows the plan, and takes
- * a customer with a wallet through the three things the plan needs: an
- * account of their own in the contract, money in it, and their signature
+ * The page a merchant's subscribe link opens. It shows the plan, and one
+ * button takes a customer with a wallet through the things the plan needs:
+ * an account of their own in the contract, money in it, and their signature
  * under a limit. On the reference contract, for a merchant bound by a
  * plan, the customer can pay from the wallet at each charge and put
- * nothing in. It holds no key; every call is shown and signed by the
- * wallet. It works for any Berth deployment on testnet.
+ * nothing in. Each of these is a transaction of its own, so the wallet is
+ * asked once for each; the page goes through them in order and, when one
+ * is declined or fails, goes on from there at the next press. It holds no
+ * key; every call is shown and signed by the wallet. It works for any Berth
+ * deployment on testnet.
  */
 export function PublicSubscribe({ target }: { target: string }) {
   const plan = useMemo(() => parsePlanLink(target), [target]);
@@ -170,6 +183,13 @@ function Subscribe({ plan }: { plan: LinkedPlan }) {
   const [signed, setSigned] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string; hash?: string } | null>(null);
   const [amount, setAmount] = useState('');
+  // True from the press of the one button until its last step is done or one stops it.
+  const [flowing, setFlowing] = useState(false);
+  const running = useRef(false);
+  // Where the press stopped and why, until the next press.
+  const [stopped, setStopped] = useState<{ step?: SubscribeStep; text: string } | null>(null);
+  // The transaction of each step made from this page.
+  const [hashes, setHashes] = useState<Partial<Record<SubscribeStep, string>>>({});
   // The purse of this contract, where this site knows one: the reference deployment.
   const purse = contractId === TESTNET_PLACE.contract ? TESTNET_PLACE.purse?.address : undefined;
   // Whether the visitor chose to pay from the wallet; null until they choose, and then the ledger decides.
@@ -241,10 +261,12 @@ function Subscribe({ plan }: { plan: LinkedPlan }) {
 
   // Kept current while a wallet is connected and nothing is being sent.
   const busyNow = useRef(false);
-  busyNow.current = busy !== null;
+  busyNow.current = busy !== null || flowing;
   useEffect(() => {
     setMine(null);
     setNote(null);
+    setStopped(null);
+    setHashes({});
     setViaWallet(null);
     if (!signer) return;
     let live = true;
@@ -270,22 +292,25 @@ function Subscribe({ plan }: { plan: LinkedPlan }) {
     };
   }, [signer, readMine]);
 
+  /** What a step that was sent left behind: its transaction, and the ledger read after it, when it could be read. */
+  interface Sent {
+    hash: string;
+    now?: Mine;
+  }
   /**
-   * Makes one call, then reads until the ledger shows what it did. Resolves
-   * to true when the call was made.
+   * Makes one call, then reads until the ledger shows what it did. Throws,
+   * with the reason in words, when the call was not made.
    */
-  const act = async (
-    key: string,
+  const send = async (
+    key: SubscribeStep,
     call: (now: Mine) => OwnerCall | PurseCall | Promise<PurseCall>,
-    done: string,
     shows: (now: Mine) => boolean,
     /** Says why the call should not be made after all; asked right before building and again before sending. */
     whyNot: (now: Mine) => string | undefined,
-  ): Promise<boolean> => {
-    if (busy !== null || !signer) return false;
+  ): Promise<Sent> => {
+    if (!signer) throw new Error('No wallet is connected. Nothing was sent.');
     setBusy(key);
     setSigned(false);
-    setNote(null);
     // Only opening an account changes which accounts the address owns.
     const fresh = key === 'open';
     try {
@@ -314,25 +339,21 @@ function Subscribe({ plan }: { plan: LinkedPlan }) {
           );
         });
       } catch (error) {
-        setNote({
-          ok: false,
-          text:
-            error instanceof WrongSignerError
-              ? key === 'open'
-                ? 'This contract lets only its operator open accounts, so one cannot be opened from here. Nothing was sent. Ask the merchant to open an account for your address.'
-                : `This needs the signature of ${error.needed.map((who) => short(who)).join(' and ')}, not of the connected address. Nothing was sent.`
-              : explain(error),
-        });
         try {
           setMine(await readMine(signer.address, fresh));
         } catch {
           // What the page showed before stays.
         }
-        return false;
+        throw new Error(
+          error instanceof WrongSignerError
+            ? key === 'open'
+              ? 'This contract lets only its operator open accounts, so one cannot be opened from here. Nothing was sent. Ask the merchant to open an account for your address.'
+              : `This needs the signature of ${error.needed.map((who) => short(who)).join(' and ')}, not of the connected address. Nothing was sent.`
+            : explain(error),
+        );
       }
       // The call is on the ledger. From here on nothing that goes wrong is a
       // failure of the call, only of reading what it did.
-      let said = done;
       try {
         // The server may answer from a ledger before the one that took the call.
         let now = await readMine(signer.address, fresh);
@@ -341,123 +362,183 @@ function Subscribe({ plan }: { plan: LinkedPlan }) {
           now = await readMine(signer.address, fresh);
         }
         setMine(now);
+        return { hash, now };
       } catch {
-        said = `${done} The page could not read the contract just now and shows the change as soon as it can.`;
+        return { hash };
       }
-      setNote({ ok: true, text: said, hash });
-      return true;
     } finally {
       setBusy(null);
       setSigned(false);
     }
   };
 
-  const missing = mine && mine.balance < price ? price - mine.balance : 0n;
-  const typed = amount.trim() === '' ? (missing > 0n ? missing : price) : parseAmount(amount);
+  // Paying from the wallet is offered where this site knows the purse and a plan bills: its bill can come through the purse.
+  const walletOffered =
+    purse !== undefined && signer?.sendPurse !== undefined && bound != null && bound.token === token;
+  // An account the wallet already pays for goes on that way, unless it holds the price itself.
+  const fromWallet = walletOffered && (viaWallet ?? (mine?.enrolled === true && mine.balance < price));
+  const allowed = price * BigInt(chargesAllowed(plan.period));
+  const walletReady = mine?.enrolled === true && (mine.allowance ?? 0n) >= price;
   const with_ = signer?.asks ? ` with ${signer.name}` : '';
 
-  const open = () =>
-    act(
-      'open',
-      () => ({ call: 'open_account' }),
-      'Your account is open.',
-      (now) => now.account !== undefined,
-      (now) =>
-        now.account !== undefined
-          ? 'This address has an account here already, so nothing was sent.'
-          : undefined,
-    );
-  const deposit = async () => {
-    if (typed === undefined || typed <= 0n || !mine) return;
-    // What the page showed when the button was pressed. A deposit can be
-    // made any number of times, so the one thing that tells a second press
-    // from a first is that the balance has moved since.
-    const shown = mine.balance;
-    const made = await act(
-      'deposit',
-      (now) => ({ call: 'deposit', to: now.account!, token, amount: typed }),
-      `${show(typed)} is in your account.`,
-      (now) => now.balance >= shown + typed,
-      (now) =>
-        now.account === undefined
-          ? 'The account could not be found, so nothing was sent.'
-          : now.balance !== shown
-            ? `The account holds ${show(now.balance)} now, not the ${show(shown)} this page showed when you pressed the button, so nothing was sent. Look at it again and press once more if you still want to add money.`
+  // What the visitor asked to pay in beyond what is missing: zero when nothing is typed, undefined when it is no amount.
+  const extra = fromWallet || amount.trim() === '' ? 0n : parseAmount(amount);
+  const way: SubscribeWay = { price, fromWallet, payIn: extra ?? 0n };
+  const rows = subscribeSteps(fromWallet);
+  const left = mine ? subscribeStepsLeft(mine, way) : rows;
+  const paysIn = mine ? payInAmount(mine, way) : price;
+  // One period's price has to be in the account before the limit is signed.
+  const tooLittle = !fromWallet && mine !== null && (extra === undefined || mine.balance + paysIn < price);
+
+  /** The call of each step, as the ledger stands at `now`. */
+  const step = (key: SubscribeStep, now: Mine, here: SubscribeWay): Promise<Sent> => {
+    if (key === 'open') {
+      return send(
+        key,
+        () => ({ call: 'open_account' }),
+        (after) => after.account !== undefined,
+        (again) =>
+          again.account !== undefined
+            ? 'This address has an account here already, so nothing was sent.'
             : undefined,
-    );
-    if (made) setAmount('');
-  };
-  const agree = () =>
-    act(
-      'agree',
-      (now) => ({
+      );
+    }
+    if (key === 'deposit') {
+      // A deposit can be made any number of times, so the one thing that
+      // tells a second from a first is that the balance has moved since.
+      const shown = now.balance;
+      const pays = payInAmount(now, here);
+      return send(
+        key,
+        (again) => ({ call: 'deposit', to: again.account!, token, amount: pays }),
+        (after) => after.balance >= shown + pays,
+        (again) =>
+          again.account === undefined
+            ? 'The account could not be found, so nothing was sent.'
+            : again.balance !== shown
+              ? `The account holds ${show(again.balance)} now, not the ${show(shown)} this page read a moment ago, so nothing was sent.`
+              : undefined,
+      );
+    }
+    if (key === 'enroll') {
+      return send(
+        key,
+        (again) => ({ call: 'purse_enroll', purse: purse!, account: again.account! }),
+        (after) => after.enrolled === true,
+        (again) =>
+          again.account === undefined
+            ? 'The account could not be found, so nothing was sent.'
+            : again.enrolled
+              ? 'Your wallet is named for this account already, so nothing was sent.'
+              : undefined,
+      );
+    }
+    if (key === 'allow') {
+      return send(
+        key,
+        async () => ({
+          call: 'purse_approve',
+          purse: purse!,
+          token,
+          amount: allowed,
+          until: await purseAllowanceUntil(NETWORK, ALLOWANCE_DAYS),
+        }),
+        (after) => (after.allowance ?? 0n) >= allowed,
+        () => undefined,
+      );
+    }
+    return send(
+      key,
+      (again) => ({
         call: 'subscribe',
-        payer: now.account!,
+        payer: again.account!,
         merchant: plan.merchant,
         token,
         limit: price,
         periodSeconds: plan.period,
       }),
-      'You are subscribed.',
-      (now) => now.subscribed !== undefined,
-      (now) =>
-        now.subscribed
+      (after) => after.subscribed !== undefined,
+      (again) =>
+        again.subscribed
           ? 'You are subscribed to this plan already, so nothing was sent.'
-          : now.account === undefined
+          : again.account === undefined
             ? 'The account could not be found, so nothing was sent.'
             : undefined,
     );
+  };
 
-  // Paying from the wallet is offered where this site knows the purse and a plan bills: its bill can come through the purse.
-  const walletOffered =
-    purse !== undefined && signer?.sendPurse !== undefined && bound != null && bound.token === token;
-  const fromWallet = walletOffered && (viaWallet ?? mine?.enrolled === true);
-  const allowed = price * BigInt(chargesAllowed(plan.period));
-  const walletReady = mine?.enrolled === true && (mine.allowance ?? 0n) >= price;
-  const enroll = () =>
-    act(
-      'enroll',
-      (now) => ({ call: 'purse_enroll', purse: purse!, account: now.account! }),
-      'Your wallet is named as the one that pays for this account.',
-      (now) => now.enrolled === true,
-      (now) =>
-        now.account === undefined
-          ? 'The account could not be found, so nothing was sent.'
-          : now.enrolled
-            ? 'Your wallet is named for this account already, so nothing was sent.'
-            : undefined,
-    );
-  const allow = () =>
-    act(
-      'allow',
-      async () => ({
-        call: 'purse_approve',
-        purse: purse!,
-        token,
-        amount: allowed,
-        until: await purseAllowanceUntil(NETWORK, ALLOWANCE_DAYS),
-      }),
-      `The purse may take up to ${show(allowed)} from your wallet for charges inside your limit.`,
-      (now) => (now.allowance ?? 0n) >= allowed,
-      () => undefined,
-    );
+  /**
+   * One press: does every step the ledger does not show as done, in order.
+   * The wallet is asked once for each. A step that fails, or a signature
+   * that is declined, stops it there; the next press reads the ledger again
+   * and goes on from the first step that is not done.
+   */
+  const go = async () => {
+    if (running.current || !signer || !mine || tooLittle) return;
+    running.current = true;
+    setFlowing(true);
+    setStopped(null);
+    setNote(null);
+    try {
+      await runSubscribe<Mine>({
+        way,
+        read: () => readMine(signer.address, true),
+        step,
+        onRead: setMine,
+        onSent: (key, hash) => {
+          setHashes((before) => ({ ...before, [key]: hash }));
+          if (key === 'deposit') setAmount('');
+        },
+      });
+      setNote({ ok: true, text: 'You are subscribed.' });
+    } catch (error) {
+      setStopped({
+        step: error instanceof FlowStopped ? error.step : undefined,
+        text: explain(error instanceof FlowStopped ? error.cause : error),
+      });
+    } finally {
+      running.current = false;
+      setFlowing(false);
+    }
+  };
 
-  const step = !mine
-    ? 0
-    : mine.subscribed
-      ? 4
-      : mine.account === undefined
-        ? 1
-        : mine.balance < price && !(fromWallet && walletReady)
-          ? 2
-          : 3;
-  const state = (n: number) => (step > n ? 'done' : step === n ? 'running' : 'waiting');
+  /** A new allowance for a subscription that is paid from the wallet, when the old one is used up or has expired. */
+  const allow = async () => {
+    if (running.current || !mine) return;
+    running.current = true;
+    setFlowing(true);
+    setStopped(null);
+    setNote(null);
+    try {
+      const sent = await step('allow', mine, way);
+      setNote({
+        ok: true,
+        text: `The purse may take up to ${show(allowed)} from your wallet for charges inside your limit.${sent.now ? '' : ' The page could not read the contract just now and shows the change as soon as it can.'}`,
+        hash: sent.hash,
+      });
+    } catch (error) {
+      setNote({ ok: false, text: explain(error) });
+    } finally {
+      running.current = false;
+      setFlowing(false);
+    }
+  };
+
+  const subscribed = mine?.subscribed !== undefined;
+  /** What each step is called in the line that counts the signatures. */
+  const asks: Record<SubscribeStep, string> = {
+    open: 'open your account',
+    deposit: `pay in ${show(paysIn)}`,
+    enroll: 'name your wallet for the account',
+    allow: `allow the purse up to ${show(allowed)}`,
+    agree: 'sign the limit',
+  };
   const manage = mine?.account !== undefined ? `#/account/${berth.addressOf(mine.account)}` : undefined;
   const billing = mine?.subscribed?.billing;
 
   return (
     <PublicShell contractId={contractId}>
-      <div className={step === 4 ? 'pub-card pub-paid' : 'pub-card'}>
+      <div className={subscribed ? 'pub-card pub-paid' : 'pub-card'}>
         <div className="pay-head">
           <div>
             <span className="eyebrow">Subscription{plan.name ? ` · ${plan.name}` : ''}</span>
@@ -577,192 +658,163 @@ function Subscribe({ plan }: { plan: LinkedPlan }) {
         {safe && merchant && (
           <>
             <h2 className="pub-h2">Subscribe with your wallet</h2>
-            <SignerPick contractId={contractId} signer={signer} onChange={setSigner} locked={busy !== null} />
+            <SignerPick
+              contractId={contractId}
+              signer={signer}
+              onChange={setSigner}
+              locked={busy !== null || flowing}
+            />
             {signer && !mine && <p className="hint">Reading what this address has in the contract…</p>}
+            {signer && mine && walletOffered && !subscribed && (
+              <div className="sub-way" role="radiogroup" aria-label="How to pay" data-sub-way>
+                <label>
+                  <input
+                    type="radio"
+                    name="sub-way"
+                    data-action="sub-from-account"
+                    checked={!fromWallet}
+                    disabled={flowing}
+                    onChange={() => setViaWallet(false)}
+                  />
+                  <span>
+                    Pay in ahead
+                    <small>
+                      Money goes into your account in the contract, and each charge is taken from it.
+                    </small>
+                  </span>
+                </label>
+                <label>
+                  <input
+                    type="radio"
+                    name="sub-way"
+                    data-action="sub-from-wallet"
+                    checked={fromWallet}
+                    disabled={flowing}
+                    onChange={() => setViaWallet(true)}
+                  />
+                  <span>
+                    Pay from your wallet at each charge
+                    <small>Nothing is paid in. It takes one signature more now.</small>
+                  </span>
+                </label>
+              </div>
+            )}
             {signer && mine && (
-              <ol className="steps sub-steps">
-                <li className={`step step-${state(1)}`}>
-                  <span className="step-mark" aria-hidden>
-                    {step > 1 ? '✓' : '1'}
-                  </span>
-                  <span>
-                    {mine.account === undefined
-                      ? 'An account of your own in this contract'
-                      : `Account ${mine.account.toString()} is yours`}
-                    <small>
-                      It holds the money the plan is paid from. Only your wallet can take money out of it.
-                    </small>
-                    {step === 1 && (
-                      <span className="sub-act">
-                        <button
-                          type="button"
-                          className="btn btn-primary"
-                          data-action="sub-open"
-                          disabled={busy !== null}
-                          aria-busy={busy === 'open'}
-                          onClick={() => void open()}
-                        >
-                          {busy === 'open' && <span className="spinner" aria-hidden />}
-                          Open an account{with_}
-                        </button>
+              <ol className="steps sub-steps" data-sub-from={fromWallet ? 'wallet' : 'account'}>
+                {rows.map((key, index) => {
+                  const done = !left.includes(key);
+                  const failed = !done && stopped?.step === key;
+                  const state = done ? 'done' : busy === key ? 'running' : 'waiting';
+                  return (
+                    <li key={key} className={`step step-${state}`} data-sub-step={key} data-state={state}>
+                      <span className="step-mark" aria-hidden>
+                        {done ? '✓' : index + 1}
                       </span>
-                    )}
-                  </span>
-                </li>
-                {fromWallet ? (
-                  <li className={`step step-${state(2)}`} data-sub-from="wallet">
-                    <span className="step-mark" aria-hidden>
-                      {step > 2 ? '✓' : '2'}
-                    </span>
-                    <span>
-                      {walletReady
-                        ? 'Paid from your wallet at each charge'
-                        : 'Pay from your wallet at each charge'}
-                      <small>
-                        Nothing is paid in ahead. At each bill the purse contract takes the price from your
-                        wallet in the same transaction, never above the limit you sign. You can set a budget
-                        or stop it under “My subscriptions”.
-                      </small>
-                      {step === 2 && (
-                        <span className="sub-act">
-                          {!mine.enrolled ? (
-                            <button
-                              type="button"
-                              className="btn btn-primary"
-                              data-action="sub-enroll"
-                              disabled={busy !== null}
-                              aria-busy={busy === 'enroll'}
-                              onClick={() => void enroll()}
-                            >
-                              {busy === 'enroll' && <span className="spinner" aria-hidden />}
-                              Name my wallet for this account{with_}
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              className="btn btn-primary"
-                              data-action="sub-allow"
-                              disabled={busy !== null}
-                              aria-busy={busy === 'allow'}
-                              onClick={() => void allow()}
-                            >
-                              {busy === 'allow' && <span className="spinner" aria-hidden />}
-                              Let the purse take up to {show(allowed)}
-                              {with_}
-                            </button>
-                          )}
-                          <small>
-                            Two signatures: one names your wallet for this account, one is an allowance on the
-                            token of {show(allowed)}, {chargesAllowed(plan.period)} charges, good for{' '}
-                            {ALLOWANCE_DAYS} days. When it is used up or has expired, a bill is refused until
-                            you give a new one here.{' '}
-                            {!mine.enrolled && (
-                              <button
-                                type="button"
-                                className="link"
-                                data-action="sub-from-account"
-                                disabled={busy !== null}
-                                onClick={() => setViaWallet(false)}
-                              >
-                                Pay money in instead
-                              </button>
-                            )}
-                          </small>
-                        </span>
-                      )}
-                    </span>
-                  </li>
-                ) : (
-                  <li className={`step step-${state(2)}`}>
-                    <span className="step-mark" aria-hidden>
-                      {step > 2 ? '✓' : '2'}
-                    </span>
-                    <span>
-                      {mine.account === undefined
-                        ? 'Money in the account'
-                        : `The account holds ${show(mine.balance)}`}
-                      <small>
-                        Each period’s {show(price)} is taken from it. If it holds less, the plan is past due
-                        until you add money; nothing else of yours can be touched.
-                      </small>
-                      {(step === 2 || step === 3) && (
-                        <span className="sub-act">
-                          <input
-                            className="sub-amount"
-                            aria-label={`Amount to put in, ${tokenName(token)}`}
-                            inputMode="decimal"
-                            placeholder={missing > 0n ? show(missing) : show(price)}
-                            value={amount}
-                            disabled={busy !== null}
-                            onChange={(e) => setAmount(e.target.value)}
-                          />
-                          <button
-                            type="button"
-                            className={step === 2 ? 'btn btn-primary' : 'btn btn-plain'}
-                            data-action="sub-deposit"
-                            disabled={busy !== null || typed === undefined || typed <= 0n}
-                            aria-busy={busy === 'deposit'}
-                            onClick={() => void deposit()}
+                      <span>
+                        {key === 'open' &&
+                          (mine.account === undefined
+                            ? 'An account of your own in this contract'
+                            : `Account ${mine.account.toString()} is yours`)}
+                        {key === 'deposit' &&
+                          (mine.account === undefined
+                            ? 'Money in the account'
+                            : `The account holds ${show(mine.balance)}`)}
+                        {key === 'enroll' &&
+                          (mine.enrolled
+                            ? 'Your wallet pays for this account'
+                            : 'Your wallet named for the account')}
+                        {key === 'allow' &&
+                          (done
+                            ? `The purse may take up to ${show(mine.allowance ?? 0n)} from your wallet`
+                            : `An allowance of ${show(allowed)} to the purse`)}
+                        {key === 'agree' &&
+                          (done ? 'You agreed to the plan' : 'Your signature under the limit')}
+                        {busy === key && <span className="spinner" aria-hidden />}{' '}
+                        {hashes[key] && (
+                          <a
+                            className="link"
+                            href={NETWORK.explorerTx(hashes[key])}
+                            target="_blank"
+                            rel="noreferrer"
+                            data-sub-tx={key}
                           >
-                            {busy === 'deposit' && <span className="spinner" aria-hidden />}
-                            {step === 2 ? 'Put' : 'Add'}{' '}
-                            {typed !== undefined && typed > 0n ? show(typed) : ''}{' '}
-                            {step === 2 ? 'in the account' : 'more'}
-                            {with_}
-                          </button>
-                          {mine.held !== undefined && (
+                            transaction ↗
+                          </a>
+                        )}
+                        <small>
+                          {key === 'open' &&
+                            (fromWallet
+                              ? 'The subscription is kept under it. Only your wallet can take money out of it.'
+                              : 'It holds the money the plan is paid from. Only your wallet can take money out of it.')}
+                          {key === 'deposit' &&
+                            `Each period’s ${show(price)} is taken from it. If it holds less, the plan is past due until you add money; nothing else of yours can be touched.`}
+                          {key === 'enroll' &&
+                            'Nothing is paid in ahead. At each bill the purse contract takes the price from your wallet in the same transaction, never above the limit you sign. You can set a budget or stop it under “My subscriptions”.'}
+                          {key === 'allow' &&
+                            `It is an allowance on the token of ${show(allowed)}, ${chargesAllowed(plan.period)} charges, good for ${ALLOWANCE_DAYS} days. When it is used up or has expired, a bill is refused until you give a new one here.`}
+                          {key === 'agree' &&
+                            `At most ${show(price)} every ${every}, to account ${plan.merchant.toString()}.`}
+                        </small>
+                        {key === 'deposit' && !subscribed && (
+                          <span className="sub-act">
+                            <input
+                              className="sub-amount"
+                              aria-label={`Amount to put in, ${tokenName(token)}`}
+                              inputMode="decimal"
+                              placeholder={mine.balance < price ? show(price - mine.balance) : 'nothing more'}
+                              value={amount}
+                              disabled={flowing}
+                              onChange={(e) => setAmount(e.target.value)}
+                            />
                             <small>
-                              Your wallet holds {show(mine.held)}. One period needs {show(price)}; put in more
-                              to pay for several.
+                              {mine.held !== undefined && `Your wallet holds ${show(mine.held)}. `}
+                              One period needs {show(price)}; put in more to pay for several.
                             </small>
-                          )}
-                          {walletOffered && step === 2 && (
-                            <small>
-                              <button
-                                type="button"
-                                className="link"
-                                data-action="sub-from-wallet"
-                                disabled={busy !== null}
-                                onClick={() => setViaWallet(true)}
-                              >
-                                Or pay from your wallet at each charge, with nothing paid in
-                              </button>
-                            </small>
-                          )}
-                        </span>
-                      )}
-                    </span>
-                  </li>
-                )}
-                <li className={`step step-${state(3)}`}>
-                  <span className="step-mark" aria-hidden>
-                    {step > 3 ? '✓' : '3'}
-                  </span>
-                  <span>
-                    {step > 3 ? 'You agreed to the plan' : 'Your signature under the limit'}
-                    <small>
-                      At most {show(price)} every {every}, to account {plan.merchant.toString()}.
-                    </small>
-                    {step === 3 && (
-                      <span className="sub-act">
-                        <button
-                          type="button"
-                          className="btn btn-primary"
-                          data-action="sub-agree"
-                          disabled={busy !== null}
-                          aria-busy={busy === 'agree'}
-                          onClick={() => void agree()}
-                        >
-                          {busy === 'agree' && <span className="spinner" aria-hidden />}
-                          Subscribe{with_}
-                        </button>
+                          </span>
+                        )}
+                        {failed && (
+                          <span className="error sub-stopped" role="alert" data-sub-stopped={key}>
+                            {stopped.text}
+                          </span>
+                        )}
                       </span>
-                    )}
-                  </span>
-                </li>
+                    </li>
+                  );
+                })}
               </ol>
             )}
-            {signer?.asks && busy !== null && !signed && <SignerClock name={signer.name} />}
+            {signer && mine && !subscribed && (
+              <div className="sub-go">
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  data-action="sub-go"
+                  data-left={left.length}
+                  disabled={flowing || tooLittle}
+                  aria-busy={flowing}
+                  onClick={() => void go()}
+                >
+                  {flowing && <span className="spinner" aria-hidden />}
+                  {stopped ? 'Continue' : 'Subscribe'}
+                  {with_}
+                </button>
+                <span className="hint" data-sub-asks>
+                  {tooLittle
+                    ? `One period needs ${show(price)} in the account: put in at least ${show(price - mine.balance)}.`
+                    : `${signer.asks ? `${signer.name} asks for` : `It takes`} ${signatures(left.length)}${left.length > 1 ? ', one after another' : ''}: ${left.map((key) => asks[key]).join(', ')}.${
+                        left.length > 1
+                          ? ' A Stellar transaction carries one contract call, so each is a transaction of its own.'
+                          : ''
+                      }${stopped ? ' What is done already is not sent again.' : ''}`}
+                </span>
+              </div>
+            )}
+            {stopped && stopped.step === undefined && (
+              <p className="error" role="alert" data-sub-stopped="read">
+                {stopped.text}
+              </p>
+            )}
+            {signer?.asks && busy !== null && !signed && <SignerClock key={busy} name={signer.name} />}
             {signer && busy !== null && signed && <SignerSending name={signer.name} />}
             {note && (
               <p className={note.ok ? 'notice notice-ok' : 'error'}>
@@ -774,7 +826,7 @@ function Subscribe({ plan }: { plan: LinkedPlan }) {
                 )}
               </p>
             )}
-            {step === 4 && billing && manage && (
+            {subscribed && billing && manage && (
               <div className="sub-done" data-subscribed={mine!.subscribed!.number}>
                 <p>
                   <strong>
@@ -785,7 +837,7 @@ function Subscribe({ plan }: { plan: LinkedPlan }) {
                         : billing.state === 'short' && mine!.enrolled
                           ? `Your wallet pays for this account, but its allowance to the purse is below this period’s ${show(price)}: a bill is refused until you give a new one.`
                           : billing.state === 'short'
-                            ? `The account holds less than this period’s ${show(price)}. Add money above and the merchant’s next run charges it.`
+                            ? `The account holds less than this period’s ${show(price)}. Add money on the page linked below and the merchant’s next run charges it.`
                             : `The merchant’s biller charges this period’s ${show(price)} at its next run.`}
                   </strong>{' '}
                   Subscription {mine!.account!.toString()}/{mine!.subscribed!.number} is on the ledger.
@@ -796,7 +848,7 @@ function Subscribe({ plan }: { plan: LinkedPlan }) {
                       type="button"
                       className="btn btn-primary"
                       data-action="sub-allow"
-                      disabled={busy !== null}
+                      disabled={flowing}
                       aria-busy={busy === 'allow'}
                       onClick={() => void allow()}
                     >
@@ -821,6 +873,7 @@ function Subscribe({ plan }: { plan: LinkedPlan }) {
           </>
         )}
         {/* What a refused step said stays readable after the page has taken the wallet away. */}
+        {!(safe && merchant) && stopped && <p className="error">{stopped.text}</p>}
         {!(safe && merchant) && note && !note.ok && <p className="error">{note.text}</p>}
       </div>
     </PublicShell>

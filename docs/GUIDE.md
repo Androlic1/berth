@@ -79,8 +79,10 @@ copied from the sandbox:
 https://<the site>/#/subscribe/<the merchant's W address>?price=5&every=2592000&token=C...&name=Pro
 ```
 
-The page shows the plan and the exact terms, and the customer's wallet (Varial, xBull or Albedo) signs up to
-three calls: open an account in the contract, put money in it, and agree to "at most 5 USDC every 30 days". The
+The page shows the plan and the exact terms, and one button, **Subscribe**, takes the customer's wallet (Varial,
+xBull or Albedo) through up to three calls: open an account in the contract, put money in it, and agree to "at
+most 5 USDC every 30 days". Each is a transaction of its own, because a Stellar transaction carries one contract
+call, so the wallet asks for each; a call the ledger shows as done is not asked for again. The
 page sends nothing the customer did not sign and holds no key. Afterwards `#/account/<the customer's W address>`
 is the customer's own page: balances, every subscription with what was charged and when, a button that ends
 one, and a way to take the money out.
@@ -570,7 +572,7 @@ the subscriber's wallet to sign, and `{ call: 'purse_bill', purse, plan, payer, 
 paid from the subscriber's wallet, for any wallet to sign: the merchant's page sends it with the merchant's.
 A bill the purse would refuse fails there with the `PurseError`, before a wallet is asked. The subscribe page
 of the site offers a customer of a plan on the reference contract the two signatures, `enroll` and the
-allowance, in place of paying in.
+allowance, in place of paying in, as a choice made before its one button is pressed.
 
 One budget and one switch, signed by the wallet, cover everything paid from it through the purse:
 

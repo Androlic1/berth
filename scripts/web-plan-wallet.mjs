@@ -65,10 +65,8 @@ try {
   await sub.locator('[data-action="use-sandbox"]').click();
   await sub.locator('.sub-steps').waitFor({ timeout: 60_000 });
   await sub.getByLabel(/Amount to put in/).fill('7');
-  await sub.locator('[data-action="sub-deposit"]').click();
-  await sub.getByText('7 XLM is in your account.').waitFor({ timeout: 90_000 });
-  await sub.locator('[data-action="sub-agree"]').click();
-  await sub.locator('[data-subscribed]').waitFor({ timeout: 90_000 });
+  await sub.locator('[data-action="sub-go"]').click();
+  await sub.locator('[data-subscribed]').waitFor({ timeout: 150_000 });
   const [, payer, number] = /Subscription (\d+)\/(\d+) is on the ledger/.exec(
     await text(sub.locator('.sub-done')),
   );
