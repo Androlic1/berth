@@ -449,30 +449,44 @@ function Subscribe({ plan }: { plan: LinkedPlan }) {
                 {show(bound.price)} every {periodText(bound.periodSeconds)}
               </strong>{' '}
               and nothing else; the merchant’s own key cannot charge you.
-              {bound.undoSeconds > 0 && bound.maxUndos > 0
-                ? ` You can take the latest charge back in full within ${periodText(bound.undoSeconds)} of it, without asking${bound.maxUndos === 1 ? ', once' : `, ${bound.maxUndos} times`}.`
-                : ''}{' '}
-              Cancel in the middle of a period and the unused share comes back at once, without asking the
-              merchant.
-              {bound.trialSeconds > 0
-                ? ` Nothing is billed for the first ${periodText(bound.trialSeconds)}, once for an account.`
-                : ''}
-              {bound.maxPauseSeconds > 0
-                ? ` You can pause billing for up to ${periodText(bound.maxPauseSeconds)}.`
-                : ''}
-              {bound.noticeSeconds > 0
-                ? ` A higher price applies only ${periodText(bound.noticeSeconds)} after it is announced, never above the limit you sign here.`
-                : ''}
-              {bound.price > price
-                ? ' The plan’s price is above the limit in this link, so it could not charge you: ask for a new link.'
-                : ''}
-              {bound.closed ? ' The merchant has closed this plan: it bills nobody.' : ''}
-              {record && (
-                <>
-                  {' '}
-                  <PlanRecord record={record} />
-                </>
-              )}
+              <ul className="terms-plan">
+                {bound.undoSeconds > 0 && bound.maxUndos > 0 && (
+                  <li>
+                    You can take the latest charge back in full within {periodText(bound.undoSeconds)} of it,
+                    without asking{bound.maxUndos === 1 ? ', once' : `, ${bound.maxUndos} times`}.
+                  </li>
+                )}
+                <li>
+                  Cancel in the middle of a period and the unused share comes back at once, without asking the
+                  merchant.
+                </li>
+                {bound.trialSeconds > 0 && (
+                  <li>
+                    Nothing is billed for the first {periodText(bound.trialSeconds)}, once for an account.
+                  </li>
+                )}
+                {bound.maxPauseSeconds > 0 && (
+                  <li>You can pause billing for up to {periodText(bound.maxPauseSeconds)}.</li>
+                )}
+                {bound.noticeSeconds > 0 && (
+                  <li>
+                    A higher price applies only {periodText(bound.noticeSeconds)} after it is announced, never
+                    above the limit you sign here.
+                  </li>
+                )}
+                {bound.price > price && (
+                  <li>
+                    The plan’s price is above the limit in this link, so it could not charge you: ask for a
+                    new link.
+                  </li>
+                )}
+                {bound.closed && <li>The merchant has closed this plan: it bills nobody.</li>}
+                {record && (
+                  <li>
+                    <PlanRecord record={record} />
+                  </li>
+                )}
+              </ul>
             </li>
           )}
           {safe && merchant && bound === null && (

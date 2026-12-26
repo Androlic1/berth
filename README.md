@@ -1,12 +1,17 @@
 # Berth
 
 Subscriptions on Stellar that the merchant cannot overcharge, that give back the days you did not use, under
-one budget you set.
+one budget you set. It is for a merchant that sells a plan in XLM or a stablecoin, and for its subscribers.
 
 One subscriber, one merchant, on the first card of the live site: you subscribe to a plan of 2 XLM every ten
 minutes and are billed once; a second charge in the same period is refused; you cancel, and the part of the
-period you did not use comes back in the same transaction, without asking the merchant. Five real transactions
-on testnet, about 50 seconds on a first visit, nothing to install.
+period you did not use comes back in the same transaction, without asking the merchant. Five steps on testnet:
+four send real transactions and link to them, one is the refused charge, which sends nothing. About 50 seconds
+on a first visit, nothing to install.
+
+A merchant starts at [For merchants](https://androlic1.github.io/berth/#/merchant): with a testnet wallet,
+make a plan, hand customers its subscribe link or button, bill, and take out what has been earned. Three
+steps, about five minutes; [docs/TRY.md](docs/TRY.md#a-merchant-in-five-minutes) has the same from the command line.
 
 1. **Unused days come back.** A plan is a small contract that owns the merchant account in place of a key. It
    bills exactly the price, once a period, whoever sends the transaction; the merchant's own key cannot charge.
@@ -48,7 +53,9 @@ on mainnet by `scripts/mainnet-plan.mjs`, and [the list](docs/DEPLOYMENTS.md#a-p
 **In under a minute, with nothing installed.** Open <https://androlic1.github.io/berth/> and press its one
 button, **Subscribe, be charged, cancel, get the rest back**: the story above, each step linked to its
 transaction. Then open [My subscriptions](https://androlic1.github.io/berth/#/mine): what the wallet has across
-merchants, what cancelling now would return, the budget, and **Stop all**. Under **Try more**, each closed
+merchants, what cancelling now would return, the budget, and **Stop all**; the subscription made there is paid
+from the wallet, so both cover it. [For merchants](https://androlic1.github.io/berth/#/merchant) is the other
+side, with a wallet of your own. Under **Try more**, each closed
 until opened, further cards charge a standing subscription in Circle's test USDC (15 seconds), make **you the
 merchant** of a plan whose own key is refused three times (80 seconds), charge a subscription **from your own
 wallet** with nothing paid in ahead (a minute), and subscribe with **no wallet**, only a passkey (a minute).
@@ -63,7 +70,7 @@ GitHub every day: [the `claims` workflow](https://github.com/Androlic1/berth/act
 | --------------- | ----------------------------------------------------------------------------------------------------- |
 | Working product | The live site; [docs/TRY.md](docs/TRY.md); [docs/DEPLOYMENTS.md](docs/DEPLOYMENTS.md)                 |
 | Innovation      | The three points above; [what exists already](#what-exists-already-and-what-is-new-here)              |
-| Market fit      | [Who it is for](#who-it-is-for); every fee measured in [docs/COSTS.md](docs/COSTS.md)                 |
+| Market fit      | [Who it is for](#who-it-is-for); the merchant's page; fees measured in [docs/COSTS.md](docs/COSTS.md) |
 | Code quality    | [Tests](#tests); [docs/THREATS.md](docs/THREATS.md) names the test for each threat; [Limits](#limits) |
 
 On the testnet deployment the author runs both attesters and holds the admin key.
@@ -73,7 +80,7 @@ On the testnet deployment the author runs both attesters and holds the admin key
 ```
 npm install
 npm run judge     # two minutes, reads only: checks the listed deployments against testnet and mainnet
-npm test          # two minutes: 261 tests of the SDK and the services
+npm test          # two minutes: 264 tests of the SDK and the services
 cargo test        # nine minutes on a first build: 184 contract tests, two of them property tests
 npm run web       # the site on http://localhost:5173, the same as the live one
 ```
@@ -113,19 +120,32 @@ one budget across merchants.
 
 ## Who it is for
 
-A service that sells a plan and is paid in a stablecoin or XLM on Stellar, and its subscriber.
+A merchant that sells a plan and is paid in a stablecoin or XLM on Stellar, and its subscribers. Everything
+else below is secondary to that.
 
-An example. A service sells a plan for 5 USDC a month. It sends its customer one link, or puts one script tag on
-its own site, which becomes a subscribe button. The customer opens it, connects a wallet and signs "at most 5
-USDC every 30 days". From then on `berth bill run` charges the plan once per period and tells the service's
-server `billing.paid`, or `billing.past_due` when the account is short. The customer has a page of their own
-that shows what was charged, ends the subscription and takes their money out.
+The merchant's path, which works today on testnet with Varial, xBull or Albedo:
 
-A merchant that binds itself by a plan pays for it in two ways, both its own choice. Where Berth keeps a fee on
-a charge (1% on the reference deployment), a refund is counted on the whole price, so the merchant is out that
-fee on a charge that is undone and on the share returned by a cancellation; and it keeps a small float of its
-own in the plan's account, without which the plan bills nobody. What it gets is a subscribe page that can say
-"this merchant cannot overcharge you, and you can leave at any moment with the rest of your money".
+1. **Make the plan.** On [For merchants](https://androlic1.github.io/berth/#/merchant) the merchant's wallet
+   signs one transaction that creates the plan contract, and a second that puts in a small float. From the
+   command line: `berth fixed-plan create --price 5 --every 30d`.
+2. **Give customers the link.** The page and the command print a subscribe link and one script tag that becomes
+   a subscribe button. The customer opens it, connects a wallet and signs "at most 5 USDC every 30 days"; the
+   page shows them that the plan binds the merchant, and the plan's record.
+3. **Bill, and take out what is earned.** Once a period anyone can send the transaction that bills a subscriber
+   exactly the price: the page with the merchant's wallet, or `berth fixed-plan bill` from a scheduled job.
+   What a charge has earned by time is taken out with `berth fixed-plan pay-out` or the page's button.
+
+What the guarantee costs the merchant: it can charge only the price, a subscriber who cancels takes back the
+unused part of the period without asking, and where Berth keeps a fee on a charge (1% on the reference
+deployment) the merchant bears it also on money that is returned, and keeps a small float of its own in the
+plan's account, without which the plan bills nobody. Why a merchant would accept that: its subscribe page can
+show, from the ledger and not from its own word, that it cannot overcharge and that leaving is free, which
+makes a first payment to a merchant the customer does not know easier, and a refund nobody has to ask for
+leaves no refund request to handle or dispute.
+
+What is not there yet: a plan is billed by a call somebody has to send each period, and this repository has no
+service that watches a plan and sends it unattended (`berth bill run` does that for a merchant account owned by
+a key, which is not bound by a plan). Berth has no pilot user: everything here was run by the author.
 
 What that costs on the network, as measured on testnet ([docs/COSTS.md](docs/COSTS.md) has the dates and the
 rest):
@@ -139,11 +159,10 @@ rest):
   storage cost less. Cancelling a plan with the refund costs the subscriber 0.0015067 XLM.
 
 Most of the one-time fees is the network's price for storage, which moves from day to day; the same calls cost
-between a fifth and a half as much on mainnet on 23 December 2026. Berth has no pilot user yet: everything above
-was run by the author.
+between a fifth and a half as much on mainnet on 23 December 2026.
 
-The same contract also serves an exchange that wants a deposit address per customer instead of a memo, a
-marketplace that shares income with partners, and an API that is paid per call inside a budget.
+Briefly, the rest: the same contract also serves an exchange that wants a deposit address per customer instead
+of a memo, a marketplace that shares income with partners, and an API that is paid per call inside a budget.
 
 ## Deployments
 
@@ -178,11 +197,11 @@ cargo test            184 contract tests: 92 of Berth with a randomised solvency
                       account, 38 of the plan, 40 of the purse. The plan and the purse each have a property
                       test: random sequences of calls with the rules checked after every call, 64 sequences
                       here, and 1,500 each passed with BERTH_CASES=1500 (docs/THREATS.md lists the rules)
-npm test              261 tests of the SDK, the attester, the audit, the notifier, the biller and the command line
+npm test              264 tests of the SDK, the attester, the audit, the notifier, the biller and the command line
 npm run judge         every listed deployment and transaction, against testnet and mainnet
 npm run billing:test  billing against testnet: six billers racing for a period, short accounts, notices
 npm run load          a load test against testnet: nothing lost or doubled when many pay and collect at once
-npm run web:e2e       the site driven in a browser by Playwright, eleven scripts, about 40 minutes
+npm run web:e2e       the site driven in a browser by Playwright, twelve scripts, about 45 minutes
 ```
 
 [docs/TRY.md](docs/TRY.md#tests) has each of them in full, the last results of the load test, and

@@ -174,6 +174,52 @@ try {
   );
   await other.close();
 
+  // A device that never answers its prompt: the card says what it waits for and can be told to stop.
+  const silent = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const third = watch(await silent.newPage());
+  const mute = await silent.newCDPSession(third);
+  await mute.send('WebAuthn.enable');
+  await mute.send('WebAuthn.addVirtualAuthenticator', {
+    options: {
+      protocol: 'ctap2',
+      transport: 'internal',
+      hasResidentKey: true,
+      hasUserVerification: true,
+      isUserVerified: true,
+      automaticPresenceSimulation: false,
+    },
+  });
+  await third.goto(url);
+  const waiting = third.locator('[data-live-passkey]');
+  await openTry(third, 'passkey');
+  await third.getByTestId('live-passkey').click();
+  await waiting
+    .locator('[data-passkey-waiting]')
+    .waitFor({ timeout: 90_000 })
+    .catch(() => {});
+  check(
+    /Waiting for this device to show its passkey prompt/.test(await text(waiting)) &&
+      /stops waiting after 2 minutes/.test(await text(waiting)),
+    'with a device that does not answer, the card says what it is waiting for and for how long',
+  );
+  await third.locator('[data-action="passkey-stop"]').click();
+  await waiting
+    .locator('.step-failed')
+    .first()
+    .waitFor({ timeout: 15_000 })
+    .catch(() => {});
+  check(
+    /you stopped waiting for the passkey prompt, so nothing was signed and nothing was sent/i.test(
+      await text(waiting),
+    ) && (await waiting.locator('[data-passkey-waiting]').count()) === 0,
+    `“Stop waiting” ends it with a plain sentence: ${(await text(waiting)).slice(-160)}`,
+  );
+  check(
+    await waiting.locator('button:not([disabled])').first().isVisible(),
+    'and the card can be started again',
+  );
+  await silent.close();
+
   check(errors.length === 0, `no errors on the page${errors.length ? `: ${errors[0]}` : ''}`);
   await finish();
 } catch (error) {

@@ -292,24 +292,97 @@ export async function deployFixedPlan(options: {
         address: Address.fromString(payer.publicKey()),
         wasmHash: Buffer.from(options.wasmHash, 'hex'),
         salt: Buffer.from(options.salt),
-        constructorArgs: [
-          new Address(options.berth).toScVal(),
-          new Address(options.token).toScVal(),
-          new Address(options.merchant).toScVal(),
-          i128(options.price),
-          u64(options.periodSeconds),
-          u64(options.trialSeconds ?? 0),
-          u64(options.undoSeconds ?? 0),
-          u64(options.noticeSeconds ?? 0),
-          u64(options.maxPauseSeconds ?? 0),
-          u32(options.maxUndos ?? 1),
-        ],
+        constructorArgs: makingArgs(options),
       }),
     );
     return { plan, hash };
   } catch (error) {
     return refused(error);
   }
+}
+
+/** The terms a plan is made with; what is left out is zero, and one undo per paying account. */
+export interface FixedPlanMaking {
+  /** The Berth contract the plan opens its merchant account in. */
+  berth: string;
+  token: string;
+  /** The address that will announce prices and take the income out. */
+  merchant: string;
+  price: bigint;
+  periodSeconds: number;
+  trialSeconds?: number;
+  undoSeconds?: number;
+  noticeSeconds?: number;
+  maxPauseSeconds?: number;
+  maxUndos?: number;
+}
+
+const makingArgs = (terms: FixedPlanMaking): xdr.ScVal[] => [
+  new Address(terms.berth).toScVal(),
+  new Address(terms.token).toScVal(),
+  new Address(terms.merchant).toScVal(),
+  i128(terms.price),
+  u64(terms.periodSeconds),
+  u64(terms.trialSeconds ?? 0),
+  u64(terms.undoSeconds ?? 0),
+  u64(terms.noticeSeconds ?? 0),
+  u64(terms.maxPauseSeconds ?? 0),
+  u32(terms.maxUndos ?? 1),
+];
+
+/**
+ * Builds the transaction that makes a plan, for a wallet to sign: the
+ * merchant needs no key on a server to bind itself. `from` is the `G...`
+ * address that signs and pays; the plan's address follows from it and
+ * `salt`, and is returned with the unsigned transaction. Simulated first,
+ * so terms the contract would refuse fail here, before a wallet is asked.
+ */
+export async function buildFixedPlanDeploy(
+  options: {
+    network: Network;
+    from: string;
+    wasmHash: string;
+    salt: Uint8Array;
+    validFor?: number;
+    onlyCode?: string[];
+  },
+  terms: FixedPlanMaking,
+): Promise<{ xdr: string; plan: string }> {
+  const { network, from } = options;
+  if (options.salt.length !== 32) throw new Error('a plan needs a 32-byte salt');
+  if (terms.price <= 0n || terms.periodSeconds <= 0 || (terms.undoSeconds ?? 0) > terms.periodSeconds) {
+    throw new FixedPlanError(101, FIXED_PLAN_ERRORS[101]!);
+  }
+  const server = rpcServer(network);
+  let source: Account;
+  try {
+    source = await server.getAccount(from);
+  } catch {
+    throw new NotSentError(
+      `the signing account could not be read from ${network.name}: it may never have held XLM. Nothing was sent`,
+    );
+  }
+  const tx = new TransactionBuilder(source, { fee: '100', networkPassphrase: network.networkPassphrase })
+    .addOperation(
+      Operation.createCustomContract({
+        address: Address.fromString(from),
+        wasmHash: Buffer.from(options.wasmHash, 'hex'),
+        salt: Buffer.from(options.salt),
+        constructorArgs: makingArgs(terms),
+      }),
+    )
+    .setTimeout(options.validFor ?? 120)
+    .build();
+  const sim = await server.simulateTransaction(tx);
+  if (rpc.Api.isSimulationError(sim)) return refused(new Error(sim.error));
+  if (rpc.Api.isSimulationRestore(sim)) {
+    throw new NotSentError(
+      'part of what this call touches has been archived by the network and must be restored first. Nothing was sent',
+    );
+  }
+  const built = rpc.assembleTransaction(tx, sim).build().toXDR();
+  if (options.onlyCode) allowOnlyCode(built, options.onlyCode);
+  return { xdr: built, plan: contractCreatedBy(network, from, Buffer.from(options.salt).toString('hex')) };
 }
 
 /** The plan's terms as they stand now. */
@@ -610,7 +683,17 @@ export type FixedPlanCall =
   /** Returns the whole latest charge of subscription `number` of account `payer` and ends it. */
   | { call: 'plan_undo'; plan: string; payer: bigint; number: number }
   /** Nothing is billed until `until` (Unix time); 0 ends a pause. */
-  | { call: 'plan_pause'; plan: string; payer: bigint; number: number; until: number };
+  | { call: 'plan_pause'; plan: string; payer: bigint; number: number; until: number }
+  /**
+   * The merchant's own call: pays `amount` of the plan's income out of Berth to `to`. Signed by the address
+   * the plan names as its merchant; only what time has earned leaves.
+   */
+  | { call: 'plan_pay_out'; plan: string; to: string; amount: bigint }
+  /**
+   * Frees what the latest charges of these subscriptions have earned by time, so that the merchant can take
+   * it out. Anyone may send it; one that can still be undone is passed over.
+   */
+  | { call: 'plan_release'; plan: string; subscriptions: { payer: bigint; number: number }[] };
 
 /**
  * Builds a subscriber's call of a plan for a wallet to sign, as `buildCall`
@@ -625,9 +708,17 @@ export async function buildFixedPlanCall(
   const { network, from } = options;
   const server = rpcServer(network);
   const args =
-    what.call === 'plan_pause'
-      ? [u64(what.payer), u32(what.number), u64(what.until)]
-      : [u64(what.payer), u32(what.number)];
+    what.call === 'plan_pay_out'
+      ? [new Address(what.to).toScVal(), i128(what.amount)]
+      : what.call === 'plan_release'
+        ? [
+            xdr.ScVal.scvVec(
+              what.subscriptions.map((one) => xdr.ScVal.scvVec([u64(one.payer), u32(one.number)])),
+            ),
+          ]
+        : what.call === 'plan_pause'
+          ? [u64(what.payer), u32(what.number), u64(what.until)]
+          : [u64(what.payer), u32(what.number)];
   let source: Account;
   try {
     source = await server.getAccount(from);
@@ -649,7 +740,11 @@ export async function buildFixedPlanCall(
                 : 'cancel'
               : what.call === 'plan_undo'
                 ? 'undo'
-                : 'pause',
+                : what.call === 'plan_pay_out'
+                  ? 'pay_out'
+                  : what.call === 'plan_release'
+                    ? 'release_all'
+                    : 'pause',
         args,
       }),
     )

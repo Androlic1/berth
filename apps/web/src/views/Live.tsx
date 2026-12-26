@@ -200,6 +200,8 @@ interface Step {
   state: StepState;
   detail?: string;
   hash?: string;
+  /** What the step is waiting for right now, while it runs. */
+  doing?: string;
 }
 
 const AMOUNT = toUnits('5');
@@ -243,7 +245,16 @@ const ELSEWHERE =
  */
 const MOST_FEE = 3_000_000_000n;
 
-type Run = (index: number, work: () => Promise<Partial<Step> | void>) => Promise<void>;
+/** Runs step `index`; `say` tells the visitor what the step is waiting for while it runs. */
+type Run = ((
+  index: number,
+  work: (say: (doing: string) => void) => Promise<Partial<Step> | void>,
+) => Promise<void>) & {
+  /** Waits for the visitor's test key to be funded, saying so on the first step: the faucet can take a while. */
+  funded: () => Promise<void>;
+};
+
+const FAUCET = 'getting test coins from the testnet faucet for a test wallet made in this browser…';
 
 /**
  * Goes through the steps of `plan` one after another, showing each as it
@@ -257,20 +268,48 @@ async function inSteps(
   const list: Step[] = plan.map((title) => ({ title, state: 'todo' }));
   const draw = () => tell({ steps: list.map((step) => ({ ...step })) });
   tell({ busy: true, problem: null, tooDear: false });
-  const run: Run = async (index, work) => {
+  const step = async (
+    index: number,
+    work: (say: (doing: string) => void) => Promise<Partial<Step> | void>,
+  ) => {
     list[index]!.state = 'running';
     draw();
+    const say = (doing: string) => {
+      list[index]!.doing = doing;
+      draw();
+    };
     try {
-      Object.assign(list[index]!, (await work()) ?? {});
+      Object.assign(list[index]!, (await work(say)) ?? {});
     } catch (error) {
       list[index]!.state = 'failed';
+      list[index]!.doing = undefined;
       draw();
       throw error;
     }
+    list[index]!.doing = undefined;
     // A step that said it did not do its work keeps saying so.
     if (list[index]!.state === 'running') list[index]!.state = 'done';
     draw();
   };
+  const run: Run = Object.assign(step, {
+    funded: async () => {
+      const first = list[0]!;
+      if (loadVisitor()?.funded) return fundedVisitor();
+      first.state = 'running';
+      first.doing = FAUCET;
+      draw();
+      try {
+        await fundedVisitor();
+      } catch (error) {
+        first.state = 'failed';
+        first.doing = undefined;
+        draw();
+        throw error;
+      }
+      first.doing = undefined;
+      draw();
+    },
+  });
   const all = async () => {
     draw();
     await body(run);
@@ -413,6 +452,19 @@ export async function visitorAccount(berth: Berth): Promise<{ id: bigint; hash?:
 }
 
 /**
+ * The account of the visitor's key that is paid from the wallet: opened
+ * once, remembered, and never paid into ahead, so that every charge on it
+ * goes through the purse and is covered by the wallet's budget and switch.
+ */
+export async function walletPaidAccount(berth: Berth): Promise<{ id: bigint; hash?: string }> {
+  const kept = loadVisitor()!.fromWallet;
+  if (kept) return { id: BigInt(kept) };
+  const opened = await berth.openAccount();
+  saveVisitor({ ...loadVisitor()!, fromWallet: opened.value.toString() });
+  return { id: opened.value, hash: opened.hash };
+}
+
+/**
  * One subscription from start to refund, on a plan that stands on the
  * ledger: the visitor's test key subscribes, the plan bills its price, a
  * second charge in the same period is refused, and the visitor cancels and
@@ -423,7 +475,7 @@ async function runStory(): Promise<void> {
   if (anyBusy() || !story) return;
   showTelling({ record: undefined, back: undefined });
   await inSteps(STORY_PLAN, showTelling, async (run) => {
-    await fundedVisitor();
+    await run.funded();
     const key = Keypair.fromSecret(loadVisitor()!.secret);
     const berth = new Berth({
       contractId: REFERENCE_CONTRACT,
@@ -432,12 +484,14 @@ async function runStory(): Promise<void> {
       maxFee: MOST_FEE,
     });
     let id = 0n;
-    await run(0, async () => {
+    await run(0, async (say) => {
+      say('opening your account in the contract…');
       const opened = await visitorAccount(berth);
       id = opened.id;
       let hash = opened.hash;
       let held = await berth.balance(id, XLM);
       if (held < story.price) {
+        say(`paying ${money(AMOUNT, XLM)} of test money into account ${id}…`);
         hash = (await berth.deposit(id, XLM, AMOUNT)).hash;
         held = await berth.balance(id, XLM);
       }
@@ -659,23 +713,79 @@ const passkeysHere = () =>
   typeof window.PublicKeyCredential === 'function' &&
   typeof navigator.credentials?.create === 'function';
 
+/**
+ * Seconds the page waits for the device to answer a passkey prompt. A device
+ * with a screen lock answers in a few; a browser with no authenticator at
+ * all never does, and would otherwise hold the card on its first step.
+ */
+const PASSKEY_WAIT = 120;
+
+/** The prompt being waited for, while there is one: the page can stop waiting. */
+let passkeyPrompt: { stop: () => void } | undefined;
+
+/**
+ * Asks the device and waits no longer than `PASSKEY_WAIT`. When the time is
+ * up, or the visitor stops the wait, the browser is told to close its prompt
+ * and the step ends with a sentence that says what happened. Nothing was
+ * signed by then, so nothing is sent.
+ */
+async function askDevice<T>(ask: (giveUp: AbortSignal) => Promise<T>): Promise<T> {
+  const giveUp = new AbortController();
+  let why: 'time' | 'stopped' | undefined;
+  const end = (reason: 'time' | 'stopped') => {
+    why ??= reason;
+    giveUp.abort();
+  };
+  const timer = setTimeout(() => end('time'), PASSKEY_WAIT * 1000);
+  passkeyPrompt = { stop: () => end('stopped') };
+  for (const tell of watchers) tell();
+  // A browser that does not heed the signal is not waited for either.
+  const gaveUp = new Promise<never>((_, reject) =>
+    giveUp.signal.addEventListener('abort', () => reject(new DOMException('given up', 'AbortError'))),
+  );
+  const answer = ask(giveUp.signal);
+  answer.catch(() => undefined);
+  try {
+    return await Promise.race([answer, gaveUp]);
+  } catch (error) {
+    if (why === 'time') {
+      throw new Error(
+        `this device did not answer the passkey prompt in ${PASSKEY_WAIT / 60} minutes, so nothing was signed and nothing was sent. A browser with no screen lock, fingerprint reader or security key shows no prompt at all; on a phone or a computer that has one, try again.`,
+      );
+    }
+    if (why === 'stopped') {
+      throw new Error(
+        'you stopped waiting for the passkey prompt, so nothing was signed and nothing was sent.',
+      );
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+    passkeyPrompt = undefined;
+    for (const tell of watchers) tell();
+  }
+}
+
 /** Asks the device for a new passkey with a P-256 key and returns its id and public key. */
 async function makePasskey(): Promise<{ credential: string; key: string; verified: boolean }> {
-  const made = (await navigator.credentials.create({
-    publicKey: {
-      challenge: crypto.getRandomValues(new Uint8Array(32)),
-      rp: { name: 'Berth' },
-      user: {
-        id: crypto.getRandomValues(new Uint8Array(16)),
-        name: 'Berth test account',
-        displayName: 'Berth test account',
+  const made = (await askDevice((signal) =>
+    navigator.credentials.create({
+      signal,
+      publicKey: {
+        challenge: crypto.getRandomValues(new Uint8Array(32)),
+        rp: { name: 'Berth' },
+        user: {
+          id: crypto.getRandomValues(new Uint8Array(16)),
+          name: 'Berth test account',
+          displayName: 'Berth test account',
+        },
+        // -7 is ES256: ECDSA on P-256 with SHA-256, the signature the network can check.
+        pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
+        authenticatorSelection: { residentKey: 'preferred', userVerification: 'preferred' },
+        attestation: 'none',
       },
-      // -7 is ES256: ECDSA on P-256 with SHA-256, the signature the network can check.
-      pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
-      authenticatorSelection: { residentKey: 'preferred', userVerification: 'preferred' },
-      attestation: 'none',
-    },
-  })) as PublicKeyCredential | null;
+    }),
+  )) as PublicKeyCredential | null;
   const spki = (made?.response as AuthenticatorAttestationResponse | undefined)?.getPublicKey?.();
   if (!made || !spki) throw new Error('the device made no passkey with a P-256 key');
   // Byte 32 of the authenticator's data holds its flags; bit 2 says it verified who the person is.
@@ -692,13 +802,16 @@ async function makePasskey(): Promise<{ credential: string; key: string; verifie
 /** Signing with the passkey: the device asks the person, and signs the 32 bytes as its challenge. */
 function signWithPasskey(credential: string, verified: boolean): PasskeySign {
   return async (challenge) => {
-    const got = (await navigator.credentials.get({
-      publicKey: {
-        challenge: challenge as BufferSource,
-        allowCredentials: [{ type: 'public-key', id: fromBase64Url(credential) }],
-        userVerification: verified ? 'required' : 'discouraged',
-      },
-    })) as PublicKeyCredential | null;
+    const got = (await askDevice((signal) =>
+      navigator.credentials.get({
+        signal,
+        publicKey: {
+          challenge: challenge as BufferSource,
+          allowCredentials: [{ type: 'public-key', id: fromBase64Url(credential) }],
+          userVerification: verified ? 'required' : 'discouraged',
+        },
+      }),
+    )) as PublicKeyCredential | null;
     if (!got) throw new Error('the device returned no signature');
     const response = got.response as AuthenticatorAssertionResponse;
     return {
@@ -769,7 +882,7 @@ async function runPasskey(): Promise<void> {
   if (anyBusy() || !passkeysHere()) return;
   showPasskeying({ standing: undefined, left: false, charged: undefined });
   await inSteps(PASSKEY_PLAN, showPasskeying, async (run) => {
-    await fundedVisitor();
+    await run.funded();
     const fees = Keypair.fromSecret(loadVisitor()!.secret);
     const berth = new Berth({
       contractId: REFERENCE_CONTRACT,
@@ -925,7 +1038,7 @@ async function endPasskey(): Promise<void> {
   const kept = loadPasskey();
   if (anyBusy() || !standing || !kept?.account) return;
   await inSteps(PASSKEY_END_PLAN, showPasskeying, async (run) => {
-    await fundedVisitor();
+    await run.funded();
     const fees = Keypair.fromSecret(loadVisitor()!.secret);
     const berth = new Berth({ contractId: REFERENCE_CONTRACT, network: NETWORK });
     const asPasskey = (call: Parameters<typeof callAsPasskey>[0]['call']) =>
@@ -983,7 +1096,7 @@ async function pay(): Promise<void> {
   await inSteps(PLAN, show, async (run) => {
     let visitor: Visitor = { contract: REFERENCE_CONTRACT, secret: '' };
     await run(0, async () => {
-      await fundedVisitor();
+      await run.funded();
       // Read after the wait: an earlier payment, here or in another tab, may have opened the account meanwhile.
       visitor = loadVisitor()!;
       return { detail: short(Keypair.fromSecret(visitor.secret).publicKey(), 8, 8) };
@@ -1122,7 +1235,7 @@ async function runPlan(): Promise<void> {
   if (anyBusy()) return;
   showPlanning({ standing: undefined, left: false });
   await inSteps(MERCHANT_PLAN, showPlanning, async (run) => {
-    await fundedVisitor();
+    await run.funded();
     const merchant = Keypair.fromSecret(loadVisitor()!.secret);
     const subscriber = Keypair.random();
     const read = new Berth({ contractId: REFERENCE_CONTRACT, network: NETWORK });
@@ -1348,7 +1461,7 @@ async function runShared(): Promise<void> {
   await inSteps(SHARED_PLAN, showSharing, async (run) => {
     let key = Keypair.random();
     await run(0, async () => {
-      await fundedVisitor();
+      await run.funded();
       key = Keypair.fromSecret(loadVisitor()!.secret);
       return { detail: short(key.publicKey(), 8, 8) };
     });
@@ -1532,7 +1645,7 @@ async function runPurse(): Promise<void> {
   if (anyBusy()) return;
   showPursing({ shown: false });
   await inSteps(WALLET_PLAN, showPursing, async (run) => {
-    await fundedVisitor();
+    await run.funded();
     const key = Keypair.fromSecret(loadVisitor()!.secret);
     const wallet = key.publicKey();
     const berth = new Berth({
@@ -1546,16 +1659,9 @@ async function runPurse(): Promise<void> {
 
     let id = 0n;
     await run(0, async () => {
-      const kept = loadVisitor()!.fromWallet;
-      let hash: string | undefined;
-      if (kept) {
-        id = BigInt(kept);
-      } else {
-        const opened = await berth.openAccount();
-        id = opened.value;
-        hash = opened.hash;
-        saveVisitor({ ...loadVisitor()!, fromWallet: id.toString() });
-      }
+      const opened = await walletPaidAccount(berth);
+      id = opened.id;
+      const hash = opened.hash;
       const [held, inWallet] = await Promise.all([
         berth.balance(id, XLM),
         tokenBalance(NETWORK, XLM, wallet),
@@ -1699,7 +1805,7 @@ async function runPurse(): Promise<void> {
 async function subscribe(): Promise<void> {
   if (anyBusy()) return;
   await inSteps(SUBSCRIPTION_PLAN, showSubscribing, async (run) => {
-    await fundedVisitor();
+    await run.funded();
     const visitor = loadVisitor()!;
     if (!visitor.id) throw new Error('make the payment first: the subscription is paid from your account');
     const id = BigInt(visitor.id);
@@ -1793,6 +1899,7 @@ export function Live(props: { sandbox?: ReactNode; sandboxOpen?: boolean }) {
   const [plan, setPlan] = useState(planning);
   const [purse, setPurse] = useState(pursing);
   const [told, setTold] = useState(telling);
+  const [prompting, setPrompting] = useState(false);
   const [cost, setCost] = useState(openingCosts);
   // Which of the things under “Try more” are open: none on a first visit, and one whose run is on the page.
   const [open, setOpen] = useState<ReadonlySet<string>>(() => {
@@ -1852,6 +1959,7 @@ export function Live(props: { sandbox?: ReactNode; sandboxOpen?: boolean }) {
       setPlan(planning);
       setPurse(pursing);
       setTold(telling);
+      setPrompting(passkeyPrompt !== undefined);
       setCost(openingCosts);
       if (payment.credited) {
         // Shown once: a later read of the ledger is newer than this.
@@ -1917,8 +2025,8 @@ export function Live(props: { sandbox?: ReactNode; sandboxOpen?: boolean }) {
                 refused, then cancel and get the unused part back.
               </p>
               <p className="hint">
-                Five real transactions on Stellar testnet, each with a link. No wallet, no sign-up, test money
-                only.
+                Five steps on Stellar testnet. Four send real transactions and link to them; one is a charge
+                the plan refuses, which sends nothing. No wallet, no sign-up, test money only.
               </p>
             </>
           )}
@@ -1928,8 +2036,8 @@ export function Live(props: { sandbox?: ReactNode; sandboxOpen?: boolean }) {
               You paid <strong>{money(story.price - told.back.refund, XLM)}</strong> for the time you used and
               got <strong>{money(told.back.refund, XLM)}</strong> back, without asking the merchant.{' '}
               {told.record && <PlanRecord record={told.record} />}{' '}
-              <a className="link" href="#/mine">
-                See everything this wallet is subscribed to
+              <a className="link" href="#/mine" data-story-mine>
+                See this wallet’s subscriptions, with the one you just cancelled
               </a>
             </p>
           )}
@@ -2114,6 +2222,13 @@ export function Live(props: { sandbox?: ReactNode; sandboxOpen?: boolean }) {
                 </button>
               )}
             </div>
+            <p className="hint">
+              With a wallet of your own instead of a test key:{' '}
+              <a className="link" href="#/merchant" data-plan-merchant>
+                make a plan, share its link and get paid, in three steps
+              </a>
+              .
+            </p>
             <How>
               A subscriber’s limit says how much a merchant can take. A plan says what the merchant will take,
               and the merchant cannot break it: the plan is a contract that opens the merchant account for
@@ -2192,6 +2307,21 @@ export function Live(props: { sandbox?: ReactNode; sandboxOpen?: boolean }) {
                 </p>
               )}
               {pk.steps && <StepList steps={pk.steps} />}
+              {prompting && (
+                <p className="hint" role="status" data-passkey-waiting>
+                  Waiting for this device to show its passkey prompt and for your answer. If no prompt
+                  appears, this browser has nothing to make a passkey with; the page stops waiting after{' '}
+                  {PASSKEY_WAIT / 60} minutes.{' '}
+                  <button
+                    type="button"
+                    className="link"
+                    data-action="passkey-stop"
+                    onClick={() => passkeyPrompt?.stop()}
+                  >
+                    Stop waiting
+                  </button>
+                </p>
+              )}
               {pk.standing && pk.charged !== undefined && !pk.busy && !pk.left && (
                 <p data-passkey-standing>
                   This device’s passkey is subscribed already: account {String(pk.standing.id)}, charged{' '}
@@ -2474,17 +2604,17 @@ export function Live(props: { sandbox?: ReactNode; sandboxOpen?: boolean }) {
           {balanced === undefined ? (
             'Reading the ledger…'
           ) : balanced ? (
-            <>
+            <span className="live-held">
               <span className="tick">✓</span> It holds everything it owes.
-            </>
+            </span>
           ) : (
             'It holds less than it owes.'
           )}{' '}
           {facts?.guardian && (
-            <>
+            <span className="live-held">
               <span className="tick">✓</span> A post-quantum guardian key ({facts.guardian}…) has to sign
               before its code can change.
-            </>
+            </span>
           )}{' '}
           On this demo deployment the author runs every attester and holds the admin key.
         </p>
@@ -2561,6 +2691,11 @@ function StepList({ steps }: { steps: Step[] }) {
           </span>
           <span>
             {step.title}
+            {step.doing && step.state === 'running' && (
+              <small className="step-doing" role="status">
+                {step.doing}
+              </small>
+            )}
             {step.detail && <small>{step.detail}</small>}
             {step.hash && (
               <small>

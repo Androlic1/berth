@@ -457,6 +457,22 @@ try {
   await shot(page, 'live-story-phone');
   await page.setViewportSize({ width: 1440, height: 900 });
 
+  // In a browser that has never been here the first step takes the longest: it says what it is waiting for.
+  const firstVisit = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const arrival = watch(await firstVisit.newPage());
+  await arrival.goto(url);
+  await arrival.locator('[data-action="hero-charge"]').click();
+  const doing = arrival.locator('[data-live-story] .step-doing').first();
+  await doing.waitFor({ timeout: 60_000 }).catch(() => {});
+  const doingText = (await doing.count()) ? await text(doing) : '';
+  check(
+    /getting test coins from the testnet faucet|opening your account in the contract|paying 5 XLM of test money into account/.test(
+      doingText,
+    ),
+    `while the first step of the story runs it says what it is doing: “${doingText}”`,
+  );
+  await firstVisit.close();
+
   // My subscriptions for someone who has nothing: one button first, the wallet chooser only when asked for.
   const fresh = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const newcomer = watch(await fresh.newPage());
@@ -494,15 +510,28 @@ try {
   await shot(newcomer, 'mine-start-phone');
   const madeAt = Date.now();
   await tryButton.click();
-  await newcomer
-    .locator('[data-mine-sub]')
+  const making = newcomer.locator('.mine [role="status"]').filter({ hasText: /Step \d of 5/ });
+  await making
     .first()
+    .waitFor({ timeout: 60_000 })
+    .catch(() => {});
+  check((await making.count()) === 1, 'while it runs the page says which of its five steps it is on');
+  await newcomer
+    .locator('[data-mine-note]')
+    .filter({ hasText: 'was billed 2 XLM' })
     .waitFor({ timeout: 240_000 })
     .catch(() => {});
   check(
     (await newcomer.locator('[data-mine-sub]').count()) === 1 &&
-      /was billed 2 XLM/.test(await text(newcomer.locator('[data-mine-note]'))),
+      /was billed 2 XLM, taken from the wallet/.test(await text(newcomer.locator('[data-mine-note]'))),
     `one press makes the test wallet and its one subscription, in ${Math.round((Date.now() - madeAt) / 1000)} s`,
+  );
+  const only = await text(newcomer.locator('[data-mine-sub]'));
+  check(
+    /paid from your wallet/.test(only) &&
+      /taken from your wallet at that moment/.test(only) &&
+      (await newcomer.locator('[data-mine-uncovered]').count()) === 0,
+    'that subscription is paid from the wallet, with nothing kept in the contract, so the budget and Stop all cover it',
   );
   check(
     await newcomer.evaluate(() => {
@@ -524,6 +553,37 @@ try {
     'the long explanation is closed under “How this works”, and the page says which wallet signs',
   );
   await shot(newcomer, 'mine-made-phone');
+  // The headline and the row agree: after Stop all, the one subscription says its next charge is refused.
+  await newcomer.locator('[data-action="mine-stop"]').click();
+  await newcomer
+    .locator('[data-mine-stopped]')
+    .waitFor({ timeout: 90_000 })
+    .catch(() => {});
+  const stoppedRow = await text(newcomer.locator('[data-mine-sub]'));
+  check(
+    (await newcomer.locator('[data-mine-stopped]').count()) === 1 &&
+      /You have stopped charges from your wallet, so it will be refused/.test(stoppedRow) &&
+      !/account \d+ holds/.test(stoppedRow) &&
+      (await newcomer.locator('[data-mine-still]').count()) === 0,
+    'after Stop all the page says everything is stopped and the subscription says its next charge will be refused',
+  );
+  await shot(newcomer, 'mine-stopped-phone');
+  check(
+    await newcomer.evaluate(() => {
+      const top = document.querySelector('.pub-top').getBoundingClientRect();
+      const brand = document.querySelector('.pub-top .brand').getBoundingClientRect();
+      const audit = document.querySelector('.pub-top .pub-audit').getBoundingClientRect();
+      // One row: the link to the audit sits beside the name, not under it, and nothing wraps.
+      return (
+        top.height <= 76 &&
+        audit.top < brand.bottom &&
+        audit.bottom > brand.top &&
+        audit.height <= 28 &&
+        document.documentElement.scrollWidth <= window.innerWidth
+      );
+    }),
+    'on a phone the header of the page is one compact row',
+  );
   await fresh.close();
 
   // My subscriptions: what this wallet has across merchants, what cancelling returns, one budget, one switch.
@@ -539,6 +599,23 @@ try {
   );
   const fromWallet = mine.locator('[data-mine-sub]').filter({ hasText: 'paid from your wallet' });
   check((await fromWallet.count()) >= 1, 'it lists the subscription that is paid from the wallet');
+  // The subscription the story cancelled is there too, with what came back, read from the plan's own event.
+  const ended = mine.locator('[data-mine-ended]').first();
+  await ended.waitFor({ timeout: 60_000 }).catch(() => {});
+  const endedText = (await ended.count()) ? await text(ended) : '';
+  check(
+    /2 XLM every 10 minutes/.test(endedText) &&
+      /Cancelled .*1\.9\d+ XLM came back in the same transaction and the merchant kept 0\.0\d+ XLM/.test(
+        endedText,
+      ) &&
+      (await ended.locator('a[href*="/tx/"]').count()) === 1,
+    `the subscription the story cancelled is listed as ended, with the refund and its transaction: ${endedText.slice(0, 120)}…`,
+  );
+  check(
+    /ended earlier, shown below/.test(await text(mine.locator('[data-mine-summary]'))) &&
+      (await mine.locator('[data-mine-holds]').count()) >= 1,
+    'the summary points to it, and the account that got the refund is shown with what it holds',
+  );
   await page.locator('[data-action="mine-make"]').first().click();
   await mine
     .locator('[data-mine-note]')
@@ -555,6 +632,10 @@ try {
   check(
     /2 XLM every 10 minutes/.test(plannedText) && /Next charge 2 XLM from/.test(plannedText),
     'the plan’s price and the time of the next charge are shown',
+  );
+  check(
+    /paid from your wallet/.test(plannedText) && /taken from your wallet at that moment/.test(plannedText),
+    'it is paid from the wallet at the moment of the charge, not from a balance',
   );
   check(
     /Track record .*charged \d+ times, none undone, \d+ cancelled with a refund, price never raised/.test(
@@ -594,6 +675,11 @@ try {
   check(
     /You have stopped charges from your wallet/.test(await text(fromWallet.first())),
     'and the subscription paid from the wallet says its next charge will be refused',
+  );
+  check(
+    /You have stopped charges from your wallet/.test(await text(planned.first())) &&
+      (await mine.locator('[data-mine-uncovered], [data-mine-still]').count()) === 0,
+    'so does the demo plan’s subscription: no row is left that Stop all does not cover',
   );
   // The charge is then refused on the ledger, not only on this page.
   await page.goto(url);
@@ -637,7 +723,7 @@ try {
     .waitFor({ timeout: 90_000 })
     .catch(() => {});
   check(
-    /The plan returned the unused share of the last charge, about [\d.]+ XLM, to account \d+/.test(
+    /The plan returned the unused share of the last charge, about [\d.]+ XLM, to your wallet/.test(
       await text(mine.locator('[data-mine-note]')),
     ),
     'cancelling there returns the unused share in the same transaction',

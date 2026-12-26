@@ -968,7 +968,7 @@ function Receipt({
 export function PublicShell(props: { contractId?: string; network?: string; children: React.ReactNode }) {
   return (
     <div className="pub">
-      <header className="pub-top">
+      <header className="pub-top pub-top-row">
         <a className="brand" href="#">
           <Logo />
           <div>
@@ -977,8 +977,13 @@ export function PublicShell(props: { contractId?: string; network?: string; chil
           </div>
         </a>
         {props.contractId && (
-          <a className="link pub-audit" href={`#/audit/${props.contractId}`}>
-            Check this contract’s books ↗
+          <a
+            className="link pub-audit"
+            href={`#/audit/${props.contractId}`}
+            aria-label="Check this contract’s books"
+          >
+            <span className="pub-audit-long">Check this contract’s books</span>
+            <span className="pub-audit-short">Audit</span> ↗
           </a>
         )}
       </header>

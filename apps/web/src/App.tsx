@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Merchant } from './views/Merchant';
 import { Mine } from './views/Mine';
 import { Real } from './views/Real';
 import { PublicAccount } from './views/PublicAccount';
@@ -68,6 +69,11 @@ export function App() {
   // Everything one wallet is subscribed to, across merchants.
   if (hash === '/mine') return <Mine />;
   if (hash === '/mainnet') return <Real />;
+  // A merchant's way in: make a plan with a wallet, or open one by its address.
+  if (hash === '/merchant' || hash.startsWith('/merchant/') || hash.startsWith('/merchant?')) {
+    const plan = hash.startsWith('/merchant/') ? decoded(hash.slice(10).split('?')[0]!) : undefined;
+    return <Merchant plan={plan || undefined} />;
+  }
   // An address this site has no page for is said to be that; it is not answered with the first page.
   if (hash.startsWith('/')) return <NotFound path={hash} />;
   return <Home />;

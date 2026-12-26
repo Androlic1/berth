@@ -131,7 +131,7 @@ makes its own keys and deploys its own contract.
 
 To check it without a person, `npm run web:e2e` drives the pages in a browser with Playwright, which is not a
 dependency of this repository (the first lines of `scripts/web-lib.mjs` have the command that installs it). It
-builds the site, then runs eleven scripts, each of which can be run alone once the site is built and prints
+builds the site, then runs twelve scripts, each of which can be run alone once the site is built and prints
 `PASSED`:
 
 - `scripts/web-walkthrough.mjs`: the sandbox through the whole flow, in XLM and in its test USDC
@@ -147,7 +147,8 @@ builds the site, then runs eleven scripts, each of which can be run alone once t
   sandbox, a subscription on it that is charged once, refused a second charge and ended, a charge paid
   from the visitor's wallet through the purse with nothing paid in ahead, the first card (one subscription
   from start to refund on the standing plan), the page of my subscriptions (`#/mine`: what cancelling
-  returns, the budget, stop and resume, a cancellation with its refund) and the not-found page
+  returns, the budget, stop and resume on a subscription paid from the wallet, the subscription the first card
+  cancelled listed with its refund, a cancellation with its refund) and the not-found page
 - `scripts/web-passkey.mjs`: the landing page's card for a subscriber with no wallet: a passkey of Chromium's
   virtual authenticator opens an account, agrees to a limit, is charged, cancels and takes its money out
 - `scripts/web-plan.mjs`: the landing page's merchant card: a plan made by the browser's key, billed, the
@@ -155,13 +156,16 @@ builds the site, then runs eleven scripts, each of which can be run alone once t
   subscribe and account pages reading the recorded plan
 - `scripts/web-plan-wallet.mjs`: a plan on the sandbox's contract, subscribed to through its link and paused,
   resumed and undone from the account page with the sandbox's customer key
+- `scripts/web-merchant.mjs`: the page for merchants (`#/merchant`) on the reference contract, with stand-ins
+  for two wallets: a plan made by the merchant's wallet, its float, the subscribe link and the button's tag, a
+  customer who subscribes through the link, a bill, what the charge earned freed and taken out
 - `scripts/web-mainnet.mjs`: the mainnet page (`#/mainnet`): that it asks no wallet for anything while no plan is
   recorded there, and its five steps rehearsed against testnet with a stand-in for the wallet
 
 Four pages work without the sandbox, for any Berth contract on testnet: `#/audit/<contract id>`,
 `#/pay/<W address>`, `#/subscribe/<merchant W address>?price=..&every=..` and `#/account/<W address>`.
 `#/mine` shows what a connected wallet, or the test key of the browser, is subscribed to on the reference
-contract. For
+contract, and `#/merchant` is where a merchant's wallet makes a plan, gets its link, bills and takes income out. For
 example http://localhost:5173/#/audit/ followed by the contract id from the README.
 
 `npm run web:build` produces a static site in `apps/web/dist` that can be hosted anywhere. The workflow
@@ -170,7 +174,7 @@ example http://localhost:5173/#/audit/ followed by the contract id from the READ
 ## Tests
 
 ```
-npm test             # SDK, attester, audit, biller, command line, plan links, button tag: 261 tests, no network
+npm test             # SDK, attester, audit, biller, command line, plan links, button tag, the merchant's page: 264 tests, no network
 cargo test           # contracts: 184 tests, about three minutes once built (two property tests take most of it)
 ```
 

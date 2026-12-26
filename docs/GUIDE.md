@@ -494,7 +494,11 @@ back to the subscriber on a cancellation. Keep a small float of the merchant's o
 keeps a fee the account receives less than the price, and the plan bills only while the account holds
 everything set aside (`FloatTooLow` otherwise). `berth fixed-plan show <plan>` prints the terms, the record
 and what is set aside and free; `berth fixed-plan cancel <plan> <payer-id> <number> [--to-wallet]` is the
-subscriber's cancellation from a terminal.
+subscriber's cancellation from a terminal. For the merchant, `berth fixed-plan create --price 5 --every 30d`
+makes a plain plan (no trial, undo or pause) with its float and prints the subscribe link, `berth fixed-plan
+bill <plan> <payer-id> <number>` bills one subscriber, and `berth fixed-plan pay-out <plan>` takes out what is
+free and leaves the float in. A wallet does the same on the site's page `#/merchant`, through
+`buildFixedPlanDeploy`, which returns the transaction for the wallet to sign and the address the plan will have.
 
 `signer` is a wallet's key or `{ account, sign }` for a passkey. The plan's refusals arrive as `FixedPlanError`
 with a `reason` such as `NotDue`, `Paused`, `HeldBack`, `TooLate` or `UndoUsed`; Berth's own, such as `LimitExceeded` when the

@@ -1,0 +1,708 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  WrongSignerError,
+  depositAddress,
+  fromUnits,
+  toUnits,
+  type FixedPlanMaking,
+  type WalletCall,
+} from '@berth/sdk';
+import { buttonDemoLink, buttonTag, type ButtonPlan } from '../button';
+import {
+  earnedNotFreed,
+  feeOn,
+  readPlan,
+  subscriberState,
+  type PlanState,
+  type Subscriber,
+} from '../merchant';
+import { periodText, planLink } from '../plan';
+import { TESTNET_PLACE } from '../places';
+import { recordText } from '../record';
+import { REFERENCE_CONTRACT } from '../reference';
+import { XLM } from '../sandbox';
+import { SignerClock, SignerPick, SignerSending, type Signer } from '../signer';
+import {
+  Chip,
+  Copy,
+  TokenSelect,
+  Tx,
+  explain,
+  money,
+  parseAmount,
+  short,
+  tokenName,
+  useTokenNames,
+} from '../ui';
+import { PublicShell } from './PublicPay';
+import { when } from './PublicSubscribe';
+
+/** The contract of Circle's test USDC on Stellar testnet. */
+const TEST_USDC = 'CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA';
+
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** The periods the page offers. The first is for trying it: a second charge falls due while you watch. */
+const PERIODS: [number, string][] = [
+  [600, '10 minutes (to try it)'],
+  [86_400, 'day'],
+  [604_800, '7 days'],
+  [2_592_000, '30 days'],
+];
+
+/** How many subscribers billed in one period the float put in here covers. */
+const FLOAT_FOR = 10n;
+
+/** The plans made in this browser, by address. They are public; the list only saves typing. */
+const MADE = 'berth.merchant.plans.v1';
+function madeHere(): string[] {
+  try {
+    const kept = JSON.parse(localStorage.getItem(MADE) ?? '[]') as unknown;
+    return Array.isArray(kept)
+      ? kept.filter((one): one is string => /^C[A-Z2-7]{55}$/.test(String(one)))
+      : [];
+  } catch {
+    return [];
+  }
+}
+function remember(plan: string): void {
+  try {
+    localStorage.setItem(
+      MADE,
+      JSON.stringify([plan, ...madeHere().filter((one) => one !== plan)].slice(0, 8)),
+    );
+  } catch {
+    // A browser that keeps nothing: the plan's address is in the page's own address.
+  }
+}
+
+/** The one line a step shows under its number. */
+function StepHead(props: { n: number; title: string; done?: boolean; children?: React.ReactNode }) {
+  return (
+    <header className="merchant-step-head">
+      <span className={props.done ? 'merchant-n merchant-n-done' : 'merchant-n'} aria-hidden>
+        {props.done ? '✓' : props.n}
+      </span>
+      <h2>{props.title}</h2>
+      {props.children}
+    </header>
+  );
+}
+
+/**
+ * A merchant's way in with a wallet of their own: make a plan, hand its
+ * subscribe link or button to customers, bill what is due and take out what
+ * has been earned. `plan` is the address in the page's link once a plan
+ * exists; everything shown about it is read from the ledger.
+ */
+export function Merchant({ plan }: { plan?: string }) {
+  const [signer, setSigner] = useState<Signer | null>(null);
+  const [state, setState] = useState<PlanState>();
+  const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [signed, setSigned] = useState(false);
+  const [note, setNote] = useState<{ ok: boolean; text: string; hash?: string } | null>(null);
+  const [, setTick] = useState(0);
+  const [name, setName] = useState('');
+  const [price, setPrice] = useState('2');
+  const [token, setToken] = useState(XLM);
+  const [every, setEvery] = useState(600);
+  const [opening, setOpening] = useState('');
+  useTokenNames([XLM, TEST_USDC]);
+
+  const valid = plan === undefined || /^C[A-Z2-7]{55}$/.test(plan);
+  const busyNow = useRef(false);
+  busyNow.current = busy !== null;
+  useEffect(() => {
+    setState(undefined);
+    setProblem(null);
+    if (!plan || !valid) return;
+    let live = true;
+    const look = () =>
+      readPlan(TESTNET_PLACE, plan).then(
+        (now) => {
+          if (!live || busyNow.current) return;
+          setState(now);
+          setProblem(null);
+          // Older subscriptions are still being looked for: read again soon.
+          if (!now.whole) setTimeout(() => live && !busyNow.current && void look(), 4000);
+        },
+        (error: unknown) => live && setProblem(explain(error)),
+      );
+    void look();
+    const again = setInterval(() => !busyNow.current && void look(), 12_000);
+    const tick = setInterval(() => setTick((n) => n + 1), 1000);
+    return () => {
+      live = false;
+      clearInterval(again);
+      clearInterval(tick);
+    };
+  }, [plan, valid]);
+
+  const now = state ? state.ledgerNow + Math.floor((Date.now() - state.readAt) / 1000) : 0;
+
+  /** Sends what `send` asks the wallet for, then reads the plan until it shows what was done. */
+  const act = useCallback(
+    async (
+      key: string,
+      send: (answered: () => void) => Promise<string>,
+      done: string,
+      shows: (read: PlanState) => boolean,
+    ) => {
+      if (busy !== null || !plan) return;
+      setBusy(key);
+      setSigned(false);
+      setNote(null);
+      try {
+        let hash: string;
+        try {
+          hash = await send(() => setSigned(true));
+        } catch (error) {
+          setNote({
+            ok: false,
+            text:
+              error instanceof WrongSignerError
+                ? `This needs the signature of ${error.needed.map((who) => short(who)).join(' and ')}, not of the connected address. Nothing was sent.`
+                : explain(error),
+          });
+          return;
+        }
+        let said = done;
+        try {
+          // The server may answer from a ledger before the one that took the call.
+          let read = await readPlan(TESTNET_PLACE, plan);
+          for (let tries = 0; tries < 8 && !shows(read); tries += 1) {
+            await pause(1500);
+            read = await readPlan(TESTNET_PLACE, plan);
+          }
+          setState(read);
+        } catch {
+          said = `${done} The page could not read the ledger just now and shows the change as soon as it can.`;
+        }
+        setNote({ ok: true, text: said, hash });
+      } finally {
+        setBusy(null);
+        setSigned(false);
+      }
+    },
+    [busy, plan],
+  );
+  const call = (what: WalletCall) => (answered: () => void) => signer!.send(what, undefined, answered);
+
+  const typed = parseAmount(price);
+  const make = async () => {
+    if (busy !== null || !signer?.makePlan || typed === undefined || typed <= 0n) return;
+    setBusy('make');
+    setSigned(false);
+    setNote(null);
+    const terms: Omit<FixedPlanMaking, 'berth' | 'merchant'> = {
+      token,
+      price: typed,
+      periodSeconds: every,
+      // A higher price holds only after a week's notice, or after one period where that is longer.
+      noticeSeconds: Math.max(every, 604_800),
+    };
+    try {
+      const made = await signer.makePlan(terms, () => setSigned(true));
+      remember(made.plan);
+      setNote({
+        ok: true,
+        text: `The plan is made. Its address is ${made.plan}; keep this page’s link to come back to it.`,
+        hash: made.hash,
+      });
+      const label = name.trim();
+      location.hash = `/merchant/${made.plan}${label ? `?name=${encodeURIComponent(label)}` : ''}`;
+    } catch (error) {
+      setNote({ ok: false, text: explain(error) });
+    } finally {
+      setBusy(null);
+      setSigned(false);
+    }
+  };
+
+  const show = (amount: bigint) => money(amount, state?.terms.token ?? token);
+  const terms = state?.terms;
+  const fee = state && terms ? feeOn(terms.price, state.feeBps) : 0n;
+  // The plan bills only while its account holds everything set aside; Berth's fee on a charge has to be there already.
+  const spare = state ? state.balance - state.held : 0n;
+  const needsFloat = state !== undefined && fee > 0n && spare < fee;
+  const float = fee * FLOAT_FOR;
+  // The float is left in when income is taken out: without it the plan bills nobody.
+  const payable = state ? (state.free > float ? state.free - float : 0n) : 0n;
+  const putFloat = () =>
+    act(
+      'float',
+      call({ call: 'deposit', to: terms!.account, token: terms!.token, amount: float }),
+      `${show(float)} of your own is in the plan’s account. The plan can bill now.`,
+      (read) => read.balance - read.held >= fee,
+    );
+
+  const active = state?.subscribers.filter((one) => one.subscription.active) ?? [];
+  const due = state ? active.filter((one) => subscriberState(state, one, now) === 'due') : [];
+  const bill = (one: Subscriber) =>
+    act(
+      `bill-${one.account}-${one.number}`,
+      call({ call: 'plan_bill', plan: plan!, payer: one.account, number: one.number }),
+      `Subscription ${one.account}/${one.number} was billed ${show(terms!.price)}. It is set aside in the plan’s account and becomes yours as the period passes.`,
+      (read) =>
+        read.subscribers.some(
+          (r) => r.account === one.account && r.number === one.number && r.bill.at > one.bill.at,
+        ),
+    );
+  const earned =
+    state && terms
+      ? state.subscribers.reduce((sum, one) => sum + earnedNotFreed(terms, one.bill, now), 0n)
+      : 0n;
+  const freeing =
+    state && terms ? state.subscribers.filter((one) => earnedNotFreed(terms, one.bill, now) > 0n) : [];
+  const release = () =>
+    act(
+      'release',
+      call({
+        call: 'plan_release',
+        plan: plan!,
+        subscriptions: freeing.map((one) => ({ payer: one.account, number: one.number })),
+      }),
+      'What the charges have earned so far is freed. It can be taken out now.',
+      (read) => read.held < state!.held,
+    );
+  const isMerchant = signer !== null && terms !== undefined && signer.address === terms.merchant;
+  const payOut = () =>
+    act(
+      'payout',
+      call({ call: 'plan_pay_out', plan: plan!, to: signer!.address, amount: payable }),
+      `${show(payable)} left the contract for ${short(signer!.address)}.`,
+      (read) => read.free < state!.free,
+    );
+
+  const label = (() => {
+    try {
+      return new URLSearchParams(location.hash.split('?')[1] ?? '').get('name')?.slice(0, 60) ?? '';
+    } catch {
+      return '';
+    }
+  })();
+  const site = new URL('.', location.href.split('#')[0]).href;
+  const linked: ButtonPlan | undefined = terms
+    ? {
+        address: depositAddress(REFERENCE_CONTRACT, terms.account),
+        price: fromUnits(terms.price),
+        period: terms.periodSeconds,
+        token: terms.token,
+        name: label || undefined,
+      }
+    : undefined;
+  const link = linked ? `${site}#${planLink(linked)}` : '';
+  const made = madeHere().filter((one) => one !== plan);
+
+  return (
+    <PublicShell contractId={REFERENCE_CONTRACT}>
+      <div className="pub-card pub-wide merchant" data-merchant>
+        <span className="eyebrow">Stellar testnet</span>
+        <h1>For merchants</h1>
+        <p className="lead">
+          A subscription that binds you as well as the customer. Three steps with a testnet wallet, about five
+          minutes.
+        </p>
+        <p className="merchant-cost" data-merchant-cost>
+          <strong>What it costs you.</strong> You can charge only the price, a subscriber who cancels gets the
+          unused part of the period back without asking you, and Berth keeps{' '}
+          {state ? `${state.feeBps / 100}%` : '1%'} of each charge. <strong>Why accept it.</strong> Your
+          subscribe page can show, from the ledger, that you cannot overcharge and that leaving is free: an
+          easier first payment from a customer who does not know you, and no refund requests to argue over. No
+          merchant uses this in production yet.
+        </p>
+
+        {!valid && (
+          <p className="error" data-merchant-bad>
+            This link does not name a plan: a plan’s address starts with C and is 56 characters long.{' '}
+            <a className="link" href="#/merchant">
+              Start again
+            </a>
+          </p>
+        )}
+        {plan && valid && problem && !state && (
+          <p className="error" data-merchant-bad>
+            {problem}{' '}
+            <a className="link" href="#/merchant">
+              Make a plan
+            </a>
+          </p>
+        )}
+
+        {(!plan || (valid && state)) && (
+          <SignerPick
+            contractId={REFERENCE_CONTRACT}
+            signer={signer}
+            onChange={(next) => {
+              setNote(null);
+              setSigner(next);
+            }}
+            locked={busy !== null}
+          />
+        )}
+        {note && (
+          <p className={note.ok ? 'notice notice-ok' : 'error'} role="status" data-merchant-note>
+            {note.text} {note.hash && <Tx hash={note.hash} />}
+          </p>
+        )}
+        {busy && signer?.asks && !signed && <SignerClock name={signer.name} />}
+        {busy && signer && signed && <SignerSending name={signer.name} />}
+
+        <ol className="merchant-steps">
+          <li className="merchant-step" data-merchant-step="1">
+            <StepHead n={1} title="Make the plan" done={state !== undefined && !needsFloat} />
+            {!plan && (
+              <>
+                <div className="mine-set merchant-form">
+                  <label>
+                    Price
+                    <input
+                      className="sub-amount"
+                      inputMode="decimal"
+                      value={price}
+                      onChange={(e) => setPrice(e.target.value)}
+                      aria-label="Price"
+                      data-merchant-price
+                    />
+                  </label>
+                  <TokenSelect tokens={[XLM, TEST_USDC]} value={token} onChange={setToken} />
+                  <label>
+                    every
+                    <select
+                      className="token-select"
+                      value={every}
+                      onChange={(e) => setEvery(Number(e.target.value))}
+                      aria-label="Period"
+                      data-merchant-every
+                    >
+                      {PERIODS.map(([seconds, text]) => (
+                        <option key={seconds} value={seconds}>
+                          {text}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="merchant-name">
+                    Name (optional)
+                    <input
+                      className="sub-amount"
+                      value={name}
+                      maxLength={60}
+                      onChange={(e) => setName(e.target.value)}
+                      aria-label="Name of the plan"
+                      placeholder="Pro"
+                    />
+                  </label>
+                </div>
+                <div className="account-sub-act">
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    data-action="merchant-make"
+                    disabled={busy !== null || !signer?.makePlan || typed === undefined || typed <= 0n}
+                    aria-busy={busy === 'make'}
+                    onClick={() => void make()}
+                  >
+                    {busy === 'make' && <span className="spinner" aria-hidden />}
+                    Make the plan
+                  </button>
+                  <span className="hint">
+                    {signer
+                      ? 'One signature. It creates a small contract that owns your merchant account; from then on only that contract can charge your subscribers.'
+                      : 'Connect a wallet above first. No wallet at hand? '}
+                    {!signer && (
+                      <a className="link" href="#">
+                        The first page does the same with a test key, under “Be the merchant of a plan”.
+                      </a>
+                    )}
+                  </span>
+                </div>
+                <p className="hint">
+                  A higher price can be charged only after {periodText(Math.max(every, 604_800))} of notice. A
+                  trial, a time to undo a charge and a pause are set when the plan is made from the SDK; this
+                  page makes the plain plan.
+                </p>
+              </>
+            )}
+            {plan && valid && !state && !problem && (
+              <p className="hint" role="status">
+                <span className="spinner" aria-hidden /> Reading the plan {short(plan, 4, 4)} from the ledger:
+                its terms, its record and its subscribers…
+              </p>
+            )}
+            {state && terms && (
+              <>
+                <p data-merchant-plan>
+                  <strong>
+                    {label ? `${label}: ` : ''}
+                    {show(terms.price)} every {periodText(terms.periodSeconds)}
+                  </strong>
+                  . Plan{' '}
+                  <a
+                    className="mono link"
+                    href={`https://stellar.expert/explorer/testnet/contract/${state.plan}`}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    {short(state.plan, 4, 4)}
+                  </a>{' '}
+                  owns merchant account {terms.account.toString()}; income is taken out by{' '}
+                  <span className="mono">{short(terms.merchant, 4, 4)}</span>.
+                </p>
+                {needsFloat && (
+                  <div className="account-sub-act" data-merchant-float>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      data-action="merchant-float"
+                      disabled={busy !== null || !signer}
+                      aria-busy={busy === 'float'}
+                      onClick={() => void putFloat()}
+                    >
+                      {busy === 'float' && <span className="spinner" aria-hidden />}
+                      Put {show(float)} in
+                    </button>
+                    <span className="hint">
+                      One more signature{signer ? '' : ', with a wallet connected above'}. Berth keeps{' '}
+                      {show(fee)} of each charge, and a refund is counted on the whole price, so the plan
+                      bills only while its account already holds that difference. {show(float)} covers{' '}
+                      {FLOAT_FOR.toString()} subscribers billed in the same period; it stays yours.
+                    </span>
+                  </div>
+                )}
+              </>
+            )}
+          </li>
+
+          <li className="merchant-step" data-merchant-step="2">
+            <StepHead n={2} title="Give customers the link" done={active.length > 0} />
+            {!linked ? (
+              <p className="hint">
+                The plan gets a subscribe page of its own. You send its link, or paste one script tag into
+                your site, which becomes a subscribe button.
+              </p>
+            ) : (
+              <>
+                <p className="merchant-link">
+                  <a className="mono link" href={link} target="_blank" rel="noreferrer" data-merchant-link>
+                    {link.length > 70 ? `${link.slice(0, 46)}…${link.slice(-18)}` : link}
+                  </a>{' '}
+                  <Copy text={link} label="copy the link" />
+                </p>
+                <p className="hint">
+                  A customer opens it, connects a wallet, puts money into an account of their own and signs
+                  “at most {show(terms!.price)} every {periodText(terms!.periodSeconds)}”. The page shows them
+                  that this plan binds you, and its record.
+                </p>
+                <details className="plan-button" data-plan-button>
+                  <summary>A subscribe button for your own site: one script tag</summary>
+                  <pre className="plan-button-tag mono" data-button-tag>
+                    {buttonTag(site, linked)}
+                  </pre>
+                  <p className="hint">
+                    <Copy text={buttonTag(site, linked)} label="copy the tag" />{' '}
+                    <a className="link" href={buttonDemoLink(site, linked)} target="_blank" rel="noreferrer">
+                      see it on a sample shop page ↗
+                    </a>{' '}
+                    The button is a link and nothing more: it holds no key and reads nothing from your page.
+                  </p>
+                </details>
+              </>
+            )}
+          </li>
+
+          <li className="merchant-step" data-merchant-step="3">
+            <StepHead
+              n={3}
+              title="Bill, and take out what is earned"
+              done={(state?.record.charges ?? 0) > 0}
+            />
+            {!state || !terms ? (
+              <p className="hint">
+                Once a period, anyone can send the transaction that bills a subscriber exactly the price: this
+                page with your wallet, or a scheduled job. What a charge has earned by time is yours to take
+                out; the rest waits for the period to pass.
+              </p>
+            ) : (
+              <>
+                <p className="merchant-record" data-merchant-record>
+                  The plan’s own record: <b>{recordText(state.record)}</b>.
+                  {!state.whole && ' Looking through the contract for subscriptions older than a week…'}
+                </p>
+                {state.subscribers.length === 0 ? (
+                  <p className="hint" data-merchant-none>
+                    Nobody has subscribed yet. Open the link in step 2 with another wallet to be your own
+                    first customer; this list updates by itself.
+                  </p>
+                ) : (
+                  <ul className="merchant-subs">
+                    {state.subscribers.map((one) => {
+                      const where = subscriberState(state, one, now);
+                      const acting = busy === `bill-${one.account}-${one.number}`;
+                      return (
+                        <li
+                          key={`${one.account}/${one.number}`}
+                          data-merchant-sub={`${one.account}/${one.number}`}
+                        >
+                          <span>
+                            <strong>Account {one.account.toString()}</strong>, subscription {one.number}{' '}
+                            {where === 'ended' ? (
+                              <Chip tone="mute">ended</Chip>
+                            ) : where === 'paid' ? (
+                              <Chip tone="ok">{one.bill.at === 0 ? 'in its trial' : 'paid'}</Chip>
+                            ) : where === 'paused' ? (
+                              <Chip tone="mute">paused</Chip>
+                            ) : where === 'short' ? (
+                              <Chip tone="wait">short of money</Chip>
+                            ) : (
+                              <Chip tone="info">due now</Chip>
+                            )}
+                            <small>
+                              {where === 'ended'
+                                ? one.bill.at === 0
+                                  ? 'never billed'
+                                  : `last billed ${when(BigInt(one.bill.at))}`
+                                : where === 'paid'
+                                  ? `next charge from ${when(BigInt(one.due))}`
+                                  : where === 'paused'
+                                    ? `by the subscriber, until ${when(BigInt(one.bill.pausedUntil))}`
+                                    : where === 'short'
+                                      ? `its account holds ${show(one.holds)}; it can be billed once the subscriber tops it up`
+                                      : `its account holds ${show(one.holds)}`}
+                            </small>
+                          </span>
+                          {where === 'due' && (
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-small"
+                              data-action={`merchant-bill-${one.account}-${one.number}`}
+                              disabled={busy !== null || !signer || needsFloat}
+                              aria-busy={acting}
+                              onClick={() => void bill(one)}
+                            >
+                              {acting && <span className="spinner" aria-hidden />}
+                              Bill {show(terms.price)}
+                            </button>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+                {due.length > 0 && (
+                  <p className="hint">
+                    {signer
+                      ? 'Billing is one transaction for each subscriber; your wallet pays only the network fee. Any key may send it, so a scheduled job can do the same without yours: '
+                      : 'Connect a wallet above to bill. Any key may send it, so a scheduled job can do the same without yours: '}
+                    <span className="mono">
+                      berth fixed-plan bill {short(state.plan, 4, 4)} &lt;account&gt; &lt;number&gt;
+                    </span>
+                    .
+                  </p>
+                )}
+
+                <div className="merchant-income" data-merchant-income>
+                  <span>
+                    <strong data-merchant-free>{show(payable)}</strong> can be taken out now.{' '}
+                    {float > 0n &&
+                      state.free > 0n &&
+                      `${show(state.free < float ? state.free : float)} of your own stays in as the float. `}
+                    {earned > 0n && (
+                      <>
+                        About <strong>{show(earned)}</strong> more has been earned by time and is freed by one
+                        transaction.{' '}
+                      </>
+                    )}
+                    {state.held - earned > 0n &&
+                      `${show(state.held - earned)} is set aside for time subscribers have paid for and not used yet.`}
+                  </span>
+                  <div className="account-sub-act">
+                    {earned > 0n && (
+                      <button
+                        type="button"
+                        className="btn btn-plain btn-small"
+                        data-action="merchant-release"
+                        disabled={busy !== null || !signer}
+                        aria-busy={busy === 'release'}
+                        onClick={() => void release()}
+                      >
+                        {busy === 'release' && <span className="spinner" aria-hidden />}
+                        Free what is earned
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-plain btn-small"
+                      data-action="merchant-payout"
+                      disabled={busy !== null || !isMerchant || payable <= 0n}
+                      aria-busy={busy === 'payout'}
+                      onClick={() => void payOut()}
+                    >
+                      {busy === 'payout' && <span className="spinner" aria-hidden />}
+                      Take {show(payable)} out to my wallet
+                    </button>
+                  </div>
+                  {signer && !isMerchant && (
+                    <span className="hint">
+                      Taking income out is signed by {short(terms.merchant, 4, 4)}, the wallet that made the
+                      plan; the connected one can bill and free, which anyone may.
+                    </span>
+                  )}
+                </div>
+              </>
+            )}
+          </li>
+        </ol>
+
+        <div className="merchant-open">
+          {made.length > 0 && (
+            <p className="hint" data-merchant-made>
+              Plans made in this browser:{' '}
+              {made.map((one) => (
+                <a key={one} className="mono link" href={`#/merchant/${one}`}>
+                  {short(one, 4, 4)}
+                </a>
+              ))}
+            </p>
+          )}
+          <form
+            className="mine-set"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (/^C[A-Z2-7]{55}$/.test(opening.trim())) location.hash = `/merchant/${opening.trim()}`;
+            }}
+          >
+            <label>
+              {plan ? 'Open another plan' : 'Open a plan you made before'}
+              <input
+                className="sub-amount merchant-address"
+                value={opening}
+                onChange={(e) => setOpening(e.target.value)}
+                placeholder="C… the plan’s address"
+                aria-label="A plan’s address"
+              />
+            </label>
+            <button
+              type="submit"
+              className="btn btn-plain btn-small"
+              disabled={!/^C[A-Z2-7]{55}$/.test(opening.trim())}
+            >
+              Open
+            </button>
+            {plan && (
+              <a className="link" href="#/merchant">
+                Make a new plan
+              </a>
+            )}
+          </form>
+          <p className="hint">
+            On the test network: the money is test money. The steps are the same from a server with the SDK
+            and the command line; docs/TRY.md in the repository has them. {tokenName(XLM)} and Circle’s test
+            USDC are offered here; a plan in any other Stellar asset is made the same way from the SDK.
+          </p>
+        </div>
+      </div>
+    </PublicShell>
+  );
+}

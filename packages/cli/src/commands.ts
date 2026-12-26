@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Attester, Biller, DEFAULT_TYPES, EVENT_TYPES, Notifier, audit } from '@berth/attester';
@@ -42,7 +42,10 @@ import {
   type Deposit,
   type EventRef,
   type Plan,
+  billFixedPlan,
   cancelFixedPlan,
+  deployFixedPlan,
+  payOutFixedPlan,
   clearPurseBudget,
   fixedPlanFree,
   fixedPlanHeld,
@@ -144,6 +147,19 @@ Billing
                                  due, short or ended. Reads only, needs no key
 
 A plan contract, and paying from the wallet
+  fixed-plan create --price <x> --every <period> [--name <text>] [--site <https://...>]
+                                 the merchant binds itself: makes a plan contract
+                                 that owns a new merchant account and bills exactly
+                                 the price once a period. Puts in the small float
+                                 the plan needs where Berth keeps a fee, and prints
+                                 the link a customer opens to subscribe
+  fixed-plan bill <plan> <payer-id> <number>
+                                 bills one subscription the price. Any funded key
+                                 may send it; nobody's signature is asked
+  fixed-plan pay-out <plan> [--to <address>] [--all]
+                                 the merchant takes out what has been earned and
+                                 freed, to its own address unless --to names one.
+                                 The float stays in unless --all is given
   fixed-plan show <plan>         a plan contract's terms and its own record:
                                  charges made, undone, cancelled with a refund,
                                  price rises, and what is set aside and free.
@@ -242,6 +258,7 @@ const BOOLEAN = new Set([
   'cancel-lapsed',
   'to-wallet',
   'clear',
+  'all',
 ]);
 const REPEATED = new Set(['attester', 'share', 'plan']);
 /** Every flag that takes a value. A flag in neither list is a typing mistake and is refused. */
@@ -274,6 +291,7 @@ const VALUED = new Set([
   'max-total',
   'memo',
   'merchant',
+  'name',
   'network',
   'owner',
   'plan',
@@ -492,6 +510,16 @@ function plansFrom(c: Context, token: string, usage: string): Plan[] {
 }
 
 /** The SHA-256 of contract code, which is how the network names it. */
+/**
+ * What a merchant keeps in a plan's account of its own: Berth's fee on one
+ * charge, for ten subscribers billed in the same period. Berth keeps its fee
+ * from a charge and a refund is counted on the whole price, so the plan
+ * bills only while its account holds the difference.
+ */
+export function planFloat(price: bigint, feeBps: number): bigint {
+  return ((price * BigInt(feeBps) + 9999n) / 10000n) * 10n;
+}
+
 function codeHashOf(wasm: Uint8Array): string {
   return createHash('sha256').update(wasm).digest('hex');
 }
@@ -1242,10 +1270,126 @@ const COMMANDS: Record<string, Handler> = {
 
   async 'fixed-plan'(c, [action, plan, payerText, numberText]) {
     const usage =
-      'usage: berth fixed-plan show <plan> | refund <plan> <payer-id> <number> | cancel <plan> <payer-id> <number> [--to-wallet]';
-    if (!['show', 'refund', 'cancel'].includes(action ?? '') || !plan) throw new UsageError(usage);
+      'usage: berth fixed-plan show <plan> | create --price <x> --every <period> | bill <plan> <payer-id> <number> | pay-out <plan> [--to <address>] | refund <plan> <payer-id> <number> | cancel <plan> <payer-id> <number> [--to-wallet]';
+    if (action === 'create') {
+      if (plan !== undefined) throw new UsageError(usage);
+      const token = c.token();
+      const priceText = str(c.flags.price);
+      if (!priceText || !str(c.flags.every)) {
+        throw new UsageError(
+          'usage: berth fixed-plan create --price <x> --every <period>, for example --price 5 --every 30d',
+        );
+      }
+      const price = c.amount(priceText);
+      if (price <= 0n) throw new UsageError('the price of a plan must be more than zero');
+      const periodSeconds = duration(str(c.flags.every));
+      const name = str(c.flags.name);
+      if (name !== undefined && [...name].length > 60) {
+        throw new UsageError('the name of a plan in a link is at most 60 characters');
+      }
+      const site = str(c.flags.site);
+      const base = site === undefined ? undefined : siteBase(site);
+      const key = c.signer();
+      // The plan code that comes with this tool; it must be on the network already, as it is on testnet.
+      const wasmHash = codeHashOf(
+        readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'wasm', 'berth_plan.wasm')),
+      );
+      const made = await deployFixedPlan({
+        network: c.network,
+        payer: key,
+        wasmHash,
+        salt: randomBytes(32),
+        berth: c.contractId,
+        token,
+        merchant: key.publicKey(),
+        price,
+        periodSeconds,
+        // A higher price holds only after a week's notice, or after one period where that is longer.
+        noticeSeconds: Math.max(periodSeconds, 604_800),
+      });
+      const terms = await fixedPlanTerms(c.network, made.plan);
+      // Berth keeps its fee from a charge and a refund is counted on the whole price: the plan bills only
+      // while its account holds the difference. Ten subscribers billed in one period are covered here.
+      const feeBps = Number((await c.berth.config()).fee_bps);
+      const float = planFloat(price, feeBps);
+      if (float > 0n) await c.signing.deposit(terms.account, token, float);
+      const query = new URLSearchParams({ price: c.show(price), every: String(periodSeconds) });
+      if (token !== c.token('XLM')) query.set('token', token);
+      if (name) query.set('name', name);
+      const path = `#/subscribe/${depositAddress(c.contractId, terms.account)}?${query.toString()}`;
+      const link = base === undefined ? path : `${base}${path}`;
+      c.print(
+        {
+          plan: made.plan,
+          account: terms.account.toString(),
+          hash: made.hash,
+          float: float.toString(),
+          link,
+        },
+        [
+          `plan ${made.plan}`,
+          `bills ${c.show(price, token)} every ${span(periodSeconds)} through merchant account ${terms.account}, which the plan owns; your key cannot charge it`,
+          ...(float > 0n
+            ? [
+                `${c.show(float, token)} of your own is in that account: Berth keeps ${feeBps / 100}% of a charge, and the plan bills only while it could give a subscriber everything back`,
+              ]
+            : []),
+          c.tx(made.hash),
+          link,
+          ...(site
+            ? []
+            : ['put the link after the address the web app is served at, or pass that with --site']),
+          `bill a subscriber once a period:  berth fixed-plan bill ${made.plan} <payer-id> <number>`,
+          `take out what is earned:          berth fixed-plan pay-out ${made.plan}`,
+        ],
+      );
+      return;
+    }
+    if (!['show', 'refund', 'cancel', 'bill', 'pay-out'].includes(action ?? '') || !plan)
+      throw new UsageError(usage);
     if (!StrKey.isValidContract(plan))
       throw new UsageError('a plan is named by the address of its contract (C...)');
+    if (action === 'pay-out') {
+      if (payerText !== undefined) throw new UsageError(usage);
+      const key = c.signer();
+      const [terms, all, config] = await Promise.all([
+        fixedPlanTerms(c.network, plan),
+        fixedPlanFree(c.network, plan),
+        c.berth.config(),
+      ]);
+      if (terms.merchant !== key.publicKey()) {
+        throw new UsageError(
+          `income of this plan is taken out by ${terms.merchant}; the key in use is ${key.publicKey()}`,
+        );
+      }
+      // The float stays unless --all is given: without it the plan bills nobody where Berth keeps a fee.
+      const float = planFloat(terms.price, Number(config.fee_bps));
+      const kept = c.flags.all === true || all <= float ? 0n : float;
+      const free = c.flags.all === true ? all : all > float ? all - float : 0n;
+      if (free <= 0n) {
+        c.print({ plan, free: '0', float: (all - free).toString() }, [
+          all > 0n
+            ? `nothing beyond the float of ${c.show(all, terms.token)} is free to take out yet; --all takes the float too, and the plan then bills nobody until it is put back`
+            : 'nothing is free to take out yet: a charge is earned as its period passes, and freed by the next bill of the same subscription',
+        ]);
+        return;
+      }
+      const to = str(c.flags.to) ?? key.publicKey();
+      const sent = await payOutFixedPlan({
+        network: c.network,
+        plan,
+        payer: key,
+        merchant: key,
+        to,
+        amount: free,
+      });
+      c.print({ hash: sent.hash, amount: free.toString(), to }, [
+        `${c.show(free, terms.token)} left the contract for ${to}` +
+          (kept > 0n ? `; ${c.show(kept, terms.token)} stays as the float the plan bills on` : ''),
+        c.tx(sent.hash),
+      ]);
+      return;
+    }
     if (action === 'show') {
       const [terms, record, held, free] = await Promise.all([
         fixedPlanTerms(c.network, plan),
@@ -1280,6 +1424,19 @@ const COMMANDS: Record<string, Handler> = {
       ]);
       c.print({ plan, payer, number, refund }, [
         `cancelling subscription ${payer}/${number} now would return ${c.show(refund, terms.token)}`,
+      ]);
+      return;
+    }
+    if (action === 'bill') {
+      // The key is asked for first: without one nothing is read from the network.
+      const sender = c.signer();
+      const [terms, sent] = await Promise.all([
+        fixedPlanTerms(c.network, plan),
+        billFixedPlan({ network: c.network, plan, payer: sender, subscriber: payer, number }),
+      ]);
+      c.print({ hash: sent.hash, amount: sent.amount.toString() }, [
+        `subscription ${payer}/${number} billed ${c.show(sent.amount, terms.token)}`,
+        c.tx(sent.hash),
       ]);
       return;
     }

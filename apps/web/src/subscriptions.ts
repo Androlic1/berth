@@ -10,6 +10,7 @@ import {
   purseAllowance,
   purseBudget,
   purseStopped,
+  readEvents,
   type Billing,
   type FixedPlanBill,
   type FixedPlanRecord,
@@ -17,6 +18,7 @@ import {
   type PurseBudget,
   type Subscription,
 } from '@berth/sdk';
+import { nativeToScVal, scValToNative, xdr } from '@stellar/stellar-sdk';
 import type { Place } from './places';
 
 /**
@@ -36,6 +38,21 @@ export interface Row {
   plan?: { plan: string; terms: FixedPlanTerms; bill: FixedPlanBill; record?: FixedPlanRecord };
 }
 
+/** A subscription of the wallet that has ended, and what the ledger still says about its end. */
+export interface Past {
+  account: bigint;
+  number: number;
+  subscription: Subscription;
+  /** The plan that bound the merchant, when the merchant account is owned by one. */
+  plan?: { plan: string; terms: FixedPlanTerms };
+  /**
+   * The plan's own event of the cancellation: what came back, what the
+   * merchant kept, and the transaction. The network's servers keep events
+   * for about a week; an older end has none here.
+   */
+  cancelled?: { refund: bigint; kept: bigint; hash: string; at: string };
+}
+
 export interface State {
   /** The ledger's time when this was read, and this browser's time then. */
   ledgerNow: number;
@@ -43,6 +60,14 @@ export interface State {
   accounts: { id: bigint; balances: Record<string, bigint> }[];
   rows: Row[];
   ended: number;
+  /** The newest of the ended ones, at most `PAST_SHOWN`. */
+  past: Past[];
+  /**
+   * True when only the accounts the caller named were read. The contract
+   * keeps no list of accounts by owner, so finding every one means going
+   * through its newest accounts, which takes several seconds.
+   */
+  partial: boolean;
   tokens: string[];
   purse: {
     stopped: boolean;
@@ -52,14 +77,91 @@ export interface State {
   };
 }
 
-/** Everything `owner` has in the contract of `place` and in its purse, if it has one. Nothing here needs a key. */
-export async function readPlace(place: Place, owner: string): Promise<State> {
+const PAST_SHOWN = 3;
+
+/**
+ * The accounts found for an owner, and how many accounts the contract had
+ * when they were looked for. The next read looks only at accounts opened
+ * since, and asks again who owns the ones it knows.
+ */
+const found = new Map<string, { ids: bigint[]; upTo: bigint }>();
+
+/** The accounts of `owner`, newest first. `known` are ids the caller believes are the owner's; each is checked. */
+async function accountsOwned(
+  berth: Berth,
+  owner: string,
+  known: readonly bigint[] | undefined,
+): Promise<{ ids: bigint[]; partial: boolean }> {
+  const key = `${berth.contractId}:${owner}`;
+  const owns = async (ids: readonly bigint[]) => {
+    const accounts = await Promise.all(ids.map((id) => berth.account(id)));
+    return ids.filter((_, i) => accounts[i]?.owner === owner);
+  };
+  const before = found.get(key);
+  if (!before && known && known.length > 0) {
+    // Shown at once; the whole search follows on the next read.
+    return { ids: (await owns([...new Set(known)])).sort((a, b) => (a > b ? -1 : 1)), partial: true };
+  }
+  const count = await berth.accountCount();
+  let ids: bigint[];
+  if (before) {
+    const fresh: bigint[] = [];
+    for (let id = count; id > before.upTo; id -= 1n) fresh.push(id);
+    ids = await owns([...fresh, ...before.ids]);
+  } else {
+    ids = await berth.accountsOf(owner);
+  }
+  found.set(key, { ids, upTo: count });
+  return { ids, partial: false };
+}
+
+const symbol = (name: string) => xdr.ScVal.scvSymbol(name).toXDR('base64');
+
+/** What the plan published when subscription `account`/`number` was cancelled, if the servers still have it. */
+async function cancellationOf(
+  place: Place,
+  plan: string,
+  account: bigint,
+  number: number,
+): Promise<Past['cancelled']> {
+  const page = await readEvents({
+    rpcUrl: place.network.rpcUrl,
+    filters: [
+      {
+        type: 'contract',
+        contractIds: [plan],
+        topics: [
+          [
+            symbol('cancelled'),
+            nativeToScVal(account, { type: 'u64' }).toXDR('base64'),
+            nativeToScVal(number, { type: 'u32' }).toXDR('base64'),
+          ],
+        ],
+      },
+    ],
+  });
+  const event = page.events.filter((one) => one.inSuccessfulContractCall !== false).at(-1);
+  if (!event) return undefined;
+  const data = scValToNative(xdr.ScVal.fromXDR(event.value, 'base64')) as {
+    refund?: unknown;
+    kept?: unknown;
+  };
+  if (typeof data.refund !== 'bigint' || typeof data.kept !== 'bigint') return undefined;
+  return { refund: data.refund, kept: data.kept, hash: event.txHash, at: event.ledgerClosedAt };
+}
+
+/**
+ * Everything `owner` has in the contract of `place` and in its purse, if it
+ * has one. Nothing here needs a key. With `known`, the first read looks at
+ * those accounts only and says so in `partial`; every later read is whole.
+ */
+export async function readPlace(place: Place, owner: string, known?: readonly bigint[]): Promise<State> {
   const NETWORK = place.network;
   const XLM = nativeToken(NETWORK);
   const purse = place.purse?.address;
   const berth = new Berth({ contractId: place.contract, network: NETWORK });
-  const [ids, ledgerNow, stopped, enrolled] = await Promise.all([
-    berth.accountsOf(owner),
+  const [{ ids, partial }, ledgerNow, stopped, enrolled] = await Promise.all([
+    accountsOwned(berth, owner, known),
     berth.ledgerTime(),
     purse ? purseStopped(NETWORK, purse, owner) : false,
     purse ? purseAccountsOf(NETWORK, purse, owner) : ([] as bigint[]),
@@ -69,12 +171,17 @@ export async function readPlace(place: Place, owner: string): Promise<State> {
     subscriptions.map(({ number, subscription }) => ({ account: ids[i]!, number, subscription })),
   );
   const active = all.filter((s) => s.subscription.active);
+  // The newest ended ones: by account, then by number.
+  const ended = all
+    .filter((s) => !s.subscription.active)
+    .sort((a, b) => (a.account !== b.account ? (a.account > b.account ? -1 : 1) : b.number - a.number))
+    .slice(0, PAST_SHOWN);
   const tokens = [...new Set([XLM, ...active.map((s) => s.subscription.token)])];
 
   // A merchant account owned by a plan is bound by it: found once for each merchant.
   const plans = new Map<bigint, { plan: string; terms: FixedPlanTerms; record?: FixedPlanRecord }>();
   await Promise.all(
-    [...new Set(active.map((s) => s.subscription.merchant))].map(async (merchant) => {
+    [...new Set([...active, ...ended].map((s) => s.subscription.merchant))].map(async (merchant) => {
       const account = await berth.account(merchant);
       const found = account
         ? await fixedPlanOwning(NETWORK, {
@@ -89,7 +196,7 @@ export async function readPlace(place: Place, owner: string): Promise<State> {
       plans.set(merchant, { ...found, record });
     }),
   );
-  const [rows, balances, budgets, allowances] = await Promise.all([
+  const [rows, past, balances, budgets, allowances] = await Promise.all([
     Promise.all(
       active.map(async ({ account, number, subscription }): Promise<Row> => {
         const of = plans.get(subscription.merchant);
@@ -105,6 +212,15 @@ export async function readPlace(place: Place, owner: string): Promise<State> {
           fromWallet: enrolled.includes(account),
           plan: of && bill ? { ...of, bill } : undefined,
         };
+      }),
+    ),
+    Promise.all(
+      ended.map(async ({ account, number, subscription }): Promise<Past> => {
+        const of = plans.get(subscription.merchant);
+        if (!of) return { account, number, subscription };
+        // What is known without the event is still shown when the servers cannot give it.
+        const cancelled = await cancellationOf(place, of.plan, account, number).catch(() => undefined);
+        return { account, number, subscription, plan: { plan: of.plan, terms: of.terms }, cancelled };
       }),
     ),
     Promise.all(ids.map((id) => Promise.all(tokens.map((token) => berth.balance(id, token))))),
@@ -135,6 +251,8 @@ export async function readPlace(place: Place, owner: string): Promise<State> {
       return b.number - a.number;
     }),
     ended: all.length - active.length,
+    past,
+    partial,
     tokens,
     purse: {
       stopped,

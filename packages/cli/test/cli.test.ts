@@ -18,7 +18,17 @@ import {
   upgradePayload,
   verifyGuardianSignature,
 } from '@berth/sdk';
-import { KNOWN_FLAGS, duration, notBerth, parse, run, shellWord, siteBase, span } from '../src/commands.js';
+import {
+  KNOWN_FLAGS,
+  duration,
+  notBerth,
+  parse,
+  planFloat,
+  run,
+  shellWord,
+  siteBase,
+  span,
+} from '../src/commands.js';
 import { Context, UsageError } from '../src/context.js';
 
 const CONTRACT = 'CAYC22GGAUHLMKWWJCOI2UQYW66GQWGLQBLK2UN47KJRTXMXM22PRYSV';
@@ -239,6 +249,45 @@ test('a plan contract and a purse are named by their addresses, and a budget nee
     /pass --as <key name> or set BERTH_SECRET/,
   );
   assert.equal(parse(['fixed-plan', 'cancel', plan, '3', '1', '--to-wallet']).flags['to-wallet'], true);
+  // A merchant makes a plan with a price and a period; what is missing is said before any key is asked for.
+  await assert.rejects(
+    run(['fixed-plan', 'create'], c),
+    /usage: berth fixed-plan create --price <x> --every/,
+  );
+  await assert.rejects(
+    run(['fixed-plan', 'create'], context({ price: '5' }).c),
+    /usage: berth fixed-plan create --price <x> --every/,
+  );
+  await assert.rejects(run(['fixed-plan', 'create'], context({ price: '5', every: 'monthly' }).c), /--every/);
+  await assert.rejects(
+    run(['fixed-plan', 'create'], context({ price: '5', every: '30d', name: 'n'.repeat(61) }).c),
+    /at most 60 characters/,
+  );
+  await assert.rejects(
+    run(['fixed-plan', 'create'], context({ price: '5', every: '30d', site: 'shop.example' }).c),
+    /--site must be an http\(s\) address/,
+  );
+  // Making, billing and paying out sign: with no key chosen nothing is asked of the network.
+  await assert.rejects(
+    run(['fixed-plan', 'create'], context({ price: '5', every: '30d' }).c),
+    /pass --as <key name> or set BERTH_SECRET/,
+  );
+  await assert.rejects(run(['fixed-plan', 'bill', plan, '3'], c), /usage: berth fixed-plan/);
+  await assert.rejects(
+    run(['fixed-plan', 'bill', plan, '3', '1'], c),
+    /pass --as <key name> or set BERTH_SECRET/,
+  );
+  await assert.rejects(run(['fixed-plan', 'pay-out', plan, '3'], c), /usage: berth fixed-plan/);
+  await assert.rejects(run(['fixed-plan', 'pay-out', plan], c), /pass --as <key name> or set BERTH_SECRET/);
+  assert.equal(
+    parse(['fixed-plan', 'create', '--price', '5', '--every', '30d', '--name', 'Pro']).flags.name,
+    'Pro',
+  );
+  assert.equal(parse(['fixed-plan', 'pay-out', plan, '--all']).flags.all, true);
+  // The float: Berth's fee on one charge, rounded up, for ten subscribers. None where Berth keeps no fee.
+  assert.equal(planFloat(10_000_000n, 100), 1_000_000n);
+  assert.equal(planFloat(1n, 100), 10n);
+  assert.equal(planFloat(50_000_000n, 0), 0n);
   await assert.rejects(run(['purse', 'empty'], c), /usage: berth purse show\|budget\|stop\|resume/);
   await assert.rejects(run(['purse', 'show'], c), /--purse must be the address of a purse contract/);
   for (const action of ['budget', 'stop', 'resume']) {

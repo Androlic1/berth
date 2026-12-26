@@ -10,15 +10,18 @@ import { xBullWalletConnect } from '@creit.tech/xbull-wallet-connect';
 import {
   buildCall,
   buildCollect,
+  buildFixedPlanDeploy,
   buildPayment,
   buildPurseCall,
   feeOf,
   submitSigned,
+  type FixedPlanMaking,
   type Network,
   type PurseCall,
   type WalletCall,
 } from '@berth/sdk';
 import { feeRefusal } from './places';
+import { PLAN_CODE } from './plan-code';
 import { PURSE_CODE } from './reference';
 import { builtOnKnownCode, heldToKnownCode } from './trust';
 
@@ -475,6 +478,37 @@ export async function callWithWallet(
   // been done some other way by then. A signed call that is not sent does nothing.
   await beforeSending?.();
   return submitSigned(options.network, signed);
+}
+
+/**
+ * Makes a plan, signed by a connected wallet: the merchant binds itself
+ * with its own wallet and needs no key on a server. The transaction is held
+ * to the Berth and plan code this site knows, like every other one a wallet
+ * is asked for. Returns the plan's address and the transaction hash once the
+ * ledger has applied it.
+ */
+export async function makePlanWithWallet(
+  from: Connected,
+  options: { network: Network; contractId: string },
+  terms: Omit<FixedPlanMaking, 'berth' | 'merchant'>,
+  /** Called once the wallet has answered with its signature. */
+  answered?: () => void,
+): Promise<{ plan: string; hash: string }> {
+  const validFor = ANSWER_TIME + SEND_RESERVE;
+  const salt = crypto.getRandomValues(new Uint8Array(32));
+  const { xdr, plan } = await builtOnKnownCode(
+    options.contractId,
+    () =>
+      buildFixedPlanDeploy(
+        { network: options.network, from: from.address, wasmHash: PLAN_CODE, salt, validFor },
+        { ...terms, berth: options.contractId, merchant: from.address },
+      ),
+    options.network,
+  );
+  await heldToKnownCode(xdr, options.contractId);
+  const signed = await signInTime(from, options.network, xdr);
+  answered?.();
+  return { plan, hash: await submitSigned(options.network, signed) };
 }
 
 /**

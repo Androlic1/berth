@@ -166,6 +166,7 @@ export {
   announceFixedPlanPrice,
   billFixedPlan,
   buildFixedPlanCall,
+  buildFixedPlanDeploy,
   cancelFixedPlan,
   enterFixedPlan,
   fixedPlanOwning,
@@ -188,6 +189,7 @@ export {
 export type {
   FixedPlanBill,
   FixedPlanCall,
+  FixedPlanMaking,
   FixedPlanPayer,
   FixedPlanRecord,
   FixedPlanTerms,

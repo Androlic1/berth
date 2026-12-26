@@ -1,6 +1,13 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { TransactionBuilder } from '@stellar/stellar-sdk';
-import { buildCall, submitSigned, type Network, type PurseCall, type WalletCall } from '@berth/sdk';
+import {
+  buildCall,
+  submitSigned,
+  type FixedPlanMaking,
+  type Network,
+  type PurseCall,
+  type WalletCall,
+} from '@berth/sdk';
 import { isTestNetwork, localKeyMaySign } from './places';
 import { NETWORK, Sandbox } from './sandbox';
 import { UNUSUAL_FEE, feeText } from './fees';
@@ -10,6 +17,7 @@ import {
   WALLETS,
   callWithWallet,
   connectWallet,
+  makePlanWithWallet,
   feeBeingAsked,
   onFeeBeingAsked,
   purseCallWithWallet,
@@ -38,6 +46,14 @@ export interface Signer {
   send(call: WalletCall, beforeSending?: () => Promise<void>, answered?: () => void): Promise<string>;
   /** The same for a call of the purse the wallet pays through, where the signer can make one. */
   sendPurse?(call: PurseCall, answered?: () => void): Promise<string>;
+  /**
+   * Makes a plan whose merchant is the signing address, where the signer can: one transaction that creates
+   * the plan contract, which opens its merchant account in the page's Berth contract.
+   */
+  makePlan?(
+    terms: Omit<FixedPlanMaking, 'berth' | 'merchant'>,
+    answered?: () => void,
+  ): Promise<{ plan: string; hash: string }>;
 }
 
 /** The sandbox made in this browser, when the page is about its contract. */
@@ -54,6 +70,8 @@ function walletSigner(wallet: Wallet, address: string, contractId: string, netwo
     send: (call, beforeSending, answered) =>
       callWithWallet({ wallet, address }, { network, contractId }, call, beforeSending, answered),
     sendPurse: (call, answered) => purseCallWithWallet({ wallet, address }, network, call, answered),
+    makePlan: (terms, answered) =>
+      makePlanWithWallet({ wallet, address }, { network, contractId }, terms, answered),
   };
 }
 

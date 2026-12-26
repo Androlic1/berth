@@ -92,7 +92,9 @@ export async function buildCall(
     call.call === 'plan_bill' ||
     call.call === 'plan_cancel' ||
     call.call === 'plan_undo' ||
-    call.call === 'plan_pause'
+    call.call === 'plan_pause' ||
+    call.call === 'plan_pay_out' ||
+    call.call === 'plan_release'
   ) {
     return buildFixedPlanCall(
       { network, from, validFor: options.validFor, onlyCode: options.onlyCode },

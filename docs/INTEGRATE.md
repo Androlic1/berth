@@ -129,7 +129,8 @@ rises. You make one with `deployFixedPlan` ([GUIDE.md](GUIDE.md#a-plan-the-merch
 opens your merchant account for itself, anyone can send its `bill`, and you take out with `pay_out` what time
 has earned. What it costs you: where Berth keeps a fee you bear it on whatever is returned, and you keep a
 small float in the plan's account ([COSTS.md](COSTS.md#a-plan)). `berth fixed-plan show <plan>` prints its
-terms, its record, and what is set aside and free.
+terms, its record, and what is set aside and free. The shortest way to one is the site's page `#/merchant` with
+a testnet wallet, or `berth fixed-plan create`: [TRY.md](TRY.md#a-merchant-in-five-minutes).
 
 ## Where to look next
 

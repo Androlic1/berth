@@ -74,21 +74,20 @@ const NUMBERS = [
   { value: '4·10⁹', text: 'invoice addresses for every account' },
 ];
 
-const PERSONAS = [
+/** The one audience the page leads with, from both sides of the same subscription. */
+const SIDES = [
   {
-    who: 'Exchanges and custodians',
-    why: 'A deposit address per customer instead of a shared address and a memo.',
+    who: 'A merchant that sells a plan',
+    why: 'One link or one script tag on your site. The plan bills exactly the price once a period, and your subscribe page can say that you cannot overcharge.',
+    href: '#/merchant',
+    go: 'Set up a plan: three steps',
   },
   {
-    who: 'Shops and payment processors',
-    why: 'An invoice per order that settles, expires and refunds by itself.',
+    who: 'Its subscriber',
+    why: 'You sign one ceiling. Cancel at any moment and the unused part of the period comes back; one budget and one switch cover every merchant you pay.',
+    href: '#/mine',
+    go: 'My subscriptions',
   },
-  { who: 'Marketplaces', why: 'Income that is shared with partners in the transaction that credits it.' },
-  {
-    who: 'Subscription services',
-    why: 'Monthly charges inside a limit the customer signed once, with a wallet or with only a passkey.',
-  },
-  { who: 'APIs and AI agents', why: 'Pay per call inside a budget, with no key handed over.' },
 ];
 
 export function Welcome(props: { steps: SetupStep[] | null; error: string | null; onStart: () => void }) {
@@ -101,10 +100,14 @@ export function Welcome(props: { steps: SetupStep[] | null; error: string | null
           <strong>Berth</strong>
         </div>
         <nav>
+          <a className="link" href="#/merchant" aria-label="For merchants">
+            <span className="nav-long">For merchants</span>
+            <span className="nav-short">Merchants</span>
+          </a>
           <a className="link" href="#/mine">
             My subscriptions
           </a>
-          <a className="link" href={`#/audit/${REFERENCE_CONTRACT}`}>
+          <a className="link nav-wide" href={`#/audit/${REFERENCE_CONTRACT}`}>
             Audit
           </a>
         </nav>
@@ -201,12 +204,20 @@ export function Welcome(props: { steps: SetupStep[] | null; error: string | null
         <div>
           <h2 className="section-title">Who it is for</h2>
           <section className="who-for">
-            {PERSONAS.map((p) => (
+            {SIDES.map((p) => (
               <div key={p.who} className="persona">
                 <strong>{p.who}</strong>
                 <span>{p.why}</span>
+                <a className="link" href={p.href}>
+                  {p.go}
+                </a>
               </div>
             ))}
+            <p className="hint who-also">
+              The same contract also gives an exchange a deposit address per customer, a shop an invoice per
+              order, a marketplace income that splits itself, and an API or AI agent payment per call inside a
+              budget.
+            </p>
           </section>
         </div>
       </section>

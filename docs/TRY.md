@@ -58,11 +58,16 @@ long it takes, and open when pressed. From the top:
   that stands on testnet (2 XLM every ten minutes), is billed once by a transaction nobody signs for, a second
   charge in the same period is refused by the plan, and the key cancels: the share of the period not used comes
   back in that transaction, and the card shows the plan's own record. Its button is the one button of the page.
+  Four of the five steps send a transaction and link to it; the refused charge sends nothing.
   **My subscriptions** (`#/mine`) then lists what that key, or a connected wallet, is subscribed to across
   merchants, with what cancelling now would return, each plan's record, the budget of the wallet and what is
-  used of it, a button to cancel each and **Stop all**. A visitor with nothing yet sees one button, **Try it
-  with a test wallet**, which makes one subscription; connecting a wallet of one's own is the smaller choice
-  under it.
+  used of it, a button to cancel each and **Stop all**. After the first card it shows the subscription that
+  card cancelled under **Ended**, with what came back and the transaction, read from the plan's own event (the
+  network's servers keep those for about a week). A visitor with nothing yet sees one button, **Try it with a
+  test wallet**, which makes one subscription; connecting a wallet of one's own is the smaller choice under
+  it. That subscription is paid from the wallet through the purse and its account in the contract holds
+  nothing, so the budget and **Stop all** cover it. A subscription paid from a balance kept in the contract is
+  not covered by either, and its row says so: it is ended by cancelling it.
   ![My subscriptions after the one button, with its tabs for testnet and mainnet: a plan with what cancelling now would return and its record, the form that sets the wallet's budget, and Stop all](img/mine.webp)
 
 - **Charge a subscription, in USDC, 15 seconds.** A standing subscription in Circle's test USDC is charged
@@ -150,6 +155,44 @@ contract and refused above its limit, a plan that refuses its own merchant three
 [docs/walkthrough.mp4](walkthrough.mp4), three minutes, goes through the sandbox: the shop, a subscription
 from link to charge to its end, a lying attester and the audit.
 
+### A merchant, in five minutes
+
+With a testnet wallet (Varial, xBull or Albedo) and nothing installed, open
+<https://androlic1.github.io/berth/#/merchant>, or `#/merchant` of `npm run web`:
+
+1. **Make the plan.** Connect the wallet, type a price, choose a period ("10 minutes" lets you watch a second
+   charge fall due) and press **Make the plan**. One signature creates the plan contract, which opens a
+   merchant account that only it owns. A second signature, **Put 0.1 XLM in** for a price of 1 XLM, is the
+   float: the reference deployment keeps 1% of each charge, a refund is counted on the whole price, and the
+   plan bills only while its account already holds the difference. The page's address now ends in the plan's
+   address; that link brings the page back from any browser.
+2. **Give customers the link.** Step 2 shows the subscribe link and, under it, one script tag that becomes a
+   subscribe button on your own site. Open the link with a second wallet to be your own first customer: an
+   account, money in it, and a signature under "at most the price every period".
+3. **Bill, and take out what is earned.** The subscriber appears in step 3 by itself, marked **due now**.
+   **Bill** sends the plan's `bill`, which takes exactly the price; your wallet pays only the network fee, and
+   a second bill in the same period is not offered because the plan would refuse it. A charge is earned second
+   by second: **Free what is earned** releases what the time so far has earned, and **Take ... out to my
+   wallet** sends it to the wallet that made the plan. The float stays in.
+
+The same from the command line, with a key in place of the wallet (`npm run berth -- key new shop` makes and
+funds one, `npm run berth -- use <contract id from the README>` points at the reference deployment):
+
+```
+npm run berth -- fixed-plan create --price 5 --every 30d --name Pro --site https://androlic1.github.io/berth --as shop
+npm run berth -- fixed-plan bill <plan> <payer-id> <number> --as shop
+npm run berth -- fixed-plan pay-out <plan> --as shop
+npm run berth -- fixed-plan show <plan>
+```
+
+`create` prints the plan's address, the subscribe link and the two commands that follow; `bill` can be sent by
+any funded key, so a scheduled job needs no merchant key; `pay-out` leaves the float in unless `--all` is
+given. What is missing: nothing in this repository watches a plan and bills it unattended. `berth bill run`
+does that for a merchant account owned by a key, which is not bound by a plan; for a plan, a job has to call
+`fixed-plan bill` for each subscriber once a period. A subscriber who pays from the wallet through a purse is
+billed with the SDK's `billFromWallet`, not from the page. `node scripts/web-merchant.mjs` drives the page
+through all three steps with stand-ins for two wallets.
+
 **By hand**, after the demo or with any deployment:
 
 ```
@@ -181,7 +224,7 @@ Everything in this table runs on testnet today; the first two rows are checked o
 | A period is charged once, even by six billers at the same instant; short accounts, notices                                                                                                                                                                                                                     | `npm run billing:test`                                                                 | 5 minutes         |
 | Nothing is lost or doubled when many pay, report and collect at once                                                                                                                                                                                                                                           | `npm run load`                                                                         | 10 minutes        |
 | A shop that is paid by `W...` and by drop address and confirms orders by signed notice                                                                                                                                                                                                                         | `node examples/shop/e2e.mjs`                                                           | 2 minutes         |
-| The browser app: sandbox, shop, a subscribe link, the account page, billing, the guardian key, the subscribe button, a live payment and subscription, a charge paid from the wallet, a subscription with a passkey                                                                                             | `npm run web:e2e` (needs Playwright, see `scripts/web-lib.mjs`)                        | 40 minutes        |
+| The browser app: sandbox, shop, a subscribe link, the account page, billing, the guardian key, the subscribe button, a live payment and subscription, a charge paid from the wallet, a subscription with a passkey, a merchant's plan made and billed with a wallet                                            | `npm run web:e2e` (needs Playwright, see `scripts/web-lib.mjs`)                        | 45 minutes        |
 | A subscription on the live contract: charged once by the shop, a second charge refused, ended by the payer                                                                                                                                                                                                     | the card "Then subscribe, and be charged" on the first page of `npm run web`           | 1 minute          |
 | The same on shared demo accounts when testnet prices new entries out of reach: nothing opened, fees of a fraction of a cent                                                                                                                                                                                    | the link under "Make a live payment" on that page                                      | 20 seconds        |
 | A call that would cost more than a limit is not sent                                                                                                                                                                                                                                                           | `npm run berth -- account open --as demo-partner --max-fee 0.01`, after `npm run demo` | 5 seconds         |
@@ -194,7 +237,7 @@ anyone can run, not a network that exists today; the xBull browser extension has
 
 ```
 cargo test          184 contract tests: 92 of Berth, including a randomised solvency invariant (a 93rd, the long run of it, is run on request), 14 of the passkey account, 38 of the plan and 40 of the purse; the last of each of those two is a property test of 64 random sequences of calls
-npm test            261 tests of the SDK, the attester, the audit, the notifier, the biller, the command line, plan links and the button's tag
+npm test            264 tests of the SDK, the attester, the audit, the notifier, the biller, the command line, plan links, the button's tag and the merchant's page
 npm run demo        the whole flow against testnet
 npm run verify      what DEPLOYMENTS.md says about the reference deployment, against the network
 npm run billing:test  billing against testnet: the race for a period, short accounts, notices; five minutes

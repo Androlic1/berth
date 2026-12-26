@@ -107,3 +107,67 @@ export async function openTry(page, id) {
   if ((await head.getAttribute('aria-expanded')) !== 'true') await head.click();
   await page.locator(`#try-${id}`).waitFor({ timeout: 10_000 });
 }
+
+/**
+ * A browser context in which a stand-in answers what the page asks a wallet
+ * extension, the way the extension would: it shares `address`, names the
+ * network by `passphrase`, and has each transaction signed by `sign`, which
+ * runs in the script. The pages cannot tell it from the extension, so they
+ * are driven exactly as a visitor with a wallet drives them.
+ */
+export async function walletContext(browser, { address, passphrase, sign, viewport }) {
+  const context = await browser.newContext({ viewport: viewport ?? { width: 1280, height: 900 } });
+  await context.exposeFunction('walletSigns', sign);
+  await context.addInitScript(
+    (wallet) => {
+      window.addEventListener('message', async (event) => {
+        const asked = event.data;
+        if (event.source !== window || asked?.source !== 'FREIGHTER_EXTERNAL_MSG_REQUEST') return;
+        const answers = {
+          REQUEST_CONNECTION_STATUS: () => ({ isConnected: true }),
+          REQUEST_ALLOWED_STATUS: () => ({ isAllowed: true }),
+          SET_ALLOWED_STATUS: () => ({ isAllowed: true }),
+          REQUEST_ACCESS: () => ({ publicKey: wallet.address }),
+          REQUEST_PUBLIC_KEY: () => ({ publicKey: wallet.address }),
+          REQUEST_NETWORK_DETAILS: () => ({
+            networkDetails: {
+              network: 'TESTNET',
+              networkName: 'Test Net',
+              networkUrl: '',
+              networkPassphrase: wallet.passphrase,
+            },
+          }),
+          SUBMIT_TRANSACTION: async () => ({
+            signedTransaction: await window.walletSigns(
+              asked.transactionXdr,
+              asked.networkPassphrase ?? wallet.passphrase,
+            ),
+            signerAddress: wallet.address,
+          }),
+        };
+        const answer = await answers[asked.type]?.();
+        if (!answer) return;
+        window.postMessage(
+          { source: 'FREIGHTER_EXTERNAL_MSG_RESPONSE', messagedId: asked.messageId, ...answer },
+          window.location.origin,
+        );
+      });
+    },
+    { address, passphrase },
+  );
+  return context;
+}
+
+/** Presses the first wallet the page offers, once the page has found it usable. */
+export async function connectWallet(page) {
+  await page.locator('.wallet-choice').first().waitFor({ timeout: 30_000 });
+  await page.waitForFunction(
+    () => !document.querySelector('.wallet-choice')?.hasAttribute('disabled'),
+    null,
+    {
+      timeout: 30_000,
+    },
+  );
+  await page.locator('.wallet-choice').first().click();
+  await page.locator('.wallet-on').waitFor({ timeout: 60_000 });
+}
