@@ -226,6 +226,32 @@ This run on 26 December 2026 used the plan above (8 XLM every two minutes by the
 
 `npm run verify:plan-biller` reads this from the network: that each transaction called what the table says, what each subscription was charged in all (16, 16 and 8 XLM, and 29 XLM for 443 with the 13 of the earlier run), that the purse holds nothing, and that the plan's record still counts one charge undone, one cancellation with a refund and one price rise, so the rounds added charges and nothing else. Account 443 holds 1 XLM after this run, so a later round finds it short. `node scripts/plan-biller.mjs` runs it again with three new subscribers.
 
+### A standing plan billed every day by a public job
+
+<!-- daily-plan:start -->
+
+A plan stands on testnet that a public job bills every day: [`CD4Q7XKFZAPISEJSPEIPLFYQYODQELPJKKM5ZA7KCRBC42K5LPPSUFQK`](https://stellar.expert/explorer/testnet/contract/CD4Q7XKFZAPISEJSPEIPLFYQYODQELPJKKM5ZA7KCRBC42K5LPPSUFQK), 0.5 XLM every day, merchant account 678. It was made on 26 December 2026 by `node scripts/daily-plan.mjs`, and the key that made it is used for nothing since. It has two standing subscribers. Account 679 paid 2000 XLM in, the price of 4,000 days. Account 680 paid nothing in: its wallet `GAUSRJOVIIYS4VXBUFVNY7UOJVLTLNDQKMR3XTA46ESCQVCDMH7BMC42` enrolled it with the purse and allowed the purse 100 XLM until ledger 9482795, about 175 days, the longest an allowance on testnet lasts. Both fall due at 20:40 UTC each day.
+
+The job is [`.github/workflows/daily-bill.yml`](../.github/workflows/daily-bill.yml). Once a day it runs `node scripts/daily-bill.mjs`: one round of `berth bill once --fixed-plan` with the purse, sent by `GDQN44UUKESCF3SJUEHGHOWERVFT5R33I3QZCIGEYDKWXFMZEJQ4TSFX`, a testnet key that is public on purpose (`scripts/daily-key.mjs`) and holds no right over the plan or anyone's money. Each run writes what it did to its summary: who was due, each charge with its transaction, who was not billed and why. [Its runs are listed here](https://github.com/Androlic1/berth/actions/workflows/daily-bill.yml). The last two rows of the table are the first round, run by hand with the same command on the day the plan was made.
+
+| Step                                                                                                     | Transaction                                                                                                                | Fee paid, XLM |
+| -------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ------------- |
+| A plan is made: 0.5 XLM every day, a week of notice before a higher price; it opens merchant account 678 | [`f5caff6d…`](https://stellar.expert/explorer/testnet/tx/f5caff6d58fdcead514e492f840c6bce1bf24cc6fd7905888817944c117c3de8) | 0.0974769     |
+| The merchant puts 5 XLM of its own into the plan’s account                                               | [`3311a5ea…`](https://stellar.expert/explorer/testnet/tx/3311a5eac6513ca9d18fa1e392c78eca0c5dfaa8bf7a75464fdc5defa63e0b56) | 0.0143209     |
+| The first subscriber opens account 679                                                                   | [`4746ab6e…`](https://stellar.expert/explorer/testnet/tx/4746ab6e34841152dc649e578d625a838640d065a4a8933a5085ff37d93f8255) | 0.0196968     |
+| It signs a limit for the plan: at most 0.5 XLM every day                                                 | [`33714463…`](https://stellar.expert/explorer/testnet/tx/337144633ef88f5f9637f5994656814bc9032810a82b3fb671cd1cd61582dd89) | 0.0586716     |
+| It pays 2000 XLM into its account, the price of 4,000 days                                               | [`99521fd1…`](https://stellar.expert/explorer/testnet/tx/99521fd12a6bbdc5bb01023492eebe4728f892bd502c45060d7c029a74877301) | 0.0143209     |
+| The second subscriber opens account 680 and pays nothing in                                              | [`252be40d…`](https://stellar.expert/explorer/testnet/tx/252be40d4a292c615bc19ebff7aee94489527b47d6bd9228cbba46c8b7c067b7) | 0.0196968     |
+| It signs the same limit                                                                                  | [`f0aa694f…`](https://stellar.expert/explorer/testnet/tx/f0aa694f4aa99e3342a87a0b61738c4435cada26d8e599813c2606ab6d8529f1) | 0.0586716     |
+| Its wallet enrolls the account with the purse                                                            | [`d1696c22…`](https://stellar.expert/explorer/testnet/tx/d1696c22123c80dba13a7b4e4e62dc48c046e86d5f248f42cec3de3a28e53c4d) | 0.0868683     |
+| The wallet allows the purse up to 100 XLM for 175 days                                                   | [`bf0c7a47…`](https://stellar.expert/explorer/testnet/tx/bf0c7a47129730b03cafe8c83085b8047463505007f7e0adf8e46abe72fcd2a0) | 0.0365391     |
+| The first round of the job bills 679/1 0.5 XLM from its account                                          | [`c4e42894…`](https://stellar.expert/explorer/testnet/tx/c4e4289497854e4d54ba74721597fce5f65300731c27f2a1542da674aab625fe) | 0.0685795     |
+| The same round bills 680/1 0.5 XLM from its wallet, through the purse                                    | [`78894f1f…`](https://stellar.expert/explorer/testnet/tx/78894f1f9b452aedc9c6a8a86fb0fe527cb83857cda531f83c97ae728a7f55a2) | 0.0832046     |
+
+`npm run verify:daily-plan` reads from the network that each transaction did what the table says, that the plan runs the code in this repository and has this price written in it, that both subscriptions are active and were charged at least the 0.5 XLM of the first round, and that the purse names that wallet for account 680. The sums grow by 0.5 XLM a day, so the record names the least. When the allowance runs out the job reports the second subscriber as not billed, with the reason; `node scripts/daily-plan.mjs --renew` gives it again on the machine that keeps the wallet's key. After a reset of testnet the plan is gone, the job says so and exits with code 2, and `node scripts/daily-plan.mjs` makes a new one.
+
+<!-- daily-plan:end -->
+
 ## On mainnet
 
 The same code runs on Stellar's public network since 23 December 2026:

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  FixedPlanError,
+  PurseError,
   WrongSignerError,
   depositAddress,
   fromUnits,
@@ -8,13 +10,15 @@ import {
   type WalletCall,
 } from '@berth/sdk';
 import { buttonDemoLink, buttonTag, type ButtonPlan } from '../button';
+import { DAILY_PLAN } from '../daily-plan';
 import {
   earnedNotFreed,
   feeOn,
+  paidFrom,
   readPlan,
+  refusalText,
   subscriberState,
   type PlanState,
-  type Subscriber,
 } from '../merchant';
 import { periodText, planLink } from '../plan';
 import { TESTNET_PLACE } from '../places';
@@ -77,6 +81,16 @@ function remember(plan: string): void {
   }
 }
 
+/** What one press of “Bill what is due” did about one subscriber. */
+type BillResult = { name: string } & (
+  | { did: 'billed'; from: 'account' | 'wallet'; hash: string }
+  /** The purse would not take the price from the wallet; its own name for why. */
+  | { did: 'refused'; reason: string }
+  /** Someone else billed it in the meantime. */
+  | { did: 'paid' }
+  | { did: 'failed'; why: string }
+);
+
 /** The one line a step shows under its number. */
 function StepHead(props: { n: number; title: string; done?: boolean; children?: React.ReactNode }) {
   return (
@@ -103,6 +117,9 @@ export function Merchant({ plan }: { plan?: string }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [signed, setSigned] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string; hash?: string } | null>(null);
+  // What the last press of the bill button did, by subscriber, and which one is being billed now.
+  const [results, setResults] = useState<BillResult[]>([]);
+  const [billing, setBilling] = useState<string | null>(null);
   const [, setTick] = useState(0);
   const [name, setName] = useState('');
   const [price, setPrice] = useState('2');
@@ -117,6 +134,7 @@ export function Merchant({ plan }: { plan?: string }) {
   useEffect(() => {
     setState(undefined);
     setProblem(null);
+    setResults([]);
     if (!plan || !valid) return;
     let live = true;
     const look = () =>
@@ -239,17 +257,107 @@ export function Merchant({ plan }: { plan?: string }) {
     );
 
   const active = state?.subscribers.filter((one) => one.subscription.active) ?? [];
-  const due = state ? active.filter((one) => subscriberState(state, one, now) === 'due') : [];
-  const bill = (one: Subscriber) =>
-    act(
-      `bill-${one.account}-${one.number}`,
-      call({ call: 'plan_bill', plan: plan!, payer: one.account, number: one.number }),
-      `Subscription ${one.account}/${one.number} was billed ${show(terms!.price)}. It is set aside in the plan’s account and becomes yours as the period passes.`,
-      (read) =>
-        read.subscribers.some(
-          (r) => r.account === one.account && r.number === one.number && r.bill.at > one.bill.at,
-        ),
-    );
+  // Everything a bill can be sent for: an account that holds the price, or one a wallet backs.
+  const due = state
+    ? active.filter((one) => ['due', 'refused'].includes(subscriberState(state, one, now)))
+    : [];
+  /**
+   * Bills every subscriber that is due, one transaction each: the plan's
+   * own bill where the account holds the price, the purse's where the
+   * subscriber's wallet pays. A refusal by a subscriber's wallet is built
+   * into no transaction and asks no signature; the others are still billed.
+   */
+  const billDue = async () => {
+    if (busy !== null || !plan || !signer || !state || !terms || due.length === 0) return;
+    const purse = TESTNET_PLACE.purse?.address;
+    setBusy('bill');
+    setNote(null);
+    setResults([]);
+    const done: BillResult[] = [];
+    try {
+      for (const one of due) {
+        const name = `${one.account}/${one.number}`;
+        const from = paidFrom(state, one);
+        setBilling(name);
+        setSigned(false);
+        try {
+          let hash: string;
+          if (from === 'account') {
+            hash = await signer.send(
+              { call: 'plan_bill', plan, payer: one.account, number: one.number },
+              undefined,
+              () => setSigned(true),
+            );
+          } else if (from === 'wallet' && purse && signer.sendPurse) {
+            hash = await signer.sendPurse(
+              { call: 'purse_bill', purse, plan, payer: one.account, number: one.number },
+              () => setSigned(true),
+            );
+          } else {
+            continue;
+          }
+          done.push({ name, did: 'billed', from: from, hash });
+        } catch (error) {
+          if (error instanceof PurseError) {
+            done.push({ name, did: 'refused', reason: error.reason });
+          } else if (error instanceof FixedPlanError && error.reason === 'NotDue') {
+            done.push({ name, did: 'paid' });
+          } else {
+            // The wallet said no, or the network did not answer: nobody else is asked in this press.
+            done.push({
+              name,
+              did: 'failed',
+              why:
+                error instanceof WrongSignerError
+                  ? 'This needs another signature than the connected address. Nothing was sent.'
+                  : explain(error),
+            });
+            setResults([...done]);
+            break;
+          }
+        }
+        setResults([...done]);
+      }
+      const billed = done.filter((one) => one.did === 'billed');
+      const refused = done.filter((one) => one.did === 'refused');
+      const failed = done.find((one) => one.did === 'failed');
+      try {
+        // The server may answer from a ledger before the one that took the last bill.
+        const shows = (read: PlanState) =>
+          billed.every((sent) =>
+            read.subscribers.some(
+              (r) =>
+                `${r.account}/${r.number}` === sent.name &&
+                r.bill.at > (due.find((d) => `${d.account}/${d.number}` === sent.name)?.bill.at ?? 0),
+            ),
+          );
+        let read = await readPlan(TESTNET_PLACE, plan);
+        for (let tries = 0; tries < 8 && !shows(read); tries += 1) {
+          await pause(1500);
+          read = await readPlan(TESTNET_PLACE, plan);
+        }
+        setState(read);
+      } catch {
+        // The page reads again by itself.
+      }
+      const fromWallet = billed.filter((one) => one.did === 'billed' && one.from === 'wallet').length;
+      const count = (n: number) => `${n} subscription${n === 1 ? '' : 's'}`;
+      const said = [
+        billed.length > 0
+          ? `Billed ${count(billed.length)} ${show(terms.price)}${billed.length === 1 ? '' : ' each'}: ${billed.length - fromWallet} from the account, ${fromWallet} from the wallet. A charge is set aside in the plan’s account and becomes yours as the period passes.`
+          : 'Nothing was billed.',
+        refused.length > 0
+          ? `${count(refused.length)} refused by the subscriber’s wallet (${[...new Set(refused.map((one) => (one.did === 'refused' ? one.reason : '')))].join(', ')}); nothing left the wallet.`
+          : '',
+        failed && failed.did === 'failed' ? `Stopped at ${failed.name}: ${failed.why}` : '',
+      ];
+      setNote({ ok: billed.length > 0 && !failed, text: said.filter(Boolean).join(' ') });
+    } finally {
+      setBusy(null);
+      setBilling(null);
+      setSigned(false);
+    }
+  };
   const earned =
     state && terms
       ? state.subscribers.reduce((sum, one) => sum + earnedNotFreed(terms, one.bill, now), 0n)
@@ -350,7 +458,7 @@ export function Merchant({ plan }: { plan?: string }) {
             {note.text} {note.hash && <Tx hash={note.hash} />}
           </p>
         )}
-        {busy && signer?.asks && !signed && <SignerClock name={signer.name} />}
+        {busy && signer?.asks && !signed && <SignerClock key={billing ?? busy} name={signer.name} />}
         {busy && signer && signed && <SignerSending name={signer.name} />}
 
         <ol className="merchant-steps">
@@ -543,12 +651,17 @@ export function Merchant({ plan }: { plan?: string }) {
                   <ul className="merchant-subs">
                     {state.subscribers.map((one) => {
                       const where = subscriberState(state, one, now);
-                      const acting = busy === `bill-${one.account}-${one.number}`;
+                      const name = `${one.account}/${one.number}`;
+                      const from = paidFrom(state, one);
+                      const result = results.find((r) => r.name === name);
+                      const source =
+                        from === 'wallet'
+                          ? 'from its wallet, at the moment of the bill'
+                          : from === 'account'
+                            ? `from its account, which holds ${show(one.holds)}`
+                            : '';
                       return (
-                        <li
-                          key={`${one.account}/${one.number}`}
-                          data-merchant-sub={`${one.account}/${one.number}`}
-                        >
+                        <li key={name} data-merchant-sub={name} data-merchant-pays={from ?? 'nothing'}>
                           <span>
                             <strong>Account {one.account.toString()}</strong>, subscription {one.number}{' '}
                             {where === 'ended' ? (
@@ -559,6 +672,8 @@ export function Merchant({ plan }: { plan?: string }) {
                               <Chip tone="mute">paused</Chip>
                             ) : where === 'short' ? (
                               <Chip tone="wait">short of money</Chip>
+                            ) : where === 'refused' ? (
+                              <Chip tone="wait">refused by its wallet</Chip>
                             ) : (
                               <Chip tone="info">due now</Chip>
                             )}
@@ -568,41 +683,76 @@ export function Merchant({ plan }: { plan?: string }) {
                                   ? 'never billed'
                                   : `last billed ${when(BigInt(one.bill.at))}`
                                 : where === 'paid'
-                                  ? `next charge from ${when(BigInt(one.due))}`
+                                  ? `next charge from ${when(BigInt(one.due))}${source ? `, ${source}` : ''}`
                                   : where === 'paused'
                                     ? `by the subscriber, until ${when(BigInt(one.bill.pausedUntil))}`
                                     : where === 'short'
-                                      ? `its account holds ${show(one.holds)}; it can be billed once the subscriber tops it up. One that pays from its wallet through the purse is billed by the command below with --purse, not from this page`
-                                      : `its account holds ${show(one.holds)}`}
+                                      ? `its account holds ${show(one.holds)} and no wallet backs it; it can be billed once the subscriber tops it up`
+                                      : where === 'refused'
+                                        ? `${refusalText(one.refusal!)}. Nothing leaves the wallet; a bill goes through once the subscriber changes that`
+                                        : `pays ${source}`}
                             </small>
+                            {result && (
+                              <small
+                                className={
+                                  result.did === 'billed' || result.did === 'paid'
+                                    ? 'merchant-did'
+                                    : 'merchant-not'
+                                }
+                                data-merchant-result={result.did === 'billed' ? result.from : result.did}
+                              >
+                                {result.did === 'billed' ? (
+                                  <>
+                                    Billed {show(terms.price)} from the{' '}
+                                    {result.from === 'wallet' ? 'wallet' : 'account'}.{' '}
+                                    <Tx hash={result.hash} />
+                                  </>
+                                ) : result.did === 'refused' ? (
+                                  `Not billed. The subscriber’s wallet refused it, ${refusalText(result.reason)}.`
+                                ) : result.did === 'paid' ? (
+                                  'Someone else billed it a moment ago; nothing was sent from here.'
+                                ) : (
+                                  `Not billed. ${result.why}`
+                                )}
+                              </small>
+                            )}
                           </span>
-                          {where === 'due' && (
-                            <button
-                              type="button"
-                              className="btn btn-primary btn-small"
-                              data-action={`merchant-bill-${one.account}-${one.number}`}
-                              disabled={busy !== null || !signer || needsFloat}
-                              aria-busy={acting}
-                              onClick={() => void bill(one)}
-                            >
-                              {acting && <span className="spinner" aria-hidden />}
-                              Bill {show(terms.price)}
-                            </button>
-                          )}
+                          {billing === name && <span className="spinner" aria-hidden />}
                         </li>
                       );
                     })}
                   </ul>
                 )}
+                {due.length > 0 && (
+                  <div className="account-sub-act" data-merchant-bill>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      data-action="merchant-bill"
+                      disabled={busy !== null || !signer || needsFloat}
+                      aria-busy={busy === 'bill'}
+                      onClick={() => void billDue()}
+                    >
+                      {busy === 'bill' && <span className="spinner" aria-hidden />}
+                      Bill what is due
+                    </button>
+                    <span className="hint">
+                      {signer
+                        ? `${due.length} subscriber${due.length === 1 ? '' : 's'}, ${show(terms.price)} each, one transaction for each; your wallet pays only the network fee. One that pays from its wallet is billed through the purse, which takes the price from that wallet in the same transaction.`
+                        : 'Connect a wallet above to bill.'}
+                    </span>
+                  </div>
+                )}
                 {active.length > 0 && (
                   <p className="hint" data-merchant-unattended>
-                    {due.length > 0 &&
-                      (signer
-                        ? 'Billing is one transaction for each subscriber; your wallet pays only the network fee. '
-                        : 'Connect a wallet above to bill. ')}
                     Any funded key may send a bill, so a process can do it for you every period without your
-                    key: <span className="mono">berth bill run --fixed-plan {short(state.plan, 4, 4)}</span>{' '}
-                    bills every subscriber that is due and frees what has been earned.
+                    key:{' '}
+                    <span className="mono">
+                      berth bill run --fixed-plan {short(state.plan, 4, 4)}
+                      {TESTNET_PLACE.purse ? ` --purse ${short(TESTNET_PLACE.purse.address, 4, 4)}` : ''}
+                    </span>{' '}
+                    bills every subscriber that is due, from the account or from the wallet, and frees what
+                    has been earned.
                   </p>
                 )}
 
@@ -655,6 +805,17 @@ export function Merchant({ plan }: { plan?: string }) {
                   )}
                 </div>
               </>
+            )}
+            {DAILY_PLAN.contract === REFERENCE_CONTRACT && (
+              <p className="hint" data-merchant-daily>
+                <a className="link" href={`#/merchant/${DAILY_PLAN.plan}`}>
+                  A standing plan
+                </a>{' '}
+                of {money(DAILY_PLAN.price, XLM)} a day is billed this way every day by a public job:{' '}
+                <a className="link" href={DAILY_PLAN.runs} target="_blank" rel="noreferrer">
+                  its runs ↗
+                </a>
+              </p>
             )}
           </li>
         </ol>

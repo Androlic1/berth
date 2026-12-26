@@ -464,7 +464,10 @@ export async function resumePurse(options: {
   return { hash };
 }
 
-/** What a subscriber does about a purse with a wallet. */
+/**
+ * What a wallet does about a purse: the calls of a subscriber, which the
+ * subscriber's wallet signs, and `purse_bill`, which any wallet may send.
+ */
 export type PurseCall =
   /** Lets the purse take up to `amount` of `token` from the signing wallet until ledger `until`. Zero ends it. */
   | { call: 'purse_approve'; purse: string; token: string; amount: bigint; until: number }
@@ -478,7 +481,16 @@ export type PurseCall =
   | { call: 'purse_clear_budget'; purse: string; token: string }
   /** Stops, or resumes, everything paid from the signing wallet through the purse. */
   | { call: 'purse_stop'; purse: string }
-  | { call: 'purse_resume'; purse: string };
+  | { call: 'purse_resume'; purse: string }
+  /**
+   * Bills subscription `number` of account `payer` through the plan
+   * contract `plan`, taking from the subscriber's wallet what the account
+   * is short of, in the same transaction. Anyone can send it: the signing
+   * wallet pays the network's fee and signs for nothing else. A refusal by
+   * the wallet's budget, its stop switch or its allowance is a `PurseError`
+   * and nothing is built.
+   */
+  | { call: 'purse_bill'; purse: string; plan: string; payer: bigint; number: number };
 
 function purseCallParts(from: string, what: PurseCall): [string, string, xdr.ScVal[]] {
   switch (what.call) {
@@ -504,11 +516,13 @@ function purseCallParts(from: string, what: PurseCall): [string, string, xdr.ScV
       return [what.purse, 'stop', [address(from)]];
     case 'purse_resume':
       return [what.purse, 'resume', [address(from)]];
+    case 'purse_bill':
+      return [what.purse, 'fund_and_bill', [address(what.plan), u64(what.payer), u32(what.number)]];
   }
 }
 
 /**
- * Builds a subscriber's call for a wallet to sign, as `buildCall` does for
+ * Builds a call of the purse for a wallet to sign, as `buildCall` does for
  * Berth's own: simulated first, refused in words when it would be refused,
  * and with `WrongSignerError` when the call needs another address than the
  * one that signs. Returns the unsigned transaction. `purseAllowanceUntil`

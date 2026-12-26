@@ -73,6 +73,11 @@ export type Expectation =
       number: number;
       active: boolean;
       chargedTotal: string;
+      /**
+       * True for a subscription that is still billed after the record was written: `chargedTotal` is
+       * then the least it was charged in all, not the exact sum.
+       */
+      standing?: boolean;
       says: string;
     }
   | { check: 'drop'; id: string; address: string; says: string }
@@ -237,16 +242,22 @@ export function recordProblems(record: unknown): string[] {
         says: text,
       });
     } else if (check === 'subscription') {
-      fields(where, one, {
-        check: any,
-        payer: accountId,
-        number: (v) =>
-          (Number.isInteger(v) && (v as number) > 0 && (v as number) < 2 ** 32) ||
-          'a whole number above zero',
-        active: (v) => typeof v === 'boolean' || 'true or false',
-        chargedTotal: whole,
-        says: text,
-      });
+      fields(
+        where,
+        one,
+        {
+          check: any,
+          payer: accountId,
+          number: (v) =>
+            (Number.isInteger(v) && (v as number) > 0 && (v as number) < 2 ** 32) ||
+            'a whole number above zero',
+          active: (v) => typeof v === 'boolean' || 'true or false',
+          chargedTotal: whole,
+          standing: (v) => typeof v === 'boolean' || 'true or false',
+          says: text,
+        },
+        ['standing'],
+      );
     } else if (check === 'guardian') {
       fields(where, one, {
         check: any,
@@ -655,10 +666,11 @@ export async function verify(c: Context, file?: string): Promise<void> {
         );
       } else if (expected.check === 'subscription') {
         const s = await berth.subscription(BigInt(expected.payer), expected.number);
+        const least = BigInt(expected.chargedTotal);
         const same =
           s !== undefined &&
           s.active === expected.active &&
-          s.charged_total === BigInt(expected.chargedTotal);
+          (expected.standing ? s.charged_total >= least : s.charged_total === least);
         line(
           same ? 'ok' : 'FAIL',
           `subscription ${expected.payer}/${expected.number} ${
@@ -667,8 +679,10 @@ export async function verify(c: Context, file?: string): Promise<void> {
               : 'is missing'
           }${
             same
-              ? ''
-              : `, where the record says ${c.show(BigInt(expected.chargedTotal), s?.token ?? xlm)} and ${expected.active ? 'active' : 'ended'}`
+              ? expected.standing
+                ? `; it is still billed, and the record names ${c.show(least, s?.token ?? xlm)} as the least`
+                : ''
+              : `, where the record says ${expected.standing ? 'at least ' : ''}${c.show(least, s?.token ?? xlm)} and ${expected.active ? 'active' : 'ended'}`
           }`,
           { note: expected.says },
         );

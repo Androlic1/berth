@@ -525,6 +525,9 @@ makes a plain plan (no trial, undo or pause) with its float and prints the subsc
 bill <plan> <payer-id> <number>` bills one subscriber, `berth bill run --fixed-plan <plan>` bills all of them every period, and `berth fixed-plan pay-out <plan>` takes out what is
 free and leaves the float in. A wallet does the same on the site's page `#/merchant`, through
 `buildFixedPlanDeploy`, which returns the transaction for the wallet to sign and the address the plan will have.
+That page bills with one button every subscriber that is due: one whose account holds the price through the
+plan's `bill`, one whose wallet pays through the purse's `fund_and_bill`, each a transaction the merchant's
+wallet signs.
 
 `signer` is a wallet's key or `{ account, sign }` for a passkey. The plan's refusals arrive as `FixedPlanError`
 with a `reason` such as `NotDue`, `Paused`, `HeldBack`, `TooLate` or `UndoUsed`; Berth's own, such as `LimitExceeded` when the
@@ -563,7 +566,11 @@ A biller made with `berth.withPurse(purse)`, or run as `berth bill run --purse <
 it finds short from its wallet in the same round. The purse's refusals arrive as `PurseError` with a `reason`
 such as `AboveLimit`, `AllowanceTooLow`, `WalletTooLow`, `NotEnrolled`, `OverBudget` or `Stopped`. For a wallet in a browser,
 `buildPurseCall` builds the allowance, `enroll`, `leave`, the budget, `stop` and `resume` as transactions for
-the wallet to sign.
+the subscriber's wallet to sign, and `{ call: 'purse_bill', purse, plan, payer, number }` as the plan's bill
+paid from the subscriber's wallet, for any wallet to sign: the merchant's page sends it with the merchant's.
+A bill the purse would refuse fails there with the `PurseError`, before a wallet is asked. The subscribe page
+of the site offers a customer of a plan on the reference contract the two signatures, `enroll` and the
+allowance, in place of paying in.
 
 One budget and one switch, signed by the wallet, cover everything paid from it through the purse:
 

@@ -1,0 +1,134 @@
+{
+  "network": "testnet",
+  "contract": "CB375RUL2TJDECUFWPORQYXUPXYZKZ2URAAUCNBMP2VRNMSOWOKPPM4A",
+  "codeHash": "db501e376ce270b41b94589ad4e9aebad9dbd755e024b570bf51666bc67096c4",
+  "dropCodeHash": "38b3ffc7d9364e9c2874f56ee33b83ee3c42794e9967d75c821a1c733e22f1bc",
+  "transactions": [
+    {
+      "what": "A plan is made: 0.5 XLM every day, a week of notice before a higher price; it opens merchant account 678",
+      "hash": "f5caff6d58fdcead514e492f840c6bce1bf24cc6fd7905888817944c117c3de8",
+      "does": {
+        "kind": "deploy",
+        "of": "CD4Q7XKFZAPISEJSPEIPLFYQYODQELPJKKM5ZA7KCRBC42K5LPPSUFQK"
+      }
+    },
+    {
+      "what": "The merchant puts 5 XLM of its own into the plan’s account",
+      "hash": "3311a5eac6513ca9d18fa1e392c78eca0c5dfaa8bf7a75464fdc5defa63e0b56",
+      "does": {
+        "kind": "call",
+        "fn": "deposit"
+      }
+    },
+    {
+      "what": "The first subscriber opens account 679",
+      "hash": "4746ab6e34841152dc649e578d625a838640d065a4a8933a5085ff37d93f8255",
+      "does": {
+        "kind": "call",
+        "fn": "open_account"
+      }
+    },
+    {
+      "what": "It signs a limit for the plan: at most 0.5 XLM every day",
+      "hash": "337144633ef88f5f9637f5994656814bc9032810a82b3fb671cd1cd61582dd89",
+      "does": {
+        "kind": "call",
+        "fn": "subscribe"
+      }
+    },
+    {
+      "what": "It pays 2000 XLM into its account, the price of 4,000 days",
+      "hash": "99521fd12a6bbdc5bb01023492eebe4728f892bd502c45060d7c029a74877301",
+      "does": {
+        "kind": "call",
+        "fn": "deposit"
+      }
+    },
+    {
+      "what": "The second subscriber opens account 680 and pays nothing in",
+      "hash": "252be40d4a292c615bc19ebff7aee94489527b47d6bd9228cbba46c8b7c067b7",
+      "does": {
+        "kind": "call",
+        "fn": "open_account"
+      }
+    },
+    {
+      "what": "It signs the same limit",
+      "hash": "f0aa694f4aa99e3342a87a0b61738c4435cada26d8e599813c2606ab6d8529f1",
+      "does": {
+        "kind": "call",
+        "fn": "subscribe"
+      }
+    },
+    {
+      "what": "Its wallet enrolls the account with the purse",
+      "hash": "d1696c22123c80dba13a7b4e4e62dc48c046e86d5f248f42cec3de3a28e53c4d",
+      "does": {
+        "kind": "call",
+        "fn": "enroll",
+        "of": "CAFL6EFNU5SY7RL456DRCMRLII3FBOX5R6723LQMTA7PEKFN4AHUNQLP"
+      }
+    },
+    {
+      "what": "The wallet allows the purse up to 100 XLM for 175 days",
+      "hash": "bf0c7a47129730b03cafe8c83085b8047463505007f7e0adf8e46abe72fcd2a0",
+      "does": {
+        "kind": "call",
+        "fn": "approve",
+        "of": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC"
+      }
+    },
+    {
+      "what": "The first round of the job bills 679/1 0.5 XLM from its account",
+      "hash": "c4e4289497854e4d54ba74721597fce5f65300731c27f2a1542da674aab625fe",
+      "does": {
+        "kind": "call",
+        "fn": "bill",
+        "of": "CD4Q7XKFZAPISEJSPEIPLFYQYODQELPJKKM5ZA7KCRBC42K5LPPSUFQK"
+      }
+    },
+    {
+      "what": "The same round bills 680/1 0.5 XLM from its wallet, through the purse",
+      "hash": "78894f1f9b452aedc9c6a8a86fb0fe527cb83857cda531f83c97ae728a7f55a2",
+      "does": {
+        "kind": "call",
+        "fn": "fund_and_bill",
+        "of": "CAFL6EFNU5SY7RL456DRCMRLII3FBOX5R6723LQMTA7PEKFN4AHUNQLP"
+      }
+    }
+  ],
+  "expect": [
+    {
+      "check": "plan",
+      "account": "678",
+      "plan": "CD4Q7XKFZAPISEJSPEIPLFYQYODQELPJKKM5ZA7KCRBC42K5LPPSUFQK",
+      "price": "5000000",
+      "says": "the standing daily plan; the key that made it is used for nothing since"
+    },
+    {
+      "check": "subscription",
+      "payer": "679",
+      "number": 1,
+      "active": true,
+      "chargedTotal": "5000000",
+      "standing": true,
+      "says": "pays from its account, which was given the price of 4,000 days; billed again every day by the public job"
+    },
+    {
+      "check": "subscription",
+      "payer": "680",
+      "number": 1,
+      "active": true,
+      "chargedTotal": "5000000",
+      "standing": true,
+      "says": "pays from its wallet through the purse; its account holds nothing; billed again every day by the public job"
+    },
+    {
+      "check": "purse",
+      "purse": "CAFL6EFNU5SY7RL456DRCMRLII3FBOX5R6723LQMTA7PEKFN4AHUNQLP",
+      "account": "680",
+      "wallet": "GAUSRJOVIIYS4VXBUFVNY7UOJVLTLNDQKMR3XTA46ESCQVCDMH7BMC42",
+      "says": "the wallet that pays for the second subscriber at each bill"
+    }
+  ]
+}

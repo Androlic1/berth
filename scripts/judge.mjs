@@ -4,8 +4,8 @@
 //
 // Each record is checked by `berth verify`, as running it by hand would;
 // the checks only read, so they run side by side and their reports are
-// printed one after another in a fixed order. There are eight, and a
-// ninth once a plan is recorded on mainnet (packages/cli/mainnet-plan.json,
+// printed one after another in a fixed order. There are nine, and a
+// tenth once a plan is recorded on mainnet (packages/cli/mainnet-plan.json,
 // written by scripts/mainnet-plan.mjs). The exit code is zero
 // only when every check passed.
 import { spawn } from 'node:child_process';
@@ -22,6 +22,7 @@ const checks = [
   ['a plan the merchant cannot break', ['verify', 'packages/cli/plan.json']],
   ['paid from the wallet', ['verify', 'packages/cli/purse.json']],
   ['a plan billed unattended', ['verify', 'packages/cli/plan-biller.json']],
+  ['a standing plan billed every day', ['verify', 'packages/cli/daily-plan.json']],
   ['mainnet', ['--network', 'mainnet', 'verify', 'packages/cli/mainnet.json']],
 ];
 if (existsSync(new URL('../packages/cli/mainnet-plan.json', import.meta.url))) {

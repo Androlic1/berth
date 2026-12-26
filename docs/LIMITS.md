@@ -138,6 +138,13 @@ What Berth does not do, where it needs trust, and what was measured. The README 
   extend an entry in smaller steps, so the reference deployment's code was extended that day to 50 days, in 80
   transactions paid with faucet money. On a network whose price is normal the contract's own extension costs
   a fraction of an XLM and none of this is needed.
+- The daily job (`.github/workflows/daily-bill.yml`) bills one standing plan on testnet and nothing else. It
+  is a scheduled workflow of GitHub, which can start late, can skip a run, and stops the schedule of a
+  repository with no activity for 60 days; a day with no run is not billed afterwards. The key it sends with
+  (`scripts/daily-key.mjs`) is public. With it anyone can spend its test XLM, which the job gets again from
+  the faucet, or send the bills the job would send; it can move nobody's money and change nothing about the
+  plan. The second subscriber's allowance to the purse lasts 175 days and then has to be given again, and a
+  reset of testnet removes the plan. It is not a hosted biller for anyone's own plan.
 - The shared demo accounts of the landing page (`apps/web/src/shared-demo.ts`) are for showing the contract at
   work when nothing new can be opened on testnet. The payer account belongs to no visitor: what a visitor pays
   into it stays there and funds later charges. The shop's key is public. With it anyone can charge that one

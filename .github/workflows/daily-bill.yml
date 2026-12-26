@@ -1,0 +1,36 @@
+name: daily bill
+
+# Every day, and on request: one round of the unattended biller against the
+# standing plan on testnet (packages/cli/daily-plan.json). The summary of each
+# run says who was due, each charge with its transaction, and who was not
+# billed and why. It needs no secret: a plan's bill can be sent by anyone, and
+# the key it sends with is a testnet key that is public on purpose
+# (scripts/daily-key.mjs), topped up from the testnet faucet.
+#
+# The two standing subscribers fall due at 20:40 UTC. A run started twice in a
+# day bills nothing the second time: the plan refuses a second bill in a period.
+on:
+  schedule:
+    - cron: '7 21 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Two runs at the same moment would send with the same key; the second waits.
+concurrency:
+  group: daily-bill
+  cancel-in-progress: false
+
+jobs:
+  bill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run bill:daily

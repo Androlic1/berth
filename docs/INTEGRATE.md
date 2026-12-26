@@ -59,7 +59,9 @@ subscription is looked at again in the next round.
 If you bound yourself by a plan contract (the last section), the biller is
 `npm run berth -- bill run --fixed-plan <plan> --as <any funded key>`, with `--purse <contract>` for
 subscribers who pay from their wallet and the same `--url` and `--secret`. It needs no key of yours: the plan
-bills for whoever asks. It posts `billing.paid`, `billing.past_due` and `billing.ended`, and frees what
+bills for whoever asks. By hand, the site's page `#/merchant` bills both kinds of subscriber with one button
+and your wallet. A public job runs one round of this biller every day against a standing plan on testnet
+([TRY.md](TRY.md#the-daily-job)); for your own plan you run the process yourself. It posts `billing.paid`, `billing.past_due` and `billing.ended`, and frees what
 charges have earned so that `berth fixed-plan pay-out` can take it out.
 [GUIDE.md](GUIDE.md#subscriptions-that-bill-themselves) has what it does in each case.
 

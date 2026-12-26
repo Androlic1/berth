@@ -74,7 +74,9 @@ shows the subscription that was just cancelled under **Ended**, with what came b
 one button, **Subscribe again, paid from the wallet**. That button makes a second subscription, paid from the
 wallet through the purse (up to a minute); the page then lists it with what cancelling now would return, the
 plan's record, the wallet's budget and **Stop all**, which both cover it. [For merchants](https://androlic1.github.io/berth/#/merchant) is the other
-side, with a wallet of your own. Under **Try more**, each closed
+side, with a wallet of your own. One standing plan on testnet is billed every day by a public job;
+[its runs](https://github.com/Androlic1/berth/actions/workflows/daily-bill.yml) list each charge with its
+transaction. Under **Try more**, each closed
 until opened, three cards make **you the merchant** of a plan whose own key is refused three times (80
 seconds), charge a subscription **from your own wallet** with nothing paid in ahead (a minute), and subscribe
 with **no wallet**, only a passkey (a minute); a fourth row is the plan on mainnet. The last row, **More
@@ -101,7 +103,7 @@ On the testnet deployment the author runs both attesters and holds the admin key
 ```
 npm install
 npm run judge     # two minutes, reads only: checks the listed deployments against testnet and mainnet
-npm test          # two minutes: 284 tests of the SDK and the services
+npm test          # two minutes: 290 tests of the SDK and the services
 cargo test        # nine minutes on a first build: 184 contract tests, two of them property tests
 npm run web       # the site on http://localhost:5173, the same as the live one
 ```
@@ -173,7 +175,10 @@ The merchant's path, which works today on testnet with Varial, xBull or Albedo:
    page shows them that the plan binds the merchant, and the plan's record.
 3. **Bill, and take out what is earned.** Once a period anyone can send the transaction that bills a subscriber
    exactly the price: the page with the merchant's wallet, or `berth bill run --fixed-plan <plan>`, a process
-   that bills every subscriber that is due with any funded key and frees what has been earned.
+   that bills every subscriber that is due with any funded key and frees what has been earned. The page has
+   one button, **Bill what is due**, for both kinds of subscriber: one that pays from its account, and one that
+   pays from its wallet through the purse, whose refusal (its budget, its stop switch, an allowance that has
+   run out) the page shows by name.
    What a charge has earned by time is taken out with `berth fixed-plan pay-out` or the page's button.
 
 What the guarantee costs the merchant: it can charge only the price, a subscriber who cancels takes back the
@@ -186,10 +191,20 @@ leaves no refund request to handle or dispute.
 
 A plan is billed by a call somebody has to send each period. `berth bill run --fixed-plan <plan>` sends it
 unattended, and with `--purse` also for subscribers who pay from their wallet; it was run against the plan on
-testnet on 26 December 2026 ([the list](docs/DEPLOYMENTS.md#a-plan-billed-with-nobody-at-the-keyboard)). The
-merchant still has to keep that process running somewhere; nobody runs it as a service, and the merchant's
-page does not bill a subscriber who pays from the wallet. Berth has no pilot user: everything here was run by
-the author.
+testnet on 26 December 2026 ([the list](docs/DEPLOYMENTS.md#a-plan-billed-with-nobody-at-the-keyboard)). A
+public job, [`daily-bill`](https://github.com/Androlic1/berth/actions/workflows/daily-bill.yml), runs one
+round of it every day against one standing plan on testnet, 0.5 XLM a day with one subscriber that pays from
+its account and one that pays from its wallet, and writes what it billed to the summary of each run
+([the plan and its first round](docs/DEPLOYMENTS.md#a-standing-plan-billed-every-day-by-a-public-job),
+[how the job works](docs/TRY.md#the-daily-job)). A merchant still has to run that process for its own plan:
+there is no hosted service. Berth has no pilot user: everything here was run by the author.
+
+The job needs no secret: a plan's bill can be sent by anyone, so it sends with a testnet key that is public on
+purpose (`scripts/daily-key.mjs`) and fills it from the faucet. `npm run bill:daily` runs the same round from
+a clone. A subscriber that cannot pay is reported and does not fail the run; a second run in a day bills
+nothing and says "not due". Exit code 1 is a fault, such as the network not answering. Exit code 2 means the
+plan is gone because testnet was reset; `node scripts/daily-plan.mjs` then makes the plan and its two
+subscribers again.
 
 What that costs on the network, as measured on testnet ([docs/COSTS.md](docs/COSTS.md) has the dates and the
 rest):
@@ -222,6 +237,7 @@ Both run the same code, hash `db501e376ce270b41b94589ad4e9aebad9dbd755e024b570bf
 [with a passkey](docs/DEPLOYMENTS.md#with-no-wallet-a-passkey),
 [a plan](docs/DEPLOYMENTS.md#a-plan-the-merchant-cannot-break),
 [the plan billed unattended](docs/DEPLOYMENTS.md#a-plan-billed-with-nobody-at-the-keyboard),
+[the standing plan billed every day](docs/DEPLOYMENTS.md#a-standing-plan-billed-every-day-by-a-public-job),
 [paid from the wallet](docs/DEPLOYMENTS.md#paid-from-the-wallet-nothing-paid-in-ahead-one-budget-one-switch) and
 [on mainnet](docs/DEPLOYMENTS.md#on-mainnet). The web app reads and writes testnet, except its page `#/mainnet`,
 which asks the visitor's own wallet and nothing else, for the one plan recorded on mainnet.
@@ -242,11 +258,11 @@ cargo test            184 contract tests: 92 of Berth with a randomised solvency
                       account, 38 of the plan, 40 of the purse. The plan and the purse each have a property
                       test: random sequences of calls with the rules checked after every call, 64 sequences
                       here, and 1,500 each passed with BERTH_CASES=1500 (docs/THREATS.md lists the rules)
-npm test              284 tests of the SDK, the attester, the audit, the notifier, the two billers and the command line
+npm test              290 tests of the SDK, the attester, the audit, the notifier, the two billers and the command line
 npm run judge         every listed deployment and transaction, against testnet and mainnet
 npm run billing:test  billing against testnet: six billers racing for a period, short accounts, notices
 npm run load          a load test against testnet: nothing lost or doubled when many pay and collect at once
-npm run web:e2e       the site driven in a browser by Playwright, twelve scripts, about 45 minutes
+npm run web:e2e       the site driven in a browser by Playwright, twelve scripts, about an hour
 ```
 
 [docs/TRY.md](docs/TRY.md#tests) has each of them in full, the last results of the load test, and

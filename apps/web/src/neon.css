@@ -1850,6 +1850,12 @@ td,
   color: var(--ink-3);
   margin-top: 2px;
 }
+.merchant-subs small.merchant-did {
+  color: var(--ok);
+}
+.merchant-subs small.merchant-not {
+  color: var(--wait);
+}
 .merchant-income {
   display: grid;
   gap: 10px;

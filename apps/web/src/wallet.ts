@@ -23,7 +23,7 @@ import {
 import { feeRefusal } from './places';
 import { PLAN_CODE } from './plan-code';
 import { PURSE_CODE } from './reference';
-import { builtOnKnownCode, heldToKnownCode } from './trust';
+import { builtOnKnownCode, heldToKnownCode, knownCode } from './trust';
 
 /**
  * A wallet the payment page can ask to sign. The page builds the transaction
@@ -512,10 +512,12 @@ export async function makePlanWithWallet(
 }
 
 /**
- * Makes one call of the purse as the wallet it pays from, signed by a
- * connected wallet: a budget across all its subscriptions, stopping and
- * resuming them. The transaction is held to the purse code this site was
- * built with; a purse that runs anything else is not signed for.
+ * Makes one call of the purse, signed by a connected wallet: as the wallet
+ * it pays from, a budget across all its subscriptions, stopping and
+ * resuming them; as anyone, a plan's bill paid from the subscriber's
+ * wallet. The transaction is held to the purse code this site was built
+ * with, and a bill or an enrolment to the plan and Berth code as well;
+ * anything else is not signed for.
  */
 export async function purseCallWithWallet(
   from: Connected,
@@ -525,7 +527,13 @@ export async function purseCallWithWallet(
   answered?: () => void,
 ): Promise<string> {
   const validFor = ANSWER_TIME + SEND_RESERVE;
-  const xdr = await buildPurseCall({ network, from: from.address, validFor, onlyCode: [PURSE_CODE] }, call);
+  // A bill runs the purse, the plan it bills through and Berth, and enrolling asks Berth who owns the
+  // account; every other call runs the purse alone.
+  const onlyCode =
+    call.call === 'purse_bill' || call.call === 'purse_enroll'
+      ? [PURSE_CODE, ...(await knownCode())]
+      : [PURSE_CODE];
+  const xdr = await buildPurseCall({ network, from: from.address, validFor, onlyCode }, call);
   const signed = await signInTime(from, network, xdr);
   answered?.();
   return submitSigned(network, signed);

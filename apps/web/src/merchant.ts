@@ -1,11 +1,14 @@
 import {
   Berth,
+  PurseError,
   contractCodeHash,
   fixedPlanBill,
   fixedPlanFree,
   fixedPlanHeld,
   fixedPlanRecord,
   fixedPlanTerms,
+  purseShortfall,
+  purseWalletOf,
   readEvents,
   type FixedPlanBill,
   type FixedPlanRecord,
@@ -31,6 +34,14 @@ export interface Subscriber {
   due: number;
   /** What the paying account holds in the plan's token. */
   holds: bigint;
+  /** The wallet that pays for the account through the purse at the moment of a charge, when one enrolled. */
+  wallet?: string;
+  /**
+   * Set when a bill is due, the account holds too little and the purse
+   * would not take the price from the wallet now: the purse's own name for
+   * why, for example `OverBudget`. Read from the purse, which asks nobody.
+   */
+  refusal?: string;
 }
 
 export interface PlanState {
@@ -149,18 +160,33 @@ export async function readPlan(place: Place, plan: string): Promise<PlanState> {
     berth.ledgerTime(),
     Promise.all(
       keys.map(async ({ account, number }): Promise<Subscriber | undefined> => {
-        const [subscription, bill, holds] = await Promise.all([
+        const [subscription, bill, holds, wallet] = await Promise.all([
           berth.subscription(account, number),
           fixedPlanBill(network, plan, account, number),
           berth.balance(account, terms.token),
+          place.purse ? purseWalletOf(network, place.purse.address, account) : undefined,
         ]);
         if (!subscription || subscription.merchant !== terms.account) return undefined;
         const first = Number(subscription.period_start) + terms.trialSeconds;
         const due = Math.max(bill.at === 0 ? first : bill.from + terms.periodSeconds, bill.pausedUntil);
-        return { account, number, subscription, bill, due, holds };
+        return { account, number, subscription, bill, due, holds, wallet };
       }),
     ),
   ]);
+  const read = subscribers.filter((one): one is Subscriber => one !== undefined);
+  // For a bill that is due and would be paid from the wallet, the purse says now whether it would pay.
+  await Promise.all(
+    read.map(async (one) => {
+      if (!place.purse || !one.wallet || !one.subscription.active) return;
+      if (one.due > Number(ledgerNow) || one.holds >= terms.price) return;
+      try {
+        await purseShortfall(network, place.purse.address, one.account, one.number, terms.price);
+      } catch (error) {
+        // Anything else is a failed read: the bill itself says what is wrong when it is sent.
+        if (error instanceof PurseError) one.refusal = error.reason;
+      }
+    }),
+  );
   return {
     plan,
     terms,
@@ -172,13 +198,11 @@ export async function readPlan(place: Place, plan: string): Promise<PlanState> {
     ledgerNow: Number(ledgerNow),
     readAt: Date.now(),
     // The active ones first, the one due soonest on top; then the ended ones, newest first.
-    subscribers: subscribers
-      .filter((one): one is Subscriber => one !== undefined)
-      .sort((a, b) => {
-        if (a.subscription.active !== b.subscription.active) return a.subscription.active ? -1 : 1;
-        if (a.subscription.active) return a.due - b.due;
-        return a.account === b.account ? b.number - a.number : a.account > b.account ? -1 : 1;
-      }),
+    subscribers: read.sort((a, b) => {
+      if (a.subscription.active !== b.subscription.active) return a.subscription.active ? -1 : 1;
+      if (a.subscription.active) return a.due - b.due;
+      return a.account === b.account ? b.number - a.number : a.account > b.account ? -1 : 1;
+    }),
     whole: into.whole,
   };
 }
@@ -204,12 +228,48 @@ export function feeOn(price: bigint, feeBps: number): bigint {
   return (price * BigInt(feeBps) + 9999n) / 10000n;
 }
 
-export type SubscriberState = 'ended' | 'paused' | 'paid' | 'short' | 'due';
+export type SubscriberState = 'ended' | 'paused' | 'paid' | 'short' | 'refused' | 'due';
 
-/** Where a subscriber stands at `now`, in one word. */
+/**
+ * Where a subscriber stands at `now`, in one word. `short` is an account
+ * that holds too little and has no wallet behind it; `refused` one whose
+ * wallet would not pay now.
+ */
 export function subscriberState(state: PlanState, one: Subscriber, now: number): SubscriberState {
   if (!one.subscription.active) return 'ended';
   if (one.bill.pausedUntil > now) return 'paused';
   if (one.due > now) return 'paid';
-  return one.holds < state.terms.price ? 'short' : 'due';
+  if (one.holds >= state.terms.price) return 'due';
+  if (!one.wallet) return 'short';
+  return one.refusal ? 'refused' : 'due';
+}
+
+/**
+ * Where the price of the next bill comes from: the account's balance in
+ * the contract when that covers it, otherwise the wallet that enrolled the
+ * account with the purse. Undefined when neither can pay.
+ */
+export function paidFrom(
+  state: Pick<PlanState, 'terms'>,
+  one: Pick<Subscriber, 'holds' | 'wallet'>,
+): 'account' | 'wallet' | undefined {
+  if (one.holds >= state.terms.price) return 'account';
+  return one.wallet ? 'wallet' : undefined;
+}
+
+/** Why a purse does not pay, by the purse's own name for it. */
+const REFUSALS: Record<string, string> = {
+  OverBudget: 'the charge is above what the budget of the subscriber’s wallet leaves in this period',
+  Stopped: 'the subscriber has stopped everything paid from the wallet',
+  AllowanceTooLow: 'the wallet’s allowance to the purse has expired or is used up',
+  WalletTooLow: 'the wallet holds too little',
+  AboveLimit: 'the price is above what the limit the subscriber signed leaves in this period',
+  NotEnrolled: 'no wallet backs the account any more',
+  NotOwner: 'the account has another owner than the wallet that enrolled it',
+  NotCovered: 'a rule of the account passes on what is paid in',
+};
+
+/** A refusal of the purse in words, with its name first: `OverBudget: the charge is above ...`. */
+export function refusalText(reason: string): string {
+  return REFUSALS[reason] ? `${reason}: ${REFUSALS[reason]}` : reason;
 }

@@ -99,6 +99,19 @@ record that `npm run verify:plan-biller` and `npm run judge` check. The run bill
 that is due, so afterwards the totals in `packages/cli/plan.json` for subscribers it billed have to be brought
 up to date, as was done for account 443.
 
+One standing plan on testnet is billed every day by the workflow `.github/workflows/daily-bill.yml`, which
+runs `npm run bill:daily`: the build, then `node scripts/daily-bill.mjs`, one round of
+`berth bill once --fixed-plan` with the purse against the plan in `packages/cli/daily-plan.json`. It needs no
+secret and can be run from a clone; a second run in a day bills nothing and says "not due". It prints its
+report, which on GitHub is the run's summary. Exit code 0 means the round ran, whether or not everyone could
+pay; 1 is a fault such as the network not answering; 2 means the plan is not on the network because testnet
+was reset. `node scripts/daily-plan.mjs` makes the plan and its two subscribers again, runs the first round and
+writes that record, `apps/web/src/daily-plan.ts` and the marked passage of `docs/DEPLOYMENTS.md`; afterwards
+run `npm run format` and set the workflow's `cron` to about half an hour after the time of day the new
+subscribers fall due, which the passage names. `npm run verify:daily-plan` and `npm run judge` check the
+record. `node scripts/daily-plan.mjs --renew` gives the wallet subscriber's allowance again, with the key that
+run kept in `.berth/keys`.
+
 A payment with no attester, through a drop address:
 
 ```
@@ -165,8 +178,11 @@ builds the site, then runs twelve scripts, each of which can be run alone once t
 - `scripts/web-plan-wallet.mjs`: a plan on the sandbox's contract, subscribed to through its link and paused,
   resumed and undone from the account page with the sandbox's customer key
 - `scripts/web-merchant.mjs`: the page for merchants (`#/merchant`) on the reference contract, with stand-ins
-  for two wallets: a plan made by the merchant's wallet, its float, the subscribe link and the button's tag, a
-  customer who subscribes through the link, a bill, what the charge earned freed and taken out
+  for three wallets: a plan made by the merchant's wallet, its float, the subscribe link and the button's tag, a
+  customer who subscribes through the link and pays into an account, a second who pays from the wallet through
+  the purse, one press that bills both, what the charges earned freed and taken out, and in the next period
+  the second customer's budget, stop switch and an allowance at zero each refusing the bill by name; about
+  fifteen minutes
 - `scripts/web-mainnet.mjs`: the mainnet page (`#/mainnet`): that it asks no wallet for anything while no plan is
   recorded there, and its five steps rehearsed against testnet with a stand-in for the wallet
 
@@ -182,7 +198,7 @@ example http://localhost:5173/#/audit/ followed by the contract id from the READ
 ## Tests
 
 ```
-npm test             # SDK, attester, audit, biller, command line, plan links, button tag, the merchant's page: 284 tests, no network
+npm test             # SDK, attester, audit, biller, command line, plan links, button tag, the merchant's page: 290 tests, no network
 cargo test           # contracts: 184 tests, about three minutes once built (two property tests take most of it)
 ```
 
@@ -222,8 +238,11 @@ cargo test           # contracts: 184 tests, about three minutes once built (two
   `packages/cli/reference.json`, the table in `docs/DEPLOYMENTS.md` with the fee each transaction paid (read from Horizon),
   the two tables on cost and the contract the landing page reads.
   Then `node scripts/shared-demo.mjs` opens the shared demo accounts of the landing page on that deployment and
-  writes `apps/web/src/shared-demo.ts`; the shop key in that file is a public testnet key on purpose, the one
-  exception to the next line.
+  writes `apps/web/src/shared-demo.ts`; the shop key in that file is a public testnet key on purpose, the
+  first of two exceptions to the last line of this list.
+- `scripts/daily-key.mjs` holds the second: the testnet key the daily job sends its bills with, written once
+  by `scripts/daily-plan.mjs`. A bill can be sent by anyone and does the same whoever sends it, so the key
+  holds no right over the plan or anyone's money and only pays the network's fees.
 - `packages/cli/mainnet.json` records the mainnet deployment and `npm run verify:mainnet` checks it, reading
   only. Nothing in this repository sends to mainnet unless `--network mainnet` is given, or
   `scripts/mainnet-plan.mjs` is run with `--send`, a key and `--max-total`. Without `--send` that script only
@@ -234,4 +253,5 @@ cargo test           # contracts: 184 tests, about three minutes once built (two
 - On mainnet only a wallet the visitor connected signs. Every place in `apps/web` that signs with a key of the
   site's own calls `localKeyMaySign` first (`apps/web/src/places.ts`); `apps/web/test/places.test.ts` holds
   that, and which files may hold a key at all. `scripts/web-mainnet.mjs` runs the mainnet page on testnet.
-- Never commit anything under `.berth/` or any `*.secret` file.
+- Never commit anything under `.berth/` or any `*.secret` file, and no key anywhere else but the two public
+  testnet keys named above.

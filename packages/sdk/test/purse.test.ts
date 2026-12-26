@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Keypair } from '@stellar/stellar-sdk';
+import { Account, Keypair, SorobanDataBuilder, TransactionBuilder, rpc, xdr } from '@stellar/stellar-sdk';
 import { readFileSync } from 'node:fs';
 import {
   BerthError,
@@ -11,6 +11,7 @@ import {
   PURSE_ERRORS,
   PurseError,
   TESTNET,
+  UnexpectedCodeError,
   approvePurse,
   billFromWallet,
   buildPurseCall,
@@ -162,4 +163,127 @@ test('the purse has no call that moves money without charging it', () => {
     'stopped',
     'wallet_of',
   ]);
+});
+
+/** Puts a fake server under the SDK for one test: every simulation answers with `simulate()`. */
+function serverThat(simulate: () => unknown) {
+  const proto = rpc.Server.prototype as unknown as Record<string, unknown>;
+  const real = { account: proto.getAccount, simulate: proto.simulateTransaction };
+  proto.getAccount = async (address: string) => new Account(address, '41');
+  proto.simulateTransaction = async () => simulate();
+  return () => {
+    proto.getAccount = real.account;
+    proto.simulateTransaction = real.simulate;
+  };
+}
+const simulated = (codes: string[] = []) => ({
+  _parsed: true,
+  id: '1',
+  latestLedger: 100,
+  events: [],
+  transactionData: new SorobanDataBuilder().setReadOnly(
+    codes.map((hash) =>
+      xdr.LedgerKey.contractCode(new xdr.LedgerKeyContractCode({ hash: Buffer.from(hash, 'hex') })),
+    ),
+  ),
+  minResourceFee: '5000',
+  result: { auth: [], retval: xdr.ScVal.scvVoid() },
+});
+const refusedWith = (code: number) => ({
+  _parsed: true,
+  id: '1',
+  latestLedger: 100,
+  events: [],
+  error: `HostError: Error(Contract, #${code})\n\nEvent log (newest first):`,
+});
+const PLAN = 'CDCVADNYKHBQ7GWMAMMQOKAKRQ5O3VCFO5BVO4AINPJNC22TOZXHKFWI';
+const bill = { call: 'purse_bill', purse: PURSE, plan: PLAN, payer: 7n, number: 2 } as const;
+
+test('a bill paid from the subscriber\u2019s wallet is built for any wallet to sign: the purse\u2019s fund_and_bill', async () => {
+  const from = Keypair.random().publicKey();
+  const back = serverThat(() => simulated());
+  try {
+    const built = await buildPurseCall({ network: TESTNET, from, validFor: 330 }, bill);
+    const tx = TransactionBuilder.fromXDR(built, TESTNET.networkPassphrase) as unknown as {
+      source: string;
+      sequence: string;
+      signatures: unknown[];
+      timeBounds?: { maxTime: string };
+      operations: { type: string; func: unknown }[];
+    };
+    const call = (
+      JSON.parse(
+        JSON.stringify(tx.operations[0]!.func, (_, v) => (typeof v === 'bigint' ? v.toString() : v)),
+      ) as { invoke_contract: { contract_address: string; function_name: string; args: unknown[] } }
+    ).invoke_contract;
+    assert.equal(tx.operations.length, 1);
+    assert.equal(call.contract_address, PURSE);
+    assert.equal(call.function_name, 'fund_and_bill');
+    // The plan, the paying account and the number of its subscription: no amount, the plan names the price.
+    assert.deepEqual(call.args, [{ address: PLAN }, { u64: '7' }, { u32: 2 }]);
+    // The signing wallet pays the fee and is named nowhere in the call.
+    assert.equal(tx.source, from);
+    assert.equal(tx.sequence, '42');
+    assert.equal(JSON.stringify(call.args).includes(from), false);
+    assert.equal(tx.signatures.length, 0);
+    const left = Number(tx.timeBounds!.maxTime) - Math.floor(Date.now() / 1000);
+    assert.ok(left >= 328 && left <= 332, `good for as long as the signer was given: ${left}`);
+  } finally {
+    back();
+  }
+});
+
+test('a bill the wallet\u2019s budget, switch or allowance refuses is refused by name before a wallet is asked', async () => {
+  const from = Keypair.random().publicKey();
+  for (const [code, reason] of [
+    [213, 'OverBudget'],
+    [212, 'Stopped'],
+    [207, 'AllowanceTooLow'],
+    [208, 'WalletTooLow'],
+    [201, 'NotEnrolled'],
+  ] as const) {
+    const back = serverThat(() => refusedWith(code));
+    try {
+      await assert.rejects(
+        buildPurseCall({ network: TESTNET, from }, bill),
+        (error: unknown) => error instanceof PurseError && error.reason === reason && error.code === code,
+      );
+    } finally {
+      back();
+    }
+  }
+  // The plan's own refusal passes through the purse under its own name: nothing is due yet.
+  const notDue = Number(Object.entries(FIXED_PLAN_ERRORS).find(([, name]) => name === 'NotDue')![0]);
+  const back = serverThat(() => refusedWith(notDue));
+  try {
+    await assert.rejects(
+      buildPurseCall({ network: TESTNET, from }, bill),
+      (error: unknown) => error instanceof FixedPlanError && error.reason === 'NotDue',
+    );
+  } finally {
+    back();
+  }
+});
+
+test('a bill from the wallet held to known code is refused when it could run any other', async () => {
+  const from = Keypair.random().publicKey();
+  const [purseCode, planCode, berthCode, other] = ['aa', 'bb', 'cc', 'dd'].map((byte) => byte.repeat(32));
+  const held = { network: TESTNET, from, onlyCode: [purseCode!, planCode!, berthCode!] };
+  let back = serverThat(() => simulated([purseCode!, planCode!, berthCode!]));
+  try {
+    assert.ok((await buildPurseCall(held, bill)).length > 0);
+  } finally {
+    back();
+  }
+  // The address given as the plan runs something else: nothing is handed to the wallet.
+  back = serverThat(() => simulated([purseCode!, other!, berthCode!]));
+  try {
+    await assert.rejects(
+      buildPurseCall(held, bill),
+      (error: unknown) =>
+        error instanceof UnexpectedCodeError && error.found.length === 1 && error.found[0] === other,
+    );
+  } finally {
+    back();
+  }
 });

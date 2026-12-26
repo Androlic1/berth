@@ -114,3 +114,17 @@ export function parsePlanLink(target: string): LinkedPlan | string {
     .trim();
   return { contractId: parsed.contractId, merchant: parsed.id, address, token, price, period, name };
 }
+
+/** How long an allowance to the purse given from the subscribe page lasts, in days, and the most charges it covers. */
+export const ALLOWANCE_DAYS = 90;
+const ALLOWANCE_CHARGES = 100;
+
+/**
+ * How many charges an allowance given from the subscribe page covers: those
+ * that fall in its 90 days, at most a hundred. The purse takes one price a
+ * period whatever the allowance is; this only bounds how long it lasts.
+ */
+export function chargesAllowed(periodSeconds: number): number {
+  const fit = Math.ceil((ALLOWANCE_DAYS * 86_400) / Math.max(1, periodSeconds));
+  return Math.max(1, Math.min(ALLOWANCE_CHARGES, fit));
+}

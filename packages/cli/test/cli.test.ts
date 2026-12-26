@@ -493,6 +493,54 @@ test('the reference record is one verify can check, and a misspelt or missing fi
   assert.match(recordProblems(null)[0]!, /not an object/);
 });
 
+test('the record of the standing daily plan names sums that grow, and the job that bills it holds no secret', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { Keypair } = await import('@stellar/stellar-sdk');
+  const { recordProblems } = await import('../src/verify.js');
+  const root = new URL('../../../', import.meta.url);
+  const daily = () => JSON.parse(readFileSync(new URL('packages/cli/daily-plan.json', root), 'utf8'));
+  assert.deepEqual(recordProblems(daily()), []);
+  // Both subscribers are billed again every day, so the record names the least each was charged.
+  const subscriptions = daily().expect.filter((one: any) => one.check === 'subscription');
+  assert.equal(subscriptions.length, 2);
+  for (const one of subscriptions) {
+    assert.equal(one.standing, true);
+    assert.equal(one.active, true);
+  }
+  assert.equal(daily().expect.filter((one: any) => one.check === 'plan').length, 1);
+  assert.equal(daily().expect.filter((one: any) => one.check === 'purse').length, 1);
+  assert.ok(daily().transactions.some((one: any) => one.does?.fn === 'bill'));
+  assert.ok(daily().transactions.some((one: any) => one.does?.fn === 'fund_and_bill'));
+  const changed = (change: (one: any) => void) => {
+    const record = daily();
+    change(record.expect.find((one: any) => one.check === 'subscription'));
+    return recordProblems(record);
+  };
+  assert.match(changed((one) => (one.standing = 'yes'))[0]!, /standing is "yes", expected true or false/);
+  // A record without the word is read as before: the sum has to be exact.
+  assert.deepEqual(
+    changed((one) => delete one.standing),
+    [],
+  );
+  assert.match(changed((one) => (one.atLeast = '1'))[0]!, /has "atLeast", which is not a field of a record/);
+
+  // The workflow runs the command anyone can run, on a schedule and by hand, and is given nothing secret.
+  const workflow = readFileSync(new URL('.github/workflows/daily-bill.yml', root), 'utf8');
+  assert.match(workflow, /schedule:\n\s+- cron: '\d+ \d+ \* \* \*'/);
+  assert.match(workflow, /workflow_dispatch:/);
+  assert.match(workflow, /- run: npm ci\n\s+- run: npm run bill:daily/);
+  assert.match(workflow, /permissions:\n\s+contents: read/);
+  assert.equal(/secrets\.|\benv:/.test(workflow), false);
+  const scripts = JSON.parse(readFileSync(new URL('package.json', root), 'utf8')).scripts;
+  assert.equal(scripts['bill:daily'], 'npm run build && node scripts/daily-bill.mjs');
+  // The key it sends with is public on purpose; the address beside it is that key's.
+  const key = readFileSync(new URL('scripts/daily-key.mjs', root), 'utf8');
+  const address = /address: '(G[A-Z2-7]{55})'/.exec(key)![1]!;
+  const secret = /secret: '(S[A-Z2-7]{55})'/.exec(key)![1]!;
+  assert.equal(Keypair.fromSecret(secret).publicKey(), address);
+  assert.match(key, /public on\s+\* purpose/);
+});
+
 test('words of a record cannot pass for lines of the check, and ids that cannot be looked up are refused', async () => {
   const { readFileSync } = await import('node:fs');
   const { REFERENCE_RECORD, recordProblems } = await import('../src/verify.js');
@@ -766,7 +814,7 @@ test('the list of deployments links every recorded transaction, and no transacti
   const onTestnet = linked('testnet');
   const onMainnet = linked('public');
   const known = new Set<string>();
-  for (const name of ['reference', 'usdc', 'passkey', 'plan', 'purse', 'plan-biller']) {
+  for (const name of ['reference', 'usdc', 'passkey', 'plan', 'purse', 'plan-biller', 'daily-plan']) {
     const record = recorded(name);
     assert.ok(list.includes(record.contract), `${name}: the list does not name its contract`);
     for (const { hash } of record.transactions) {

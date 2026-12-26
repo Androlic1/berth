@@ -3,7 +3,16 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import type { FixedPlanBill } from '@berth/sdk';
-import { earnedNotFreed, feeOn, subscriberState, type PlanState, type Subscriber } from '../src/merchant.js';
+import {
+  earnedNotFreed,
+  feeOn,
+  paidFrom,
+  refusalText,
+  subscriberState,
+  type PlanState,
+  type Subscriber,
+} from '../src/merchant.js';
+import { chargesAllowed } from '../src/plan.js';
 
 const terms = { periodSeconds: 600, undoSeconds: 60 };
 const bill = (over: Partial<FixedPlanBill> = {}): FixedPlanBill => ({
@@ -57,6 +66,49 @@ test('the float is Berth’s fee on one charge, rounded up, and a subscriber is 
   assert.equal(subscriberState(state, one({ holds: 9_999_999n }), 1600), 'short');
   assert.equal(subscriberState(state, one({ bill: bill({ pausedUntil: 2000 }) }), 1700), 'paused');
   assert.equal(subscriberState(state, one({ active: false }), 1700), 'ended');
+});
+
+test('a subscriber whose wallet pays is due with an empty account, and refused by name when the purse would not pay', () => {
+  const state = { terms: { price: 10_000_000n } } as PlanState;
+  const wallet = 'GBREIV3L7Y6CGQGVJLRWEO2574E64BWM77IORLYQK74LIUKQAV2OL6OP';
+  const one = (over: Partial<Subscriber> = {}): Subscriber =>
+    ({
+      account: 5n,
+      number: 1,
+      subscription: { active: true },
+      bill: bill(),
+      due: 1600,
+      holds: 0n,
+      ...over,
+    }) as Subscriber;
+  // No wallet behind an empty account: nothing to bill it from.
+  assert.equal(subscriberState(state, one(), 1600), 'short');
+  assert.equal(paidFrom(state, one()), undefined);
+  // A wallet behind it: the bill goes through the purse.
+  assert.equal(subscriberState(state, one({ wallet }), 1600), 'due');
+  assert.equal(paidFrom(state, one({ wallet })), 'wallet');
+  // The purse said it would not pay: the row says so by the purse's own name.
+  assert.equal(subscriberState(state, one({ wallet, refusal: 'OverBudget' }), 1600), 'refused');
+  assert.equal(subscriberState(state, one({ wallet, refusal: 'Stopped' }), 1600), 'refused');
+  // An account that holds the price is billed from it, wallet or not, and a refusal read earlier no longer matters.
+  const funded = one({ wallet, holds: 10_000_000n, refusal: 'Stopped' });
+  assert.equal(subscriberState(state, funded, 1600), 'due');
+  assert.equal(paidFrom(state, funded), 'account');
+  // Before it is due nothing is refused, whatever the purse would say.
+  assert.equal(subscriberState(state, one({ wallet, refusal: 'OverBudget' }), 1599), 'paid');
+
+  assert.match(refusalText('OverBudget'), /^OverBudget: .*budget/);
+  assert.match(refusalText('Stopped'), /^Stopped: .*stopped/);
+  assert.match(refusalText('AllowanceTooLow'), /^AllowanceTooLow: .*expired/);
+  assert.equal(refusalText('SomethingNew'), 'SomethingNew');
+});
+
+test('an allowance given on the subscribe page covers the charges of 90 days, at most a hundred', () => {
+  assert.equal(chargesAllowed(86_400), 90);
+  assert.equal(chargesAllowed(604_800), 13);
+  assert.equal(chargesAllowed(2_592_000), 3);
+  assert.equal(chargesAllowed(600), 100);
+  assert.equal(chargesAllowed(365 * 86_400), 1);
 });
 
 test('the merchant’s page and what it reads with hold no key', () => {

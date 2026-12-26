@@ -66,6 +66,16 @@ export async function runsBerth(contractId: string): Promise<boolean> {
 }
 
 /**
+ * The code a call of this site's contracts may run: Berth, the contract
+ * behind drop addresses and the plan. A call that goes through the purse
+ * is held to these and the purse's own.
+ */
+export async function knownCode(): Promise<string[]> {
+  const mine = await ownCode();
+  return [mine.berth, mine.drop, PLAN_CODE];
+}
+
+/**
  * Refuses a transaction, built for a wallet to sign, that could run code
  * other than this site's. Throws a sentence for the page to show, and has
  * the pages look at the contract again.
