@@ -298,6 +298,24 @@ test('a plan contract and a purse are named by their addresses, and a budget nee
   await assert.rejects(run(['purse', 'stop'], wrong.c), /--purse must be the address of a purse contract/);
 });
 
+test('billing a plan contract names the plan by its address and asks for a key before anything is read', async () => {
+  const plan = 'CB375RUL2TJDECUFWPORQYXUPXYZKZ2URAAUCNBMP2VRNMSOWOKPPM4A';
+  assert.equal(parse(['bill', 'run', '--fixed-plan', plan, '--free-earned']).flags['free-earned'], true);
+  const bill = (flags: Record<string, string | boolean>, mode = 'once') =>
+    run(['bill', mode], context(flags).c);
+  await assert.rejects(bill({ 'fixed-plan': 'pro' }), /a plan is named by the address of its contract/);
+  await assert.rejects(bill({ 'fixed-plan': plan }, 'sometimes'), /usage: berth bill once\|run/);
+  // A plan contract has its own price and account: the flags of the other biller are refused, not ignored.
+  await assert.rejects(bill({ 'fixed-plan': plan, plan: 'pro:5:30d' }), /leave --plan and --merchant out/);
+  await assert.rejects(bill({ 'fixed-plan': plan, merchant: '1' }), /leave --plan and --merchant out/);
+  await assert.rejects(bill({ 'fixed-plan': plan, url: 'ftp://x', secret: 's' }), /http/);
+  await assert.rejects(bill({ 'fixed-plan': plan, url: 'https://x' }), /--secret/);
+  await assert.rejects(bill({ 'fixed-plan': plan, purse: 'wallet' }), /--purse must be the address/);
+  // Any funded key may bill, but one is needed: without it nothing is asked of the network.
+  await assert.rejects(bill({ 'fixed-plan': plan }), /pass --as <key name> or set BERTH_SECRET/);
+  await assert.rejects(bill({ 'fixed-plan': plan }, 'run'), /pass --as <key name> or set BERTH_SECRET/);
+});
+
 test('asking where a subscription stands needs a price', async () => {
   const { c } = context();
   await assert.rejects(run(['billing', '3', '1'], c), /usage: berth billing <payer-id> <number> --price <x>/);
@@ -748,7 +766,7 @@ test('the list of deployments links every recorded transaction, and no transacti
   const onTestnet = linked('testnet');
   const onMainnet = linked('public');
   const known = new Set<string>();
-  for (const name of ['reference', 'usdc', 'passkey', 'plan', 'purse']) {
+  for (const name of ['reference', 'usdc', 'passkey', 'plan', 'purse', 'plan-biller']) {
     const record = recorded(name);
     assert.ok(list.includes(record.contract), `${name}: the list does not name its contract`);
     for (const { hash } of record.transactions) {

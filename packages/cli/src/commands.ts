@@ -2,7 +2,16 @@ import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Attester, Biller, DEFAULT_TYPES, EVENT_TYPES, Notifier, audit } from '@berth/attester';
+import {
+  Attester,
+  Biller,
+  DEFAULT_TYPES,
+  EVENT_TYPES,
+  Notifier,
+  PlanBiller,
+  audit,
+  planLedger,
+} from '@berth/attester';
 import { fileStore } from '@berth/attester/file';
 import {
   InvoiceStatus,
@@ -53,6 +62,7 @@ import {
   fixedPlanRefundNow,
   fixedPlanTerms,
   purseAccountsOf,
+  purseBerth,
   purseBudget,
   purseStopped,
   resumePurse,
@@ -139,6 +149,21 @@ Billing
                                  account that is short is charged from its owner's
                                  wallet where the wallet enrolled with that purse
                                  contract and allows it enough
+  bill once|run --fixed-plan <plan> [--purse <contract>] [--free-earned]
+      [--url <https://...> --secret <text>] [--interval <s>]
+                                 bills every subscriber of a plan contract that is
+                                 due, with any funded key: the plan asks nobody's
+                                 signature and refuses a second bill in a period.
+                                 A subscriber who cannot pay is reported once and
+                                 tried again every round. With --purse, an account
+                                 that holds too little is billed from the wallet
+                                 that enrolled it with that purse. Frees for the
+                                 merchant what a charge has earned once its period
+                                 is over and nobody billed again; with
+                                 --free-earned also what running periods have
+                                 earned so far, each round. Safe to stop, restart
+                                 or run twice. Posts billing.paid,
+                                 billing.past_due and billing.ended
   plan-link --merchant <id> --plan <name>:<price>:<period> [--site <https://...>]
                                  the link a customer opens to subscribe to the plan
                                  with a wallet of their own
@@ -259,6 +284,7 @@ const BOOLEAN = new Set([
   'to-wallet',
   'clear',
   'all',
+  'free-earned',
 ]);
 const REPEATED = new Set(['attester', 'share', 'plan']);
 /** Every flag that takes a value. A flag in neither list is a typing mistake and is refused. */
@@ -280,6 +306,7 @@ const VALUED = new Set([
   'expires-in',
   'fee-account',
   'fee-bps',
+  'fixed-plan',
   'forward',
   'from-ledger',
   'grace',
@@ -358,6 +385,79 @@ export async function run(argv: string[], ctx?: Context): Promise<void> {
 }
 
 type Handler = (c: Context, args: string[]) => Promise<void>;
+
+/**
+ * `bill once|run --fixed-plan <plan>`: bills every subscriber of a plan
+ * contract that is due. The key in use pays the network's fees and signs
+ * for nothing else; it does not have to be the merchant's.
+ */
+async function billFixedPlans(c: Context, mode: 'once' | 'run'): Promise<void> {
+  const usage =
+    'usage: berth bill once|run --fixed-plan <plan> [--purse <contract>] [--free-earned] [--url <https://...> --secret <text>] [--interval <s>]';
+  const plan = str(c.flags['fixed-plan']);
+  if (!plan || !StrKey.isValidContract(plan)) {
+    throw new UsageError(`${usage}\n  a plan is named by the address of its contract (C...)`);
+  }
+  if (c.flags.plan !== undefined || c.flags.merchant !== undefined) {
+    throw new UsageError(
+      `${usage}\n  --fixed-plan bills a plan contract, which has its own price and account; leave --plan and --merchant out`,
+    );
+  }
+  const url = str(c.flags.url);
+  const secret = str(c.flags.secret) ?? c.env.BERTH_WEBHOOK_SECRET;
+  if (url && !/^https?:\/\//.test(url)) throw new UsageError('--url must be an http(s) address');
+  if (url && !secret) throw new UsageError('--secret is required with --url (or set BERTH_WEBHOOK_SECRET)');
+  const purse = str(c.flags.purse);
+  if (purse !== undefined && !StrKey.isValidContract(purse)) {
+    throw new UsageError('--purse must be the address of a purse contract (C...)');
+  }
+  // The key is asked for first: without one nothing is read from the network.
+  const sender = c.signer();
+  const terms = await fixedPlanTerms(c.network, plan);
+  if (terms.berth !== c.contractId) {
+    throw new UsageError(
+      `this plan bills through ${terms.berth}, not through the contract in use, ${c.contractId}; name that one with --contract`,
+    );
+  }
+  if (purse !== undefined && (await purseBerth(c.network, purse)) !== c.contractId) {
+    throw new UsageError('this purse pays into another Berth contract than the one in use');
+  }
+  const biller = new PlanBiller({
+    ledger: planLedger({ berth: c.berth, network: c.network, plan, payer: sender, purse }),
+    rpcUrl: c.network.rpcUrl,
+    delivery: url ? { url, secret: secret! } : undefined,
+    freeEarned: c.flags['free-earned'] === true,
+    startLedger: str(c.flags['from-ledger']) ? c.number('from-ledger') : await c.berth.since(),
+    store: fileStore(str(c.flags.state) ?? join(c.dir, `plan-biller-${plan.slice(0, 8)}.json`)),
+    // With --json the round is the only thing on the standard output; what happened line by line goes beside it.
+    log: (line) => (c.json ? console.error : c.out)(`${new Date().toISOString().slice(11, 19)} ${line}`),
+    show: (amount, of) => c.show(amount, of),
+  });
+  if (mode === 'once') {
+    const round = await biller.round();
+    c.print({ ...round, subscriptions: biller.known }, [
+      `${round.watching} subscription(s) to plan ${plan}: ${round.billed} billed now` +
+        (round.fromWallet ? ` (${round.fromWallet} from the wallet)` : '') +
+        `, ${round.paid} paid for their period, ${round.short} short of money, ${round.paused} paused, ` +
+        `${round.unbillable} with a limit below the price, ${round.ended} ended, ` +
+        `${round.failed + round.waiting} to look at again` +
+        (round.released ? `; earnings of ${round.released} charge(s) freed for the merchant` : '') +
+        (url ? `; ${round.delivered} notice(s) delivered, ${round.pending} waiting` : ''),
+      ...(round.stopped ? [`billing stopped this round: ${round.stopped}`] : []),
+      ...(round.readError ? [`new subscriptions could not be read this round: ${round.readError}`] : []),
+    ]);
+    return;
+  }
+  const seconds = c.number('interval', 30, 1);
+  const stop = new AbortController();
+  process.once('SIGINT', () => stop.abort());
+  process.once('SIGTERM', () => stop.abort());
+  c.out(
+    `billing plan ${plan} (${c.show(terms.price, terms.token)} every ${span(terms.periodSeconds)}) ` +
+      `with key ${sender.publicKey()}, every ${seconds}s, Ctrl-C stops`,
+  );
+  await biller.run(seconds * 1000, stop.signal);
+}
 
 /** An invoice id from its name `A-N`, `inv:A-N`, a full id or a W... address. */
 function invoiceArg(c: Context, value: string | undefined): bigint {
@@ -1136,6 +1236,7 @@ const COMMANDS: Record<string, Handler> = {
   async bill(c, [mode]) {
     const usage = 'usage: berth bill once|run --merchant <id> --plan <name>:<price>:<period> [--plan ...]';
     if (mode !== 'once' && mode !== 'run') throw new UsageError(usage);
+    if (c.flags['fixed-plan'] !== undefined) return billFixedPlans(c, mode);
     const token = c.token();
     const plans = plansFrom(c, token, usage);
     const url = str(c.flags.url);
@@ -1339,7 +1440,8 @@ const COMMANDS: Record<string, Handler> = {
           ...(site
             ? []
             : ['put the link after the address the web app is served at, or pass that with --site']),
-          `bill a subscriber once a period:  berth fixed-plan bill ${made.plan} <payer-id> <number>`,
+          `bill every subscriber that is due: berth bill run --fixed-plan ${made.plan}   (any funded key)`,
+          `bill one subscriber by hand:      berth fixed-plan bill ${made.plan} <payer-id> <number>`,
           `take out what is earned:          berth fixed-plan pay-out ${made.plan}`,
         ],
       );

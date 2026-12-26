@@ -965,7 +965,13 @@ function Receipt({
   );
 }
 
-export function PublicShell(props: { contractId?: string; network?: string; children: React.ReactNode }) {
+export function PublicShell(props: {
+  contractId?: string;
+  network?: string;
+  /** Set by a page that can sign with the test key kept in this browser; the footer then says so. */
+  testKey?: boolean;
+  children: React.ReactNode;
+}) {
   return (
     <div className="pub">
       <header className="pub-top pub-top-row">
@@ -989,8 +995,11 @@ export function PublicShell(props: { contractId?: string; network?: string; chil
       </header>
       <main className="pub-main">{props.children}</main>
       <footer className="pub-foot">
-        This page holds no key and trusts no server. It reads the token’s transfer events and the contract
-        from the public ledger.
+        {props.testKey
+          ? 'This page has no server of its own. With a wallet connected it holds no key; the test wallet it offers is a key kept in this browser, for test money only.'
+          : 'This page holds no key and has no server of its own: anything it sends, your wallet signs.'}{' '}
+        It reads the token’s transfer events and the contract from the public ledger, through a public RPC
+        node.
       </footer>
     </div>
   );

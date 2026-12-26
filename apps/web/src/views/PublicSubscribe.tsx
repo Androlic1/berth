@@ -28,6 +28,7 @@ import {
   tokenStanding,
   useTokenNames,
 } from '../ui';
+import { BerthAdmin } from './BerthAdmin';
 import { PublicShell } from './PublicPay';
 
 /** What the connected address has in this contract, as far as the plan is concerned. */
@@ -468,10 +469,15 @@ function Subscribe({ plan }: { plan: LinkedPlan }) {
                 {bound.maxPauseSeconds > 0 && (
                   <li>You can pause billing for up to {periodText(bound.maxPauseSeconds)}.</li>
                 )}
-                {bound.noticeSeconds > 0 && (
-                  <li>
+                {bound.noticeSeconds > 0 ? (
+                  <li data-plan-notice>
                     A higher price applies only {periodText(bound.noticeSeconds)} after it is announced, never
                     above the limit you sign here.
+                  </li>
+                ) : (
+                  <li data-plan-notice>
+                    This plan was made with no notice: a higher price applies as soon as the merchant sets it,
+                    never above the limit you sign here.
                   </li>
                 )}
                 {bound.price > price && (
@@ -493,6 +499,11 @@ function Subscribe({ plan }: { plan: LinkedPlan }) {
             <li className="hint">
               This merchant is not bound by a plan: within your limit, how much it charges and when is up to
               the merchant.
+            </li>
+          )}
+          {safe && (
+            <li className="hint">
+              <BerthAdmin contractId={contractId} network={NETWORK} />
             </li>
           )}
         </ul>

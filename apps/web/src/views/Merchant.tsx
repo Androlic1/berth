@@ -34,6 +34,7 @@ import {
   tokenName,
   useTokenNames,
 } from '../ui';
+import { BerthAdmin } from './BerthAdmin';
 import { PublicShell } from './PublicPay';
 import { when } from './PublicSubscribe';
 
@@ -312,6 +313,9 @@ export function Merchant({ plan }: { plan?: string }) {
           easier first payment from a customer who does not know you, and no refund requests to argue over. No
           merchant uses this in production yet.
         </p>
+        <p className="hint" data-merchant-admin>
+          <BerthAdmin contractId={REFERENCE_CONTRACT} network={TESTNET_PLACE.network} />
+        </p>
 
         {!valid && (
           <p className="error" data-merchant-bad>
@@ -568,7 +572,7 @@ export function Merchant({ plan }: { plan?: string }) {
                                   : where === 'paused'
                                     ? `by the subscriber, until ${when(BigInt(one.bill.pausedUntil))}`
                                     : where === 'short'
-                                      ? `its account holds ${show(one.holds)}; it can be billed once the subscriber tops it up`
+                                      ? `its account holds ${show(one.holds)}; it can be billed once the subscriber tops it up. One that pays from its wallet through the purse is billed by the command below with --purse, not from this page`
                                       : `its account holds ${show(one.holds)}`}
                             </small>
                           </span>
@@ -590,15 +594,15 @@ export function Merchant({ plan }: { plan?: string }) {
                     })}
                   </ul>
                 )}
-                {due.length > 0 && (
-                  <p className="hint">
-                    {signer
-                      ? 'Billing is one transaction for each subscriber; your wallet pays only the network fee. Any key may send it, so a scheduled job can do the same without yours: '
-                      : 'Connect a wallet above to bill. Any key may send it, so a scheduled job can do the same without yours: '}
-                    <span className="mono">
-                      berth fixed-plan bill {short(state.plan, 4, 4)} &lt;account&gt; &lt;number&gt;
-                    </span>
-                    .
+                {active.length > 0 && (
+                  <p className="hint" data-merchant-unattended>
+                    {due.length > 0 &&
+                      (signer
+                        ? 'Billing is one transaction for each subscriber; your wallet pays only the network fee. '
+                        : 'Connect a wallet above to bill. ')}
+                    Any funded key may send a bill, so a process can do it for you every period without your
+                    key: <span className="mono">berth bill run --fixed-plan {short(state.plan, 4, 4)}</span>{' '}
+                    bills every subscriber that is due and frees what has been earned.
                   </p>
                 )}
 

@@ -99,11 +99,15 @@ export async function openSite(options = {}) {
 
 /**
  * Opens one of the things under "Try more" on the first page, which are
- * closed until asked for. One that is open already is left open.
+ * closed until asked for, the row "More demos" first when the thing is
+ * behind it. One that is open already is left open.
  */
 export async function openTry(page, id) {
   const head = page.locator(`[data-try-toggle="${id}"]`);
-  await head.waitFor({ timeout: 60_000 });
+  await head.waitFor({ state: 'attached', timeout: 60_000 });
+  // Five of them are behind the last row, "More demos", which opens first.
+  if (!(await head.isVisible())) await page.locator('[data-try-toggle="rest"]').click();
+  await head.waitFor({ timeout: 10_000 });
   if ((await head.getAttribute('aria-expanded')) !== 'true') await head.click();
   await page.locator(`#try-${id}`).waitFor({ timeout: 10_000 });
 }

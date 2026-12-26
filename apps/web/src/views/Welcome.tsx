@@ -187,7 +187,7 @@ export function Welcome(props: { steps: SetupStep[] | null; error: string | null
               <i />
             </div>
             <div className="flow-node">
-              <small>the contract refuses</small>
+              <small>Berth and the plan refuse</small>
               <strong>more than the limit · twice · off the plan</strong>
             </div>
             <div className="flow-line" aria-hidden>

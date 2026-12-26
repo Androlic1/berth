@@ -21,6 +21,7 @@
     "verify:passkey": "npm run build && node packages/cli/dist/main.js verify packages/cli/passkey.json",
     "verify:plan": "npm run build && node packages/cli/dist/main.js verify packages/cli/plan.json",
     "verify:purse": "npm run build && node packages/cli/dist/main.js verify packages/cli/purse.json",
+    "verify:plan-biller": "npm run build && node packages/cli/dist/main.js verify packages/cli/plan-biller.json",
     "verify:mainnet": "npm run build && node scripts/verify-mainnet.mjs",
     "judge": "npm run build && node scripts/judge.mjs",
     "load": "npm run build && node scripts/load-test.mjs",

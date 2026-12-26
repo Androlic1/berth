@@ -254,7 +254,9 @@ type Run = ((
   funded: () => Promise<void>;
 };
 
-const FAUCET = 'getting test coins from the testnet faucet for a test wallet made in this browser…';
+/** The faucet answered in 3 to 5 seconds when this was measured; it is a public service and can take longer. */
+const FAUCET =
+  'getting test coins from the testnet faucet for a test wallet made in this browser. This happens once, usually in about 5 seconds, longer when the faucet is busy…';
 
 /**
  * Goes through the steps of `plan` one after another, showing each as it
@@ -383,7 +385,7 @@ const USDC_PLAN = [
   'The demo account’s balance in Circle’s test USDC, read from the contract',
   'The demo shop charges 0.01 USDC under a standing limit, with no signature of the payer',
   'The shop tries to take 0.06 USDC, more than the limit of a minute',
-  'The demo shop sends back what it took, so that the next visitor finds the same balance',
+  'The demo shop sends back what reached it: the charge less the fee Berth keeps',
 ];
 /** The run in USDC; kept outside the component like the payment. */
 let stablecoin: Payment = { steps: null, busy: false, problem: null };
@@ -516,7 +518,6 @@ async function runStory(): Promise<void> {
         hash: agreed.hash,
       };
     });
-    let billedAt = 0;
     await run(2, async () => {
       const billed = await billFixedPlan({
         network: NETWORK,
@@ -525,7 +526,6 @@ async function runStory(): Promise<void> {
         subscriber: payer,
         number,
       });
-      billedAt = Date.now();
       return {
         detail: `${money(billed.amount, XLM)} moved from your account to the plan’s. It is set aside there: the merchant can take out only what the time that has passed has earned`,
         hash: billed.hash,
@@ -552,10 +552,12 @@ async function runStory(): Promise<void> {
         signer: key,
       });
       const kept = story.price - cancelled.refund;
-      const seconds = Math.max(1, Math.round((Date.now() - billedAt) / 1000));
+      // The seconds the plan counted, worked out from what it kept: the price is earned evenly over the period.
+      const period = BigInt(story.periodSeconds);
+      const seconds = Number((kept * period + story.price / 2n) / story.price);
       showTelling({ back: { refund: cancelled.refund, kept } });
       return {
-        detail: `${money(cancelled.refund, XLM)} came back to your account about ${seconds} seconds after the charge; the merchant keeps ${money(kept, XLM)} for the time you used. Nobody was asked`,
+        detail: `${money(cancelled.refund, XLM)} came back to your account. The plan counts your period from the moment you subscribed, and ${seconds} of its ${story.periodSeconds} seconds had passed on the ledger: the merchant keeps ${money(kept, XLM)} for them. Nobody was asked`,
         hash: cancelled.hash,
       };
     });
@@ -622,7 +624,7 @@ async function runStablecoin(): Promise<void> {
       try {
         const back = await asShop.transfer(stable.shop, stable.payer, stable.token, kept);
         return {
-          detail: `${money(kept, stable.token)} moved back to account ${stable.payer}`,
+          detail: `${money(kept, stable.token)} moved back to account ${stable.payer}. Berth kept its fee on the charge, so the demo balance is lower by that fee after every press`,
           hash: back.hash,
         };
       } catch {
@@ -1995,12 +1997,17 @@ export function Live(props: { sandbox?: ReactNode; sandboxOpen?: boolean }) {
     told.tooDear === true ||
     purse.tooDear === true ||
     (!mine && cost !== undefined && cost > MOST_FEE);
-  const isOpen = (id: string) =>
+  const opened = (id: string) =>
     open.has(id) || (id === 'shared' && dear) || (id === 'sandbox' && props.sandboxOpen === true);
+  // The fold with the further demos is open when asked for, and whenever one of the demos in it is.
+  const isOpen = (id: string) => opened(id) || (id === 'rest' && REST.some(opened));
   const toggle = (id: string) =>
     setOpen((was) => {
       const next = new Set(was);
-      if (next.has(id)) next.delete(id);
+      if (id === 'rest' && isOpen('rest')) {
+        // Closing the fold closes the demos in it, or it would stay open for them.
+        for (const one of ['rest', ...REST]) next.delete(one);
+      } else if (next.has(id)) next.delete(id);
       else next.add(id);
       return next;
     });
@@ -2026,7 +2033,9 @@ export function Live(props: { sandbox?: ReactNode; sandboxOpen?: boolean }) {
               </p>
               <p className="hint">
                 Five steps on Stellar testnet. Four send real transactions and link to them; one is a charge
-                the plan refuses, which sends nothing. No wallet, no sign-up, test money only.
+                the plan refuses, which sends nothing. No wallet, no sign-up, test money only. About 50
+                seconds on a first visit, which waits for the testnet faucet and opens an account, and about
+                15 after.
               </p>
             </>
           )}
@@ -2112,50 +2121,6 @@ export function Live(props: { sandbox?: ReactNode; sandboxOpen?: boolean }) {
         Try more
       </h2>
       <div className="try-list" data-try-more>
-        {stable &&
-          item(
-            'usdc',
-            'Charge a subscription in test USDC',
-            'A shop charges 0.01 USDC under a standing limit and is refused above it.',
-            '15 seconds',
-            <article className="live-card live-try live-shared" data-live-usdc>
-              {!usdc.steps && (
-                <p>
-                  The demo shop charges 0.01 of Circle’s test USDC, then asks for more than the limit of a
-                  minute and is refused. You need no USDC and sign nothing.
-                </p>
-              )}
-              {usdc.steps && <StepList steps={usdc.steps} />}
-              {usdc.problem === ELSEWHERE ? (
-                <p className="error">{usdc.problem}</p>
-              ) : (
-                usdc.problem && (
-                  <p className="error">
-                    That did not go through: {usdc.problem} Press the button to run it again.
-                  </p>
-                )
-              )}
-              <div className="hero-cta">
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  disabled={anyOn}
-                  aria-busy={usdc.busy}
-                  data-testid="live-usdc"
-                  onClick={() => void runStablecoin()}
-                >
-                  {usdc.busy && <span className="spinner" aria-hidden />}
-                  {usdc.steps && !usdc.busy ? 'Charge it once more' : 'Charge a subscription in USDC'}
-                </button>
-              </div>
-              <How>
-                Account {stable.payer.toString()} keeps test USDC in the contract and signed once that the
-                demo shop takes at most 0.05 USDC a minute. A charge comes out of that balance, not out of a
-                wallet, which is why the payer signs nothing more. The shop sends back what it took, so the
-                next visitor finds the same balance.
-              </How>
-            </article>,
-          )}
         {item(
           'plan',
           'Be the merchant of a plan',
@@ -2384,190 +2349,247 @@ export function Live(props: { sandbox?: ReactNode; sandboxOpen?: boolean }) {
             </article>,
           )}
         {item(
-          'own',
-          'Open an account of your own, pay in, subscribe',
-          'A test key opens your account, pays 5 XLM into it, and a shop charges it under your limit.',
-          '40 seconds',
-          <>
-            <article className="live-card live-try" data-live-pay>
-              {!steps && !mine && (
-                <p>
-                  One press makes a test key, opens your own account on the live contract and pays 5 test XLM
-                  into it. No wallet, no sign-up.
-                </p>
-              )}
-              {steps && <StepList steps={steps} />}
-              {mine && address && (
-                <p className="live-line">
-                  Your account <strong>{mine.id.toString()}</strong> on the live contract holds{' '}
-                  <strong data-testid="live-balance">{money(mine.balance, XLM)}</strong>.{' '}
-                  <a className="link" href={`#/account/${address}`}>
-                    Open its page
-                  </a>{' '}
-                  ·{' '}
-                  <a className="link" href={`#/pay/${address}`}>
-                    its payment page
-                  </a>
-                </p>
-              )}
-              {problem === ELSEWHERE ? (
-                <p className="error">{problem}</p>
-              ) : (
-                problem && (
-                  <p className="error">
-                    That did not go through: {problem} Press the button to go on: the page first checks what
-                    already arrived, so nothing is opened or sent twice.
-                  </p>
-                )
-              )}
-              <div className="hero-cta">
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  disabled={anyOn}
-                  aria-busy={busy}
-                  data-testid="live-pay"
-                  onClick={() => void pay()}
-                >
-                  {busy && <span className="spinner" aria-hidden />}
-                  {problem && problem !== ELSEWHERE
-                    ? 'Go on'
-                    : mine
-                      ? 'Pay 5 XLM more'
-                      : 'Make a live payment'}
-                </button>
-              </div>
-              <How>
-                The faucet funds the key, then three real transactions follow, each with a link to the
-                explorer: the account is opened, 5 XLM go to its drop address by one plain transfer, and the
-                contract credits exactly what arrived, with no attester.
-              </How>
-            </article>
-            {(mine || sub.steps) && (
-              <article className="live-card live-try" data-live-subscribe>
-                <header>
-                  <span className="eyebrow">Then subscribe, and be charged</span>
-                  <Chip tone="info">about 15 seconds</Chip>
-                </header>
-                {!sub.steps && (
-                  <p>
-                    Your account agrees to pay a shop at most 1 XLM a day; the shop charges it, is refused a
-                    second XLM, and you end the subscription.
-                  </p>
-                )}
-                {sub.steps && <StepList steps={sub.steps} />}
-                {sub.problem === ELSEWHERE ? (
-                  <p className="error">{sub.problem}</p>
-                ) : (
-                  sub.problem && (
-                    <p className="error">
-                      That did not go through: {sub.problem} Press the button to go on: the page first reads
-                      what is already on the ledger, so nothing is signed or charged twice.
-                    </p>
-                  )
-                )}
-                <div className="hero-cta">
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    disabled={anyOn || !mine || mine.balance < PRICE}
-                    aria-busy={sub.busy}
-                    data-testid="live-subscribe"
-                    onClick={() => void subscribe()}
-                  >
-                    {sub.busy && <span className="spinner" aria-hidden />}
-                    {sub.problem && sub.problem !== ELSEWHERE
-                      ? 'Go on'
-                      : sub.steps && !sub.busy
-                        ? 'Subscribe once more'
-                        : 'Subscribe for 1 XLM a day'}
-                  </button>
-                  {mine && mine.balance < PRICE && !sub.busy && !payment.busy && (
-                    <span className="hint">Your account holds less than 1 XLM: make a payment first.</span>
-                  )}
-                </div>
-                <How>
-                  The shop is a second test key made in this browser, and charges with no signature of yours.
-                  The limit is kept on the ledger, where the shop cannot change it.
-                </How>
-              </article>
-            )}
-          </>,
-        )}
-        {shared &&
-          item(
-            'shared',
-            'Use the shared demo accounts',
-            'The same payment and charge on accounts that exist already, for when testnet prices new ones high.',
-            '20 seconds',
-            <article className="live-card live-try live-shared" data-live-shared>
-              {!share.steps && (
-                <p>
-                  Your test key pays 5 XLM into a demo account every visitor shares, and the demo shop charges
-                  it once and is refused a second time. Each step costs a fraction of a cent.
-                </p>
-              )}
-              {share.steps && <StepList steps={share.steps} />}
-              {share.problem === ELSEWHERE ? (
-                <p className="error">{share.problem}</p>
-              ) : (
-                share.problem && (
-                  <p className="error">
-                    That did not go through: {share.problem} Press the button to run it again.
-                  </p>
-                )
-              )}
-              <div className="hero-cta">
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  disabled={anyOn}
-                  aria-busy={share.busy}
-                  data-testid="live-shared"
-                  onClick={() => void runShared()}
-                >
-                  {share.busy && <span className="spinner" aria-hidden />}
-                  {share.steps && !share.busy
-                    ? 'Run it once more'
-                    : 'Pay and be charged on the shared accounts'}
-                </button>
-              </div>
-              <How>
-                When testnet prices new entries high, for every contract alike, this run still costs next to
-                nothing, because it opens nothing. The payment goes into demo account{' '}
-                {shared.payer.toString()}, and the shop charges its standing subscription, at most 1 XLM a
-                minute. Each step is a transaction on the live contract.
-              </How>
-            </article>,
-          )}
-        {props.sandbox &&
-          item(
-            'sandbox',
-            'Run every role in a sandbox',
-            'The page deploys its own copy of the contract; you play merchant, customer, attester and operator.',
-            'half a minute to set up',
-            props.sandbox,
-          )}
-        {item(
-          'shop',
-          'Buy from the demo shop',
-          'A small shop takes an order and is paid on testnet, with a receipt and an audit.',
-          'a minute',
-          <div className="live-card">
-            <p>The shop opens a sandbox of its own if this browser has none. Nothing touches real money.</p>
-            <div className="hero-cta">
-              <a className="btn btn-primary" href="#/shop">
-                Open the demo shop
-              </a>
-            </div>
-          </div>,
-        )}
-        {item(
           'mainnet',
           'On mainnet, with real XLM',
           'With your own wallet: subscribe to a tiny plan, be billed, cancel and get the unused part back.',
           MAINNET_OFFERED ? 'five signatures' : 'not available yet',
           <MainnetCard />,
+        )}
+        {item(
+          'rest',
+          'More demos',
+          'A charge in test USDC, an account of your own, the shared demo accounts, a sandbox and the demo shop.',
+          `${REST.length} more`,
+          <div className="try-list try-rest" data-try-rest>
+            {stable &&
+              item(
+                'usdc',
+                'Charge a subscription in test USDC',
+                'A shop charges 0.01 USDC under a standing limit and is refused above it.',
+                '15 seconds',
+                <article className="live-card live-try live-shared" data-live-usdc>
+                  {!usdc.steps && (
+                    <p>
+                      The demo shop charges 0.01 of Circle’s test USDC, then asks for more than the limit of a
+                      minute and is refused. You need no USDC and sign nothing.
+                    </p>
+                  )}
+                  {usdc.steps && <StepList steps={usdc.steps} />}
+                  {usdc.problem === ELSEWHERE ? (
+                    <p className="error">{usdc.problem}</p>
+                  ) : (
+                    usdc.problem && (
+                      <p className="error">
+                        That did not go through: {usdc.problem} Press the button to run it again.
+                      </p>
+                    )
+                  )}
+                  <div className="hero-cta">
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={anyOn}
+                      aria-busy={usdc.busy}
+                      data-testid="live-usdc"
+                      onClick={() => void runStablecoin()}
+                    >
+                      {usdc.busy && <span className="spinner" aria-hidden />}
+                      {usdc.steps && !usdc.busy ? 'Charge it once more' : 'Charge a subscription in USDC'}
+                    </button>
+                  </div>
+                  <How>
+                    Account {stable.payer.toString()} keeps test USDC in the contract and signed once that the
+                    demo shop takes at most 0.05 USDC a minute. A charge comes out of that balance, not out of
+                    a wallet, which is why the payer signs nothing more. The shop sends back what reached it,
+                    which is the charge less Berth’s fee of 1%, so the demo balance is 0.0001 USDC lower after
+                    every press.
+                  </How>
+                </article>,
+              )}
+            {item(
+              'own',
+              'Open an account of your own, pay in, subscribe',
+              'A test key opens your account, pays 5 XLM into it, and a shop charges it under your limit.',
+              '40 seconds',
+              <>
+                <article className="live-card live-try" data-live-pay>
+                  {!steps && !mine && (
+                    <p>
+                      One press makes a test key, opens your own account on the live contract and pays 5 test
+                      XLM into it. No wallet, no sign-up.
+                    </p>
+                  )}
+                  {steps && <StepList steps={steps} />}
+                  {mine && address && (
+                    <p className="live-line">
+                      Your account <strong>{mine.id.toString()}</strong> on the live contract holds{' '}
+                      <strong data-testid="live-balance">{money(mine.balance, XLM)}</strong>.{' '}
+                      <a className="link" href={`#/account/${address}`}>
+                        Open its page
+                      </a>{' '}
+                      ·{' '}
+                      <a className="link" href={`#/pay/${address}`}>
+                        its payment page
+                      </a>
+                    </p>
+                  )}
+                  {problem === ELSEWHERE ? (
+                    <p className="error">{problem}</p>
+                  ) : (
+                    problem && (
+                      <p className="error">
+                        That did not go through: {problem} Press the button to go on: the page first checks
+                        what already arrived, so nothing is opened or sent twice.
+                      </p>
+                    )
+                  )}
+                  <div className="hero-cta">
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={anyOn}
+                      aria-busy={busy}
+                      data-testid="live-pay"
+                      onClick={() => void pay()}
+                    >
+                      {busy && <span className="spinner" aria-hidden />}
+                      {problem && problem !== ELSEWHERE
+                        ? 'Go on'
+                        : mine
+                          ? 'Pay 5 XLM more'
+                          : 'Make a live payment'}
+                    </button>
+                  </div>
+                  <How>
+                    The faucet funds the key, then three real transactions follow, each with a link to the
+                    explorer: the account is opened, 5 XLM go to its drop address by one plain transfer, and
+                    the contract credits exactly what arrived, with no attester.
+                  </How>
+                </article>
+                {(mine || sub.steps) && (
+                  <article className="live-card live-try" data-live-subscribe>
+                    <header>
+                      <span className="eyebrow">Then subscribe, and be charged</span>
+                      <Chip tone="info">about 15 seconds</Chip>
+                    </header>
+                    {!sub.steps && (
+                      <p>
+                        Your account agrees to pay a shop at most 1 XLM a day; the shop charges it, is refused
+                        a second XLM, and you end the subscription.
+                      </p>
+                    )}
+                    {sub.steps && <StepList steps={sub.steps} />}
+                    {sub.problem === ELSEWHERE ? (
+                      <p className="error">{sub.problem}</p>
+                    ) : (
+                      sub.problem && (
+                        <p className="error">
+                          That did not go through: {sub.problem} Press the button to go on: the page first
+                          reads what is already on the ledger, so nothing is signed or charged twice.
+                        </p>
+                      )
+                    )}
+                    <div className="hero-cta">
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        disabled={anyOn || !mine || mine.balance < PRICE}
+                        aria-busy={sub.busy}
+                        data-testid="live-subscribe"
+                        onClick={() => void subscribe()}
+                      >
+                        {sub.busy && <span className="spinner" aria-hidden />}
+                        {sub.problem && sub.problem !== ELSEWHERE
+                          ? 'Go on'
+                          : sub.steps && !sub.busy
+                            ? 'Subscribe once more'
+                            : 'Subscribe for 1 XLM a day'}
+                      </button>
+                      {mine && mine.balance < PRICE && !sub.busy && !payment.busy && (
+                        <span className="hint">
+                          Your account holds less than 1 XLM: make a payment first.
+                        </span>
+                      )}
+                    </div>
+                    <How>
+                      The shop is a second test key made in this browser, and charges with no signature of
+                      yours. The limit is kept on the ledger, where the shop cannot change it.
+                    </How>
+                  </article>
+                )}
+              </>,
+            )}
+            {shared &&
+              item(
+                'shared',
+                'Use the shared demo accounts',
+                'The same payment and charge on accounts that exist already, for when testnet prices new ones high.',
+                '20 seconds',
+                <article className="live-card live-try live-shared" data-live-shared>
+                  {!share.steps && (
+                    <p>
+                      Your test key pays 5 XLM into a demo account every visitor shares, and the demo shop
+                      charges it once and is refused a second time. Each step costs a fraction of a cent.
+                    </p>
+                  )}
+                  {share.steps && <StepList steps={share.steps} />}
+                  {share.problem === ELSEWHERE ? (
+                    <p className="error">{share.problem}</p>
+                  ) : (
+                    share.problem && (
+                      <p className="error">
+                        That did not go through: {share.problem} Press the button to run it again.
+                      </p>
+                    )
+                  )}
+                  <div className="hero-cta">
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={anyOn}
+                      aria-busy={share.busy}
+                      data-testid="live-shared"
+                      onClick={() => void runShared()}
+                    >
+                      {share.busy && <span className="spinner" aria-hidden />}
+                      {share.steps && !share.busy
+                        ? 'Run it once more'
+                        : 'Pay and be charged on the shared accounts'}
+                    </button>
+                  </div>
+                  <How>
+                    When testnet prices new entries high, for every contract alike, this run still costs next
+                    to nothing, because it opens nothing. The payment goes into demo account{' '}
+                    {shared.payer.toString()}, and the shop charges its standing subscription, at most 1 XLM a
+                    minute. Each step is a transaction on the live contract.
+                  </How>
+                </article>,
+              )}
+            {props.sandbox &&
+              item(
+                'sandbox',
+                'Run every role in a sandbox',
+                'The page deploys its own copy of the contract; you play merchant, customer, attester and operator.',
+                'half a minute to set up',
+                props.sandbox,
+              )}
+            {item(
+              'shop',
+              'Buy from the demo shop',
+              'A small shop takes an order and is paid on testnet, with a receipt and an audit.',
+              'a minute',
+              <div className="live-card">
+                <p>
+                  The shop opens a sandbox of its own if this browser has none. Nothing touches real money.
+                </p>
+                <div className="hero-cta">
+                  <a className="btn btn-primary" href="#/shop">
+                    Open the demo shop
+                  </a>
+                </div>
+              </div>,
+            )}
+          </div>,
         )}
       </div>
 
@@ -2636,6 +2658,9 @@ export function Live(props: { sandbox?: ReactNode; sandboxOpen?: boolean }) {
  * and how long it takes. What is inside stays on the page while closed, so
  * a run that is under way goes on.
  */
+/** The demos kept behind the last row of “Try more”: they are not part of the subscription story. */
+const REST = ['usdc', 'own', 'shared', 'sandbox', 'shop'];
+
 function TryItem(props: {
   id: string;
   title: string;
@@ -2671,6 +2696,17 @@ function TryItem(props: {
   );
 }
 
+/** The seconds a step has been waiting for what it says, counted on the page; shown from the third second. */
+function Waited() {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    const started = Date.now();
+    const timer = setInterval(() => setSeconds(Math.floor((Date.now() - started) / 1000)), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return seconds < 3 ? null : <span data-waited>({seconds} s so far)</span>;
+}
+
 function StepList({ steps }: { steps: Step[] }) {
   return (
     <ol className="steps">
@@ -2693,7 +2729,7 @@ function StepList({ steps }: { steps: Step[] }) {
             {step.title}
             {step.doing && step.state === 'running' && (
               <small className="step-doing" role="status">
-                {step.doing}
+                {step.doing} <Waited key={step.doing} />
               </small>
             )}
             {step.detail && <small>{step.detail}</small>}

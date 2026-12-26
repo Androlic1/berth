@@ -52,7 +52,9 @@ npm run web
 Open the address it prints (http://localhost:5173). The first page reads the reference deployment the moment it
 opens: how many accounts it has, what it holds and what it owes. It is the same page as the live site. One
 card is open, the first below; the others are listed under **Try more**, each with a title, one sentence and how
-long it takes, and open when pressed. From the top:
+long it takes, and open when pressed. The list shows the three about subscriptions (be the merchant, pay from
+your own wallet, a passkey) and the plan on mainnet; its last row, **More demos**, opens the other five (the
+charge in USDC, an account of your own, the shared demo accounts, the sandbox, the demo shop). All of them:
 
 - **One subscription, start to refund, about 50 seconds on a first visit and 15 after.** The test key of the browser subscribes to a plan
   that stands on testnet (2 XLM every ten minutes), is billed once by a transaction nobody signs for, a second
@@ -72,7 +74,8 @@ long it takes, and open when pressed. From the top:
 
 - **Charge a subscription, in USDC, 15 seconds.** A standing subscription in Circle's test USDC is charged
   0.01 with the demo shop's key and no signature of the payer, a charge above the limit of a minute is refused
-  by the contract, and the shop sends back what it took, so the next visitor finds the same balance. Every
+  by the contract, and the shop sends back what reached it, which is the charge less Berth's fee of 1%, so the
+  demo balance is lower by 0.0001 USDC after every press. Every
   press is a charge of its own with its own transaction; when visitors have used the whole limit of the minute
   the step is marked as not charged and says so.
 - **Be the merchant, about 80 seconds.** A test key of the browser makes a plan, a subscriber is billed its
@@ -107,7 +110,7 @@ long it takes, and open when pressed. From the top:
   own; "Pay from the demo wallet" sends a plain transfer to the order's drop address and the contract credits it
   with no attester; the page hands over the download when the ledger says the order is paid. The same order can
   be paid from Varial, xBull or Albedo, or by scanning a QR code.
-- **On mainnet, with real XLM.** The last item under **Try more**, and the second tab of **My subscriptions**
+- **On mainnet, with real XLM.** The fourth row under **Try more**, and the second tab of **My subscriptions**
   (`#/mainnet`). It uses the one plan recorded on mainnet
   ([docs/DEPLOYMENTS.md](DEPLOYMENTS.md#a-plan-on-mainnet)). Connect a wallet of your own that
   is on mainnet (Varial, xBull or Albedo) and make five signatures: open an account, pay 0.1 XLM in, subscribe,
@@ -186,10 +189,16 @@ npm run berth -- fixed-plan show <plan>
 
 `create` prints the plan's address, the subscribe link and the two commands that follow; `bill` can be sent by
 any funded key, so a scheduled job needs no merchant key; `pay-out` leaves the float in unless `--all` is
-given. What is missing: nothing in this repository watches a plan and bills it unattended. `berth bill run`
-does that for a merchant account owned by a key, which is not bound by a plan; for a plan, a job has to call
-`fixed-plan bill` for each subscriber once a period. A subscriber who pays from the wallet through a purse is
-billed with the SDK's `billFromWallet`, not from the page. `node scripts/web-merchant.mjs` drives the page
+given. To bill every subscriber each period with nobody at the keyboard:
+
+```
+npm run berth -- bill run --fixed-plan <plan> --purse <the purse> --as <any funded key>
+```
+
+It bills each subscriber that is due, from the account or, with `--purse`, from the wallet that backs it,
+passes over one that cannot pay and bills it in the round after the money is there, and frees what charges
+have earned. `bill once --fixed-plan` is one round. The merchant's page does not bill a subscriber who pays
+from the wallet through a purse: that is done by this command, or by the SDK's `billFromWallet`. `node scripts/web-merchant.mjs` drives the page
 through all three steps with stand-ins for two wallets.
 
 **By hand**, after the demo or with any deployment:
@@ -212,6 +221,8 @@ Everything in this table runs on testnet today; the first two rows are checked o
 | An account on testnet was opened, subscribed, cancelled and emptied by a passkey, with no wallet; its owner runs the passkey account code in this repository                                                                                                                                                   | `npm run verify:passkey`                                                               | 15 seconds        |
 | A plan on testnet owns its merchant account, billed its subscribers its price, gave one charge back whole, returned the unused share of another on a cancellation, gave no second trial, and raised its price only after notice; its own record says the same; its owner runs the plan code in this repository | `npm run verify:plan`                                                                  | 15 seconds        |
 | On testnet a subscription was charged from the subscriber's wallet with nothing paid in ahead, in XLM and in USDC: by the merchant, by a plan and by the biller; the wallet's budgets stand as recorded and the purse holds nothing; the purse runs the code in this repository                                | `npm run verify:purse`                                                                 | 15 seconds        |
+| The plan on testnet was billed by the unattended biller over six rounds: from an account and from a wallet, a short subscriber passed over and billed after it paid in, nothing billed twice in a period, the next period billed once, earnings freed; the plan's record gained charges and nothing else       | `npm run verify:plan-biller`                                                           | 15 seconds        |
+| Three new subscribers and the biller do that again                                                                                                                                                                                                                                                             | `node scripts/plan-biller.mjs`                                                         | 4 minutes         |
 | A new subscriber does all of that again, and a charge above the limit, above the budget or while the wallet has stopped, a stranger's call, a wallet that left and an allowance set to zero move nothing                                                                                                       | `node scripts/purse.mjs`                                                               | 5 minutes         |
 | A new plan does all of that again, and the merchant's own charge, a second bill in a period, a second trial, a second undo, a bill during a pause and a payout of money not yet earned are refused                                                                                                             | `node scripts/plan.mjs`                                                                | 8 minutes         |
 | A new passkey does all of that again, and a stranger's passkey and a signature for another call are refused                                                                                                                                                                                                    | `node scripts/passkey.mjs`                                                             | 2 minutes         |
@@ -236,17 +247,17 @@ anyone can run, not a network that exists today; the xBull browser extension has
 
 ```
 cargo test          184 contract tests: 92 of Berth, including a randomised solvency invariant (a 93rd, the long run of it, is run on request), 14 of the passkey account, 38 of the plan and 40 of the purse; the last of each of those two is a property test of 64 random sequences of calls
-npm test            264 tests of the SDK, the attester, the audit, the notifier, the biller, the command line, plan links, the button's tag and the merchant's page
+npm test            284 tests of the SDK, the attester, the audit, the notifier, the biller, the biller of a plan, the command line, plan links, the button's tag and the merchant's page
 npm run demo        the whole flow against testnet
 npm run verify      what DEPLOYMENTS.md says about the reference deployment, against the network
 npm run billing:test  billing against testnet: the race for a period, short accounts, notices; five minutes
 npm run load        a load test against testnet, about ten minutes (see below)
 npm run web:e2e     the sandbox, the shop, a subscribe link, billing, the guardian key, the subscribe button, a
-                    payment and a subscription on the live contract, a charge paid from the visitor's wallet, a subscription with a passkey and a plan with the visitor as its merchant, driven in a browser by Playwright; about 40 minutes
+                    payment and a subscription on the live contract, a charge paid from the visitor's wallet, a subscription with a passkey, a plan with the visitor as its merchant, a merchant's plan made and billed with a wallet, and the mainnet page rehearsed on testnet, driven in a browser by Playwright: twelve scripts, about 45 minutes
                     (scripts/web-lib.mjs says what to install first)
 ```
 
-`cargo test -- --ignored` runs the randomised invariant from forty more starting points, 28,000 steps in all. It
+An ordinary `cargo test` runs the randomised invariant from one starting point. `cargo test -- --ignored` runs it from forty more starting points, 28,000 steps in all. It
 takes about four minutes.
 
 To rebuild the contract and regenerate the client from it, install the Stellar CLI and run `npm run bindings`.

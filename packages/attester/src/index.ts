@@ -6,5 +6,14 @@ export { Notifier, toNotice, signNotice, verifyNotice, DEFAULT_TYPES, EVENT_TYPE
 export type { Notice, NotifierOptions, NotifierRound, NotifierState, NotifierStore } from './notifier.js';
 export { Biller } from './biller.js';
 export type { BillerOptions, BillerRound, BillerState, BillerStore, BillingLedger, Known } from './biller.js';
+export { PlanBiller, planEarnedNotFreed, planLedger } from './plan-biller.js';
+export type {
+  PlanBillerOptions,
+  PlanBillerRound,
+  PlanBillerState,
+  PlanBillerStore,
+  PlanKnown,
+  PlanLedger,
+} from './plan-biller.js';
 export { deliverQueue } from './outbox.js';
 export type { Delivery, Queued } from './outbox.js';

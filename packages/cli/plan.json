@@ -173,8 +173,8 @@
       "payer": "443",
       "number": 1,
       "active": true,
-      "chargedTotal": "130000000",
-      "says": "a passkey’s subscription, billed 5 XLM and, after a pause and a price rise with notice, 8 XLM"
+      "chargedTotal": "290000000",
+      "says": "a passkey’s subscription, billed 5 XLM and, after a pause and a price rise with notice, 8 XLM; two more charges of 8 XLM were made later by the unattended biller and are in plan-biller.json"
     },
     {
       "check": "passkey",

@@ -88,16 +88,26 @@ try {
       time: head.querySelector('.try-time')?.textContent ?? '',
     })),
   );
-  // The last one is mainnet, which is no card of this page: it says how many signatures, or that it is not there yet.
-  const onTestnet = rows.filter((row) => row.id !== 'mainnet');
+  // Mainnet is no card of this page: it says how many signatures, or that it is not there yet. The last row,
+  // "More demos", holds the five that are not about a subscription's story and says how many they are.
+  const onTestnet = rows.filter((row) => row.id !== 'mainnet' && row.id !== 'rest');
   const mainnet = rows.find((row) => row.id === 'mainnet');
+  const rest = rows.find((row) => row.id === 'rest');
+  const visibleRows = [];
+  for (const row of rows) {
+    if (await page.locator(`[data-try-toggle="${row.id}"]`).isVisible()) visibleRows.push(row.id);
+  }
   check(
     onTestnet.length === Object.keys(cards).length &&
       rows.every((row) => row.title.length > 8 && /\.$/.test(row.text)) &&
       onTestnet.every((row) => /second|minute/.test(row.time)) &&
-      rows.at(-1) === mainnet &&
-      /^(five signatures|not available yet)$/.test(mainnet?.time ?? ''),
-    `“Try more” lists ${rows.length} things, each with a title, one sentence and how long it takes; mainnet is the last`,
+      /^(five signatures|not available yet)$/.test(mainnet?.time ?? '') &&
+      rest?.time === '5 more',
+    `“Try more” lists ${rows.length - 1} things, each with a title, one sentence and how long it takes`,
+  );
+  check(
+    visibleRows.join(' ') === 'plan purse passkey mainnet rest',
+    `on a first visit it shows the three about subscriptions, mainnet and one row for the other five: ${visibleRows.join(', ')}`,
   );
   for (const [id, selector] of Object.entries(cards)) {
     await openTry(page, id);
@@ -363,7 +373,7 @@ try {
   check(/LimitExceeded/.test(usdcText), 'a charge above what the minute allows is refused by the contract');
   check(
     /USDC moved back to account \d+|holds nothing to send back/.test(usdcText),
-    'the demo shop sends back what it took',
+    'the demo shop sends back what reached it',
   );
   await shot(page, 'live-usdc');
   // Pressed again in the same minute: a charge of its own with its own transaction, not a tick for someone else's.
@@ -385,7 +395,7 @@ try {
   );
 
   await page.reload();
-  await page.locator('[data-try-toggle="own"]').waitFor({ timeout: 60_000 });
+  await page.locator('[data-try-toggle="plan"]').waitFor({ timeout: 60_000 });
   check(
     (await page.locator('[data-try-toggle][aria-expanded="true"]').count()) === 0,
     'after a reload everything under “Try more” is closed again',
@@ -435,6 +445,16 @@ try {
   check(
     storyBack > 1.8 && storyBack < 2,
     `cancelling returned ${storyBack} XLM of the 2 XLM: the share of the period not used`,
+  );
+  // What the merchant kept and the seconds the page names agree with each other and with the plan's rule:
+  // the price is earned evenly over the period, counted from the moment of subscribing.
+  const keptSaid = storyText.match(
+    /and (\d+) of its 600 seconds had passed on the ledger: the merchant keeps ([\d.]+) XLM for them/,
+  );
+  const [secondsSaid, keptXlm] = keptSaid ? [Number(keptSaid[1]), Number(keptSaid[2])] : [NaN, NaN];
+  check(
+    Math.abs(keptXlm + storyBack - 2) < 1e-7 && Math.abs((2 * secondsSaid) / 600 - keptXlm) < 1e-6,
+    `the refund sentence adds up: ${secondsSaid} of 600 seconds, ${keptXlm} XLM kept, ${storyBack} XLM back`,
   );
   check(
     /charged \d+ times, none undone, \d+ cancelled with a refund, price never raised/.test(storyText),
@@ -596,6 +616,12 @@ try {
   check(
     /signing with the test wallet of this browser/i.test(await text(mine)),
     'the page of my subscriptions opens with the test wallet of this browser, no wallet installed',
+  );
+  check(
+    /the test wallet it offers is a key kept in this browser/.test(
+      await text(page.locator('.pub-foot').last()),
+    ),
+    'and its footer says that the test wallet is a key kept in this browser',
   );
   const fromWallet = mine.locator('[data-mine-sub]').filter({ hasText: 'paid from your wallet' });
   check((await fromWallet.count()) >= 1, 'it lists the subscription that is paid from the wallet');

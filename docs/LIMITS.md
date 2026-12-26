@@ -92,6 +92,19 @@ What Berth does not do, where it needs trust, and what was measured. The README 
   charge already made gives back. The record counts what the plan did, not for whom: a merchant can subscribe
   to its own plan. The plan cannot be switched off by the merchant, but it runs on Berth: Berth's admin can
   pause Berth, and where no guardian key is set can replace its code, which would end what a plan promises.
+  While Berth is paused a plan bills nobody, and its `cancel` with a refund, its `undo` and any withdrawal are
+  refused, since each moves money in Berth; a `cancel` that has nothing to return, and Berth's own
+  `cancel_subscription`, still end a subscription. The subscribe page and the merchant's page show the admin's
+  address and whether a guardian key is set, read from the ledger. On the testnet deployment a guardian key
+  is set, with a delay of two ledgers, and the author holds it and the admin key; on mainnet none is set.
+  The float can be run down on purpose. Each new account that subscribes, is billed and at once undoes or
+  cancels costs the merchant Berth's fee on what is returned (1% of the price on the reference deployment for
+  an undo) and costs the one who does it the network's fees for opening an account, subscribing and leaving,
+  about 0.63 XLM on testnet on the days measured in [COSTS.md](COSTS.md). Ten such accounts use up the float
+  the command line suggests, and the plan then bills nobody until the merchant pays more in. What the
+  contract gives a merchant against it: a plan made with no undo (`max_undos` 0, or no time to undo), which
+  leaves only the fee on the share a cancellation returns, and a larger float, which anyone can pay in. It
+  has no limit on how many accounts subscribe and no way to refuse a refund on cancelling.
   The plan has no upgrade and no admin, so its terms other than the price cannot change: a merchant who wants
   others makes a new plan, and subscribers agree to it anew. A refund sent out with `cancel_out` goes to the
   address that owns the account; an account owned by a passkey contract receives it there. The plan's code was

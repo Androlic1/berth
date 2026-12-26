@@ -56,6 +56,13 @@ scheduler with `bill once`. The contract refuses any charge above what the custo
 `--max-fee` keeps it from sending a charge when the network would ask more than that for it; such a
 subscription is looked at again in the next round.
 
+If you bound yourself by a plan contract (the last section), the biller is
+`npm run berth -- bill run --fixed-plan <plan> --as <any funded key>`, with `--purse <contract>` for
+subscribers who pay from their wallet and the same `--url` and `--secret`. It needs no key of yours: the plan
+bills for whoever asks. It posts `billing.paid`, `billing.past_due` and `billing.ended`, and frees what
+charges have earned so that `berth fixed-plan pay-out` can take it out.
+[GUIDE.md](GUIDE.md#subscriptions-that-bill-themselves) has what it does in each case.
+
 ## 4. Your server
 
 The biller posts a signed notice to `--url` for each thing that happens:

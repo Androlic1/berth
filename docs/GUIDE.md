@@ -140,6 +140,32 @@ that passed unpaid: the contract has no carry-over, so a merchant that was away 
 three prices at once. A lapsed subscription stays on unless the merchant starts the biller with
 `--cancel-lapsed`.
 
+**A merchant bound by a plan contract** has no key that can charge, so its biller is another one:
+
+```
+npm run berth -- bill run --fixed-plan <plan> [--purse <contract>] [--free-earned] \
+    [--url https://your-server.example/berth --secret <a secret you choose>] --as <any funded key>
+```
+
+Each round it reads the plan's terms, finds the subscriptions made out to the plan's account (once by going
+through the accounts, afterwards from the contract's `subscribed` events) and has the plan bill each one that
+is due. The plan asks for no signature, so the key only pays the network's fee and can move nobody's money.
+A subscriber whose account holds less than the price is passed over, reported once (`billing.past_due`) and
+billed in the round after the money is there; with `--purse` it is billed from the wallet that enrolled the
+account, and when the purse refuses, the reason is in the report. A paused subscription waits, an ended one
+is reported once (`billing.ended`), and one whose signed limit is below the plan's price is named once and
+never sent a bill. A period is never billed twice: the plan refuses the second bill, whoever sends it, and
+the biller counts that as paid. After the bills it calls `release_all` for charges whose period is over and
+that no later bill freed, so the merchant can take them out; `--free-earned` frees the running period's
+earnings too, at one more transaction a round. It stops billing for the round, and says why, when the plan's
+float is too low, the plan is closed or Berth is paused. It keeps a file (`.berth/plan-biller-<first eight characters of the plan>.json`,
+or `--state`) with what it found and what it has reported, and goes on from it after a stop; without the
+file it finds everything again. `bill once --fixed-plan` is one round, for a scheduler. `--max-fee` does not
+apply to it yet. There is no `billing.lapsed` for a plan and no `--cancel-lapsed`: this biller never ends a
+subscription. The run on testnet is in
+[DEPLOYMENTS.md](DEPLOYMENTS.md#a-plan-billed-with-nobody-at-the-keyboard). In code it is `PlanBiller` with
+`planLedger(...)` from `@berth/attester`.
+
 ## What attesters can and cannot do
 
 This is the part of the design that needs trust, so it is stated plainly.
@@ -496,7 +522,7 @@ everything set aside (`FloatTooLow` otherwise). `berth fixed-plan show <plan>` p
 and what is set aside and free; `berth fixed-plan cancel <plan> <payer-id> <number> [--to-wallet]` is the
 subscriber's cancellation from a terminal. For the merchant, `berth fixed-plan create --price 5 --every 30d`
 makes a plain plan (no trial, undo or pause) with its float and prints the subscribe link, `berth fixed-plan
-bill <plan> <payer-id> <number>` bills one subscriber, and `berth fixed-plan pay-out <plan>` takes out what is
+bill <plan> <payer-id> <number>` bills one subscriber, `berth bill run --fixed-plan <plan>` bills all of them every period, and `berth fixed-plan pay-out <plan>` takes out what is
 free and leaves the float in. A wallet does the same on the site's page `#/merchant`, through
 `buildFixedPlanDeploy`, which returns the transaction for the wallet to sign and the address the plan will have.
 

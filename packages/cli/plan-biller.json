@@ -1,0 +1,214 @@
+{
+  "network": "testnet",
+  "contract": "CB375RUL2TJDECUFWPORQYXUPXYZKZ2URAAUCNBMP2VRNMSOWOKPPM4A",
+  "codeHash": "db501e376ce270b41b94589ad4e9aebad9dbd755e024b570bf51666bc67096c4",
+  "dropCodeHash": "38b3ffc7d9364e9c2874f56ee33b83ee3c42794e9967d75c821a1c733e22f1bc",
+  "transactions": [
+    {
+      "what": "A subscriber agrees to the plan’s 8 XLM every two minutes",
+      "hash": "8dc57c0301a15fda01e39ce951339869fe317bb06805fbe64b207db3d28052da",
+      "does": {
+        "kind": "call",
+        "fn": "subscribe"
+      }
+    },
+    {
+      "what": "It pays 20 XLM into its account",
+      "hash": "c1d5eab9bf923c6b14bf1dced722cd699fda77868eca4384b900db3bf437f1e7",
+      "does": {
+        "kind": "call",
+        "fn": "deposit"
+      }
+    },
+    {
+      "what": "A second subscriber agrees and pays nothing in",
+      "hash": "2243c7919eebe70b37fafbb828e2df90d3804d4d8805d842b3246d99fcba1c67",
+      "does": {
+        "kind": "call",
+        "fn": "subscribe"
+      }
+    },
+    {
+      "what": "Its wallet enrolls the account with the purse",
+      "hash": "b60b1b027c33485f1e4b8bc42610e579d0da3d06c06ec0c2dd9ec8ccc1cc7251",
+      "does": {
+        "kind": "call",
+        "fn": "enroll",
+        "of": "CAFL6EFNU5SY7RL456DRCMRLII3FBOX5R6723LQMTA7PEKFN4AHUNQLP"
+      }
+    },
+    {
+      "what": "The wallet allows the purse up to 40 XLM",
+      "hash": "38278c17de543b81b8a5414c0aa26cb00214c00a3df7db69ab0f3f7f50829f35",
+      "does": {
+        "kind": "call",
+        "fn": "approve",
+        "of": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC"
+      }
+    },
+    {
+      "what": "A third subscriber agrees and pays nothing in",
+      "hash": "b12ea49c4662bc92bec4e3a64da42156e1e0d30c419be67662dbd1811c316235",
+      "does": {
+        "kind": "call",
+        "fn": "subscribe"
+      }
+    },
+    {
+      "what": "Round 1: the biller bills the first 8 XLM from its account",
+      "hash": "146f230f5fb60d0733fbbdc466cb3512a54f8a8d2c5ae8370cedddf36f4db866",
+      "does": {
+        "kind": "call",
+        "fn": "bill",
+        "of": "CDDIQTUVMU2HA2RNFKRVTJS3ZNUTJRW7HMMBIEZBRPYNCAD646WPKT46"
+      }
+    },
+    {
+      "what": "Round 1: the biller bills the second 8 XLM from its wallet",
+      "hash": "92b4e65dd7ae6a8487042150fa40a356c09130464c137f9cf7830abd5d236bf2",
+      "does": {
+        "kind": "call",
+        "fn": "fund_and_bill",
+        "of": "CAFL6EFNU5SY7RL456DRCMRLII3FBOX5R6723LQMTA7PEKFN4AHUNQLP"
+      }
+    },
+    {
+      "what": "Round 1: the biller bills 443/1, a subscriber from the run that made the plan",
+      "hash": "0b00088a3152235cd997cb562368836ec1497bcfacd23bb17678b3dd154b8f1f",
+      "does": {
+        "kind": "call",
+        "fn": "bill",
+        "of": "CDDIQTUVMU2HA2RNFKRVTJS3ZNUTJRW7HMMBIEZBRPYNCAD646WPKT46"
+      }
+    },
+    {
+      "what": "The third subscriber pays 8 XLM in",
+      "hash": "5fa501afcccc6e3a7d0e61fb39327e35c8fa11134a6b0369d77dfb3c461181dd",
+      "does": {
+        "kind": "call",
+        "fn": "deposit"
+      }
+    },
+    {
+      "what": "Round 4: the biller bills the third, which was short before",
+      "hash": "886614dc17010ee01668f929a3854aaeb3b99124b7fc1c79a998752cdb8a44e8",
+      "does": {
+        "kind": "call",
+        "fn": "bill",
+        "of": "CDDIQTUVMU2HA2RNFKRVTJS3ZNUTJRW7HMMBIEZBRPYNCAD646WPKT46"
+      }
+    },
+    {
+      "what": "Round 5, the next period: the first is billed again",
+      "hash": "5da11eee0143da77349f7f94970ed84d4bae8bae87dcc3063dcfd2d864ca5ce7",
+      "does": {
+        "kind": "call",
+        "fn": "bill",
+        "of": "CDDIQTUVMU2HA2RNFKRVTJS3ZNUTJRW7HMMBIEZBRPYNCAD646WPKT46"
+      }
+    },
+    {
+      "what": "Round 5: the second is billed again from its wallet",
+      "hash": "508fd328dcac0140daa7cecdd2ffc94368616fa6e73fcbfe078efaaad4c9c99f",
+      "does": {
+        "kind": "call",
+        "fn": "fund_and_bill",
+        "of": "CAFL6EFNU5SY7RL456DRCMRLII3FBOX5R6723LQMTA7PEKFN4AHUNQLP"
+      }
+    },
+    {
+      "what": "Round 5: 443/1 is billed again",
+      "hash": "914ede4abd22981fab4746bba1b9d908ff543664e53e23964797cbbbef01f70c",
+      "does": {
+        "kind": "call",
+        "fn": "bill",
+        "of": "CDDIQTUVMU2HA2RNFKRVTJS3ZNUTJRW7HMMBIEZBRPYNCAD646WPKT46"
+      }
+    },
+    {
+      "what": "Round 5: the biller frees what charges of the period that is over have earned",
+      "hash": "6c10ed54731ec68b71cfa2e97b5dafed7491dbbc1783bb317ece1aabc0c87ecf",
+      "does": {
+        "kind": "call",
+        "fn": "release_all",
+        "of": "CDDIQTUVMU2HA2RNFKRVTJS3ZNUTJRW7HMMBIEZBRPYNCAD646WPKT46"
+      }
+    },
+    {
+      "what": "The first subscriber ends its subscription in Berth itself",
+      "hash": "cf62156fa8b03f74c9238fcfdb6304b2a8303b85dd8fe49543eb96e041fd6478",
+      "does": {
+        "kind": "call",
+        "fn": "cancel_subscription"
+      }
+    },
+    {
+      "what": "The second subscriber ends its subscription in Berth itself",
+      "hash": "1467e47a2565749495deb8cc876b60fc4b56a6ab49142f1890c55bbacdff3f81",
+      "does": {
+        "kind": "call",
+        "fn": "cancel_subscription"
+      }
+    },
+    {
+      "what": "The third subscriber ends its subscription in Berth itself",
+      "hash": "5af38543b1d210a8ab71cee66a14a05f379977207a9dbe061105674faf5428e3",
+      "does": {
+        "kind": "call",
+        "fn": "cancel_subscription"
+      }
+    }
+  ],
+  "expect": [
+    {
+      "check": "plan",
+      "account": "441",
+      "plan": "CDDIQTUVMU2HA2RNFKRVTJS3ZNUTJRW7HMMBIEZBRPYNCAD646WPKT46",
+      "price": "80000000",
+      "undone": 1,
+      "cancelled": 1,
+      "refunded": "83333334",
+      "priceRises": 1,
+      "says": "the plan of the earlier run; the biller’s rounds added charges to its record and nothing else"
+    },
+    {
+      "check": "subscription",
+      "payer": "655",
+      "number": 1,
+      "active": false,
+      "chargedTotal": "160000000",
+      "says": "billed twice from its account, once in each of two periods, over six rounds of the biller"
+    },
+    {
+      "check": "subscription",
+      "payer": "656",
+      "number": 1,
+      "active": false,
+      "chargedTotal": "160000000",
+      "says": "billed twice from its wallet through the purse; its account never held anything"
+    },
+    {
+      "check": "purse",
+      "purse": "CAFL6EFNU5SY7RL456DRCMRLII3FBOX5R6723LQMTA7PEKFN4AHUNQLP",
+      "account": "656",
+      "wallet": "GBREIV3L7Y6CGQGVJLRWEO2574E64BWM77IORLYQK74LIUKQAV2OL6OP",
+      "says": "the wallet that backed the second subscriber"
+    },
+    {
+      "check": "subscription",
+      "payer": "657",
+      "number": 1,
+      "active": false,
+      "chargedTotal": "80000000",
+      "says": "passed over while it held nothing, billed once after it paid in, passed over again in the next period"
+    },
+    {
+      "check": "subscription",
+      "payer": "443",
+      "number": 1,
+      "active": true,
+      "chargedTotal": "290000000",
+      "says": "a subscriber from the run that made the plan; the biller billed it 2 time(s) in this run"
+    }
+  ]
+}

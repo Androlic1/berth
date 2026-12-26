@@ -51,6 +51,15 @@ try {
       /No merchant uses this in production yet/.test(cost),
     'it says what the guarantee costs the merchant, why to accept it, and that nobody uses it in production yet',
   );
+  const admin = card.locator('[data-berth-admin]');
+  await admin.waitFor({ timeout: 60_000 }).catch(() => {});
+  const adminText = (await admin.count()) ? await text(admin) : '';
+  check(
+    /Berth itself has an admin, G[A-Z2-7]+…[A-Z2-7]+ ?, which no plan binds/.test(adminText) &&
+      /While the admin pauses Berth, nothing is charged and no money moves/.test(adminText) &&
+      /A guardian key \([0-9a-f]{16}…\) is set on this deployment/.test(adminText),
+    `it names Berth’s admin and the guardian key, read from the ledger: ${adminText.slice(0, 60)}…`,
+  );
   check(
     await card.locator('[data-action="merchant-make"]').isDisabled(),
     'nothing can be made before a wallet is connected',
@@ -191,6 +200,15 @@ try {
   check(
     /It bills 1 XLM every 10 minutes and nothing else/.test(await text(bound)),
     'the customer’s page shows, before anything is signed, that the plan binds the merchant',
+  );
+  const notice = sub.locator('[data-plan-notice]');
+  const who = sub.locator('[data-berth-admin]');
+  await who.waitFor({ timeout: 60_000 }).catch(() => {});
+  check(
+    /A higher price applies only .+ after it is announced/.test(await text(notice)) &&
+      (await who.getAttribute('data-guardian')) === 'set' &&
+      /Berth itself has an admin/.test(await text(who)),
+    'it shows the notice written in the plan, and who Berth’s admin is and that a guardian key is set',
   );
   await connectWallet(sub);
   await sub.locator('[data-action="sub-open"]').click();

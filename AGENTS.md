@@ -91,6 +91,14 @@ it against testnet in about five minutes and prints `PASSED`: six billers starte
 charge a period twice, and an account that runs short is reported once, charged when topped up and ended only
 when the merchant asked for that.
 
+A merchant account owned by a plan contract is billed by `berth bill once|run --fixed-plan <plan>` with any
+funded key (`packages/attester/src/plan-biller.ts`, tests in `packages/attester/test/plan-biller.test.ts`).
+`node scripts/plan-biller.mjs` runs it against the reference plan on testnet with three new subscribers, in
+about four minutes, and prints `all checks passed`; with `OUT=packages/cli/plan-biller.json` it writes the
+record that `npm run verify:plan-biller` and `npm run judge` check. The run bills every subscriber of that plan
+that is due, so afterwards the totals in `packages/cli/plan.json` for subscribers it billed have to be brought
+up to date, as was done for account 443.
+
 A payment with no attester, through a drop address:
 
 ```
@@ -125,7 +133,7 @@ npm run web
 ```
 
 Serves the app on http://localhost:5173. The first page has one open card and a list, "Try more", of others
-that open when pressed. There "Buy from the demo shop" opens a shop that is paid on testnet, and "Run every
+that open when pressed; its last row, "More demos", opens five of them. There "Buy from the demo shop" opens a shop that is paid on testnet, and "Run every
 role in a sandbox" has the button "Start the sandbox", which opens every role side by side. Either takes about half a minute to set up, because the page
 makes its own keys and deploys its own contract.
 
@@ -174,7 +182,7 @@ example http://localhost:5173/#/audit/ followed by the contract id from the READ
 ## Tests
 
 ```
-npm test             # SDK, attester, audit, biller, command line, plan links, button tag, the merchant's page: 264 tests, no network
+npm test             # SDK, attester, audit, biller, command line, plan links, button tag, the merchant's page: 284 tests, no network
 cargo test           # contracts: 184 tests, about three minutes once built (two property tests take most of it)
 ```
 

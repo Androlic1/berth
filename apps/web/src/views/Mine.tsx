@@ -417,7 +417,7 @@ export function Mine() {
     state?.accounts.find((a) => a.id === account)?.balances[of] ?? 0n;
 
   return (
-    <PublicShell contractId={REFERENCE_CONTRACT}>
+    <PublicShell contractId={REFERENCE_CONTRACT} testKey>
       <div className="pub-card pub-wide mine" data-mine>
         <span className="eyebrow">Stellar testnet</span>
         <h1>My subscriptions</h1>
