@@ -342,6 +342,17 @@ try {
     ),
     'before anything is pressed, the subscribe page offers to pay from the wallet at each charge',
   );
+  const beside = await sub2.locator('[data-sub-way] label').evaluateAll((labels) =>
+    labels.map((label) => {
+      const button = label.querySelector('input').getBoundingClientRect();
+      const words = label.querySelector('span').getBoundingClientRect();
+      return { wide: Math.round(button.width), gap: Math.round(words.left - button.right) };
+    }),
+  );
+  check(
+    beside.length === 2 && beside.every(({ wide, gap }) => wide <= 24 && gap >= 0 && gap <= 16),
+    `each way of paying has its button right beside its words (${beside.map(({ wide, gap }) => `${wide} px wide, ${gap} px apart`).join('; ')})`,
+  );
   await choose.check();
   const fromWalletStep = sub2.locator('[data-sub-from="wallet"]');
   const go2 = sub2.locator('[data-action="sub-go"]');

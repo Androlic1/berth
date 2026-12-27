@@ -1993,7 +1993,18 @@ button.link {
   cursor: pointer;
 }
 .sub-way input {
-  margin-top: 4px;
+  /* A radio button, not a text field: none of the field's width, padding or frame. */
+  flex: none;
+  width: 16px;
+  height: 16px;
+  min-width: 0;
+  margin: 3px 0 0;
+  padding: 0;
+  accent-color: var(--cyan, #22e6ff);
+}
+.sub-way label > span {
+  flex: 1;
+  min-width: 0;
 }
 .sub-way small {
   display: block;
