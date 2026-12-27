@@ -836,7 +836,19 @@ test('the list of deployments links every recorded transaction, and no transacti
     assert.ok(onMainnet.has(hash), `mainnet: transaction ${hash} is not in the list`);
   }
   // On mainnet the list also links the two uploads of code, which create no contract and are in no record.
-  const extra = [...onMainnet].filter((hash) => !onMainnetRecorded.some((one) => one.hash === hash));
+  // It links as well the five transactions of the one run of the mainnet page with a wallet extension, which
+  // made no deployment and are in no record.
+  const walletRun = [
+    '674785e5e40b03cda53b0d9780741b937bbd3a803fe3c5bfe79d9a7d3861d641',
+    '1470be64480ef199ef346c506b7eed96b0414c267525410577a8cd42b1bf9531',
+    '8ca9a9170f79ea51853112aa158c08b866e6f789eae5f17e49ba0951b518f5e0',
+    'e74eea0df88c9a20bdb621c5dcb3f17906ac6a333f8ce2d17a571c6f365c2364',
+    '77ca97151f4b8aebbe3acc88eb5351af6053824f16be6ed0a8b832048dd5ad61',
+  ];
+  for (const hash of walletRun) assert.ok(onMainnet.has(hash), `the wallet run: ${hash} is not in the list`);
+  const extra = [...onMainnet].filter(
+    (hash) => !onMainnetRecorded.some((one) => one.hash === hash) && !walletRun.includes(hash),
+  );
   assert.equal(extra.length, 2);
   // The passage about the plan on mainnet says there is none exactly as long as there is no record of one.
   assert.equal(/No plan is on mainnet yet/.test(list), !planned);
