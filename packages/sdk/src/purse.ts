@@ -13,7 +13,7 @@ import {
 import { allowOnlyCode, contractCreatedBy } from './envelope.js';
 import { NotSentError, WrongSignerError } from './errors.js';
 import { callContract, readContract, refused as refusedByPlan, type PlanSigner } from './fixed-plan.js';
-import { rpcServer, type Network } from './networks.js';
+import { rpcServer, INCLUSION_FEE, type Network } from './networks.js';
 import { send } from './passkey.js';
 
 /**
@@ -543,7 +543,10 @@ export async function buildPurseCall(
       `the signing account could not be read from ${network.name}: it may never have held XLM. Nothing was sent`,
     );
   }
-  const tx = new TransactionBuilder(source, { fee: '100', networkPassphrase: network.networkPassphrase })
+  const tx = new TransactionBuilder(source, {
+    fee: INCLUSION_FEE,
+    networkPassphrase: network.networkPassphrase,
+  })
     .addOperation(Operation.invokeContractFunction({ contract, function: name, args }))
     .setTimeout(options.validFor ?? 120)
     .build();

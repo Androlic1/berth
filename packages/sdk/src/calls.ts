@@ -11,7 +11,7 @@ import {
   rethrow,
   tokenRefusal,
 } from './errors.js';
-import { allowsHttp, isNetworkError, rpcServer, type Network } from './networks.js';
+import { allowsHttp, isNetworkError, rpcServer, INCLUSION_FEE, type Network } from './networks.js';
 
 /**
  * A call that the owner of an account makes, for a wallet to sign. These
@@ -109,7 +109,7 @@ export async function buildCall(
     networkPassphrase: network.networkPassphrase,
     publicKey: from,
   });
-  const how = { timeoutInSeconds: options.validFor ?? 120 };
+  const how = { timeoutInSeconds: options.validFor ?? 120, fee: INCLUSION_FEE };
   const make = (): Promise<Assembled> => {
     switch (call.call) {
       case 'open_account':

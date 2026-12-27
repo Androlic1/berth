@@ -14,7 +14,7 @@ import { Client } from './bindings.js';
 import type { OwnerCall } from './calls.js';
 import { contractCreatedBy } from './envelope.js';
 import { rethrow } from './errors.js';
-import { allowsHttp, rpcServer, type Network } from './networks.js';
+import { allowsHttp, rpcServer, INCLUSION_FEE, type Network } from './networks.js';
 
 /**
  * A Berth account for someone with no wallet. Its owner is a small contract
@@ -122,7 +122,7 @@ export async function send(
   const server = rpcServer(network);
   const build = async (auth?: xdr.SorobanAuthorizationEntry[]) =>
     new TransactionBuilder(await server.getAccount(payer.publicKey()), {
-      fee: '100',
+      fee: INCLUSION_FEE,
       networkPassphrase: network.networkPassphrase,
     })
       .addOperation(operation(auth))

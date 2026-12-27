@@ -65,3 +65,13 @@ export function nativeToken(network: Network): string {
 export function assetToken(network: Network, code: string, issuer: string): string {
   return new Asset(code, issuer).contractId(network.networkPassphrase);
 }
+
+/**
+ * What a transaction offers the network to be taken into a ledger, in
+ * stroops per operation, on top of what the call itself costs. It is a
+ * ceiling: the network charges the least that gets the transaction in, so
+ * on a quiet ledger this costs the minimum of 100. Offering only that
+ * minimum had a transaction refused on mainnet ("fee too low right now")
+ * on a busy day, 27 December 2026, when most contract calls paid 200.
+ */
+export const INCLUSION_FEE = '10000';

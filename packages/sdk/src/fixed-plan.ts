@@ -16,7 +16,7 @@ import { StrKey } from '@stellar/stellar-sdk';
 import { contractCodeHash } from './deploy.js';
 import { allowOnlyCode, contractCreatedBy } from './envelope.js';
 import { NotSentError, WrongSignerError, rethrow } from './errors.js';
-import { rpcServer, type Network } from './networks.js';
+import { rpcServer, INCLUSION_FEE, type Network } from './networks.js';
 import { send, signatureValue, type PasskeySign } from './passkey.js';
 
 /**
@@ -362,7 +362,10 @@ export async function buildFixedPlanDeploy(
       `the signing account could not be read from ${network.name}: it may never have held XLM. Nothing was sent`,
     );
   }
-  const tx = new TransactionBuilder(source, { fee: '100', networkPassphrase: network.networkPassphrase })
+  const tx = new TransactionBuilder(source, {
+    fee: INCLUSION_FEE,
+    networkPassphrase: network.networkPassphrase,
+  })
     .addOperation(
       Operation.createCustomContract({
         address: Address.fromString(from),
@@ -727,7 +730,10 @@ export async function buildFixedPlanCall(
       `the signing account could not be read from ${network.name}: it may never have held XLM. Nothing was sent`,
     );
   }
-  const tx = new TransactionBuilder(source, { fee: '100', networkPassphrase: network.networkPassphrase })
+  const tx = new TransactionBuilder(source, {
+    fee: INCLUSION_FEE,
+    networkPassphrase: network.networkPassphrase,
+  })
     .addOperation(
       Operation.invokeContractFunction({
         contract: what.plan,

@@ -52,7 +52,7 @@ import {
 } from './errors.js';
 import { depositAddress, dropAddress, invoiceId, isInvoiceId } from './ids.js';
 import { purseErrorOf } from './purse.js';
-import { allowsHttp, isNetworkError, rpcServer, type Network } from './networks.js';
+import { allowsHttp, isNetworkError, rpcServer, INCLUSION_FEE, type Network } from './networks.js';
 
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -175,7 +175,7 @@ export class Berth {
           }
         : {}),
     };
-    this.client = new Client(this.clientOptions);
+    this.client = biddingClient(new Client(this.clientOptions));
   }
 
   /** The same deployment, signing with another key. */
@@ -1758,4 +1758,28 @@ export async function fundWithFriendbot(network: Network, publicKey: string): Pr
   if (!response.ok && response.status !== 400) {
     throw new Error(`friendbot answered ${response.status}`);
   }
+}
+
+/**
+ * The same client, with every call offering `INCLUSION_FEE` unless the call
+ * names a fee of its own. The client's own default is the network minimum,
+ * which a busy ledger refuses.
+ */
+function biddingClient(client: Client): Client {
+  const funcs = client.spec.funcs() as unknown as { name: unknown; inputs: unknown[] }[];
+  const inputs = new Map<string, number>(funcs.map((func) => [String(func.name), func.inputs.length]));
+  return new Proxy(client, {
+    get(target, name, receiver) {
+      const value = Reflect.get(target, name, receiver) as unknown;
+      const takes = typeof name === 'string' ? inputs.get(name) : undefined;
+      if (typeof value !== 'function' || takes === undefined) return value;
+      return (...given: unknown[]) => {
+        // A method that takes arguments has its options second; one that takes none has them first.
+        const at = takes > 0 ? 1 : 0;
+        const args = [...given];
+        args[at] = { fee: INCLUSION_FEE, ...((args[at] as object | undefined) ?? {}) };
+        return (value as (...all: unknown[]) => unknown).apply(target, args);
+      };
+    },
+  });
 }
