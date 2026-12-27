@@ -26,6 +26,10 @@ What Berth does not do, where it needs trust, and what was measured. The README 
   before that, the first call that touches the contract also pays for 15 more days of its 66 KB of code, which
   was about 9 XLM at the price of 25 December 2026 (keeping the code for 61 more days was simulated at 35.76 XLM
   that day); after the end the code must be restored before any call works.
+- A wallet that checks sites with Blockaid (Varial does) shows "This site was flagged as malicious" before each
+  mainnet signature on this site, and none on testnet. The page asks for no key and for nothing but the named calls
+  it shows; the warning was reported as a false positive on 27 December 2026 and may still be there
+  ([docs/DEPLOYMENTS.md](DEPLOYMENTS.md#the-mainnet-page-run-with-a-wallet-extension)).
 - The mainnet page of the site (`#/mainnet`) exists to let someone with a wallet see a subscription billed and
   refunded with real XLM, and for nothing else. It uses the one plan recorded on mainnet since 26 December 2026
   ([docs/DEPLOYMENTS.md](DEPLOYMENTS.md#a-plan-on-mainnet)); were that record absent, it would ask no wallet for

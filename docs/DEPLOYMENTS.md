@@ -316,4 +316,26 @@ The run in the table is the deployer's own account doing once what the page asks
 
 <!-- mainnet-plan:end -->
 
+### The mainnet page, run with a wallet extension
+
+On 27 December 2026 the page `#/mainnet` was gone through once with the Varial extension and a wallet that is
+not the deployer's, `GATPSSPOOVCWGT3VUMHGBWOTURXOQIIIQUPSRAHHCWMJS4DBOPOU366Q`: five signatures, all on the public
+ledger. The wallet was the author's own, funded for this run; no stranger has used the page.
+
+| What the wallet signs                                                            | Transaction                                                                                                               |
+| -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| Opens account 4 in the contract                                                  | [`674785e5…`](https://stellar.expert/explorer/public/tx/674785e5e40b03cda53b0d9780741b937bbd3a803fe3c5bfe79d9a7d3861d641) |
+| Pays 0.1 XLM into account 4                                                      | [`1470be64…`](https://stellar.expert/explorer/public/tx/1470be64480ef199ef346c506b7eed96b0414c267525410577a8cd42b1bf9531) |
+| Signs the limit: at most 0.1 XLM every 30 days, to the plan’s account            | [`8ca9a917…`](https://stellar.expert/explorer/public/tx/8ca9a9170f79ea51853112aa158c08b866e6f789eae5f17e49ba0951b518f5e0) |
+| Has the plan bill 0.1 XLM                                                        | [`e74eea0d…`](https://stellar.expert/explorer/public/tx/e74eea0df88c9a20bdb621c5dcb3f17906ac6a333f8ce2d17a571c6f365c2364) |
+| Cancels; the plan returns the unused part of the 30 days in the same transaction | [`77ca9715…`](https://stellar.expert/explorer/public/tx/77ca97151f4b8aebbe3acc88eb5351af6053824f16be6ed0a8b832048dd5ad61) |
+
+Two things came out of that run. The payment was refused twice before it went through: the page offered the
+network's minimum to be included, 100 stroops, on a ledger where most contract calls paid 200. Every transaction
+this project builds now offers up to 10,000 stroops (`INCLUSION_FEE` in `packages/sdk/src/networks.ts`), of which
+the network charges only what it needs; the remaining four signatures went through at once with that change. And
+the wallet showed a warning from Blockaid, "This site was flagged as malicious", on every mainnet signature. The
+same wallet shows no warning for the same site on testnet. It was reported to Blockaid as a false positive on the
+same day; whether and when the warning is lifted is not in this project's hands.
+
 What the page does there and what it refuses is in [docs/LIMITS.md](LIMITS.md).
