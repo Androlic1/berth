@@ -57,8 +57,7 @@ Also in the contract:
 </details>
 
 **Live on Stellar testnet: <https://androlic1.github.io/berth/>**, with nothing to install.
-[docs/demo.mp4](docs/demo.mp4) shows the site in 105 seconds, as it was before the three points above were
-added. The main contract is also [deployed on mainnet](docs/DEPLOYMENTS.md#on-mainnet), as proof that it runs
+[docs/demo.mp4](docs/demo.mp4) shows the site in two and a half minutes. The main contract is also [deployed on mainnet](docs/DEPLOYMENTS.md#on-mainnet), as proof that it runs
 there and not as a service to put money in. One plan of 0.1 XLM every 30 days stands on mainnet beside it since
 26 December 2026, made, billed once and cancelled with a refund by `scripts/mainnet-plan.mjs`
 ([the list](docs/DEPLOYMENTS.md#a-plan-on-mainnet)); the purse is on testnet only.

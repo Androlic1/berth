@@ -154,8 +154,7 @@ deployment's contract id and the attesters' keys as secrets; payments to its `W.
 with nobody's computer on.
 
 Two recordings, both of the real app with real transactions and only the waits shortened:
-[docs/demo.mp4](demo.mp4), 105 seconds with narration, is the public site: a subscription charged in USDC on the live
-contract and refused above its limit, a plan that refuses its own merchant three times, the subscriber's pause and undo, the subscribe button, the audit, and the check of the mainnet deployment.
+[docs/demo.mp4](demo.mp4), two and a half minutes with narration, is the public site: one subscription from subscribing to the refund on cancelling, a charge paid from the wallet and refused once Stop all is on, a merchant making a plan, two customers subscribing and one press that bills both, the daily job, the mainnet page, the audit and the check of every listed deployment.
 [docs/walkthrough.mp4](walkthrough.mp4), three minutes, goes through the sandbox: the shop, a subscription
 from link to charge to its end, a lying attester and the audit.
 
